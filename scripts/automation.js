@@ -334,7 +334,9 @@ function installBuiltinTask(dataDir, file, profile) {
   const installedHash = builtinContentHash(tasks[index]);
   const knownHistoricalHashes = Array.isArray(task.upgradeFromContentHashes) ? task.upgradeFromContentHashes : [];
   const expectedHash = previous && typeof previous === 'object' ? String(previous.contentHash || '') : '';
-  const unchanged = expectedHash ? installedHash === expectedHash : knownHistoricalHashes.includes(installedHash);
+  // 历史发布可能出现标记哈希与实际落盘内容不一致（写入与登记来自不同版本的预设）。
+  // 只要磁盘内容命中已登记的历史哈希，仍视为未被用户改动，避免升级被永久跳过。
+  const unchanged = (expectedHash && installedHash === expectedHash) || knownHistoricalHashes.includes(installedHash);
   if (!unchanged) {
     writeMarker({ managed: false });
     return { status: 'skipped', revision };

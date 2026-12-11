@@ -1,12 +1,14 @@
 {
   "schemaVersion": 2,
   "id": "keep-accounts-active-1-plus-1",
-  "revision": 2,
+  "revision": 3,
   "upgradeFromContentHashes": [
-    "5da6eef70860f1d0893ab7490e92d16efcda607eaf34597fbd26f20c8bac7693"
+    "5da6eef70860f1d0893ab7490e92d16efcda607eaf34597fbd26f20c8bac7693",
+    "202140a6fadb7facb4e707fe7a435660d860b2b778f6ac897a17c535a08e96f5",
+    "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9"
   ],
   "name": "逐账号例行发送固定提示词消息",
-  "description": "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
+  "description": "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
   "enabled": true,
   "trigger": {
     "type": "manual",

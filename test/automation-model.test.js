@@ -54,6 +54,31 @@ test('the revised builtin upgrades only the unchanged installed task', () => {
   }
 });
 
+test('a mismatched marker hash still upgrades a known builtin release', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-model-marker-'));
+  const file = path.join(__dirname, '../scripts/builtin/automations/keep-accounts-active.json');
+  try {
+    const shipped = structuredClone(builtIn);
+    shipped.revision = 2;
+    shipped.description = '依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。';
+    const shippedFile = path.join(dir, 'v2.json');
+    fs.writeFileSync(shippedFile, JSON.stringify(shipped));
+    installBuiltinTask(dir, shippedFile);
+    // 1.5.1 的升级标记登记了与落盘内容不一致的哈希，升级不能因此被永久跳过。
+    const markerFile = path.join(dir, 'automation-builtins.json');
+    const markers = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    markers[shipped.id] = { managed: true, revision: 2, contentHash: '0'.repeat(64) };
+    fs.writeFileSync(markerFile, JSON.stringify(markers));
+    assert.equal(installBuiltinTask(dir, file).status, 'upgraded');
+    const upgraded = readAutomations(dir)[0];
+    assert.match(upgraded.description, /Hy4 flash/);
+    assert.equal(upgraded.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
+    assert.equal(JSON.parse(fs.readFileSync(markerFile, 'utf8'))[shipped.id].managed, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('invalid or missing model IDs stop before session sending', async () => {
   for (const model of [42, '', '  ', 'x'.repeat(121), 'model\nother']) {
     assert.throws(() => validateTask({ schemaVersion: 2, id: 'bad', steps: [{ op: 'session.create', message: 'hi', model }] }), /model/);

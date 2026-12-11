@@ -572,11 +572,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         *-app.exe（#6），不再退化到不转发参数的顶层启动器。
 // 1.5.0：新增 /api/usage/detail 用量明细（逐轮积分 + 输入/输出/缓存命中率，
 //         可下钻到单次调用），数据源为本地 transcript 与 session_usage；
-//         切号同步 WorkBuddy 5.13+ 自己的 <dataRoot>/auth 登录副本，并在
-//         一键重启时于客户端退出后重写一次，修复「面板已切换、重启仍是旧账号」。
+//         切号同步 WorkBuddy 5.13+ 自己的 <dataRoot>/auth 登录副本，并在一键重启时
+//         于客户端退出后重写一次；写完后刷新即可生效，不再默认要求重启。
+//         日志按 4MB 轮转、单条截断到 4KB，自动化诊断不再写入带票据的完整 URL。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.5.0';
-const DAEMON_BUILD_ID = 'release-1.5.0-smooth-verify';
+const DAEMON_BUILD_ID = 'release-1.5.0-usage-smooth';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -1732,11 +1733,19 @@ function applyUpdateOnce() {
 
 
 let logWriteCount = 0;
+// 单文件上限 4MB、保留 .1/.2：日志总量上限约 12MB。诊断类日志曾把整条
+// CDP target URL（含 wbSeedToken 与 accountSnapshot）写进去，单条可达数 KB。
+const LOG_ROTATE_BYTES = 4 * 1024 * 1024;
+const LOG_LINE_MAX = 4096;
+function clampLogText(text) {
+  const value = String(text);
+  return value.length > LOG_LINE_MAX ? value.slice(0, LOG_LINE_MAX) + '…[truncated]' : value;
+}
 function rotateLogsIfNeeded() {
   if (++logWriteCount % 100 !== 0) return;
   const file = logFile(DATA_DIR);
   try {
-    if (fs.statSync(file).size < 10 * 1024 * 1024) return;
+    if (fs.statSync(file).size < LOG_ROTATE_BYTES) return;
     for (let i = 2; i >= 1; i--) {
       const older = file + '.' + i;
       const newer = file + '.' + (i + 1);
@@ -1748,7 +1757,7 @@ function rotateLogsIfNeeded() {
 }
 
 function log(...args) {
-  const line = `[${new Date().toISOString()}] [client=${PROFILE.name}] [profile=${PROFILE.id}] ${args.join(' ')}\n`;
+  const line = `[${new Date().toISOString()}] [client=${PROFILE.name}] [profile=${PROFILE.id}] ${clampLogText(args.join(' '))}\n`;
   // launchd/nohup 已把 stdout 重定向到同一个文件；只写一次，避免每条日志重复。
   try {
     rotateLogsIfNeeded();
@@ -4267,7 +4276,9 @@ function startAutomationRun(task, event = null) {
   const run = { id, taskId: task.id, status: 'running', startedAt: Date.now(), finishedAt: 0, error: '', logs: [], result: null, navigationSerial: event && event.navigationSerial, pageSessionId: event && event.pageSessionId };
   const isCancelled = () => run.stopRequested === true || run.status === 'cancelled' || run.superseded === true ||
     (task.trigger.restartOnNavigation && event && (event.navigationSerial !== mainFrameNavigationSerial || event.pageSessionId !== cdpPageSessionId));
-  log('[automation-focus-diagnostics] automation:start ' + JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: cdp.targetUrl, cdpTargetTitle: cdp.targetTitle }));
+  // 只记录去掉 query 的页面地址：完整 URL 带 wbSeedToken 与 accountSnapshot，
+  // 既让日志膨胀，也把登录票据写进了文件。
+  log('[automation-focus-diagnostics] automation:start ' + JSON.stringify({ runId: id, taskId: task.id, source: event && event.source || '', account: event && event.account || null, cdpTargetUrl: String(cdp.targetUrl || '').split('?')[0], cdpTargetTitle: cdp.targetTitle }));
   const appendRunLog = (message) => {
     run.logs.push({ at: Date.now(), message: String(message || '').slice(0, 300) });
   };

@@ -1926,6 +1926,25 @@ function resolveAuthTarget(dataDir, uid, authJson) {
   throw new Error('账号缺少已确认的登录文件名，拒绝猜测写入目标');
 }
 
+/**
+ * WorkBuddy 5.13+ 在 macOS/Linux 还会维护 <dataRoot>/auth/<文件名> 这份自己的登录副本：
+ * 启动时读它、退出时用内存里的身份回写它。只写扩展数据目录的官方固定文件时，
+ * 切号会表现为「面板已切换、客户端重启后仍是旧账号」（issue #6）。
+ * 这里只返回**已存在**的镜像文件，绝不新建客户端没有的目录。
+ */
+function authMirrorTargets(target, profile = ACTIVE_PROFILE) {
+  const name = path.basename(String(target || ''));
+  if (!safeAuthFileName(name) || !profile || profile.kind !== 'workbuddy' || !profile.dataRoot) return [];
+  const mirror = path.join(String(profile.dataRoot), 'auth', name);
+  if (path.resolve(mirror) === path.resolve(String(target))) return [];
+  try {
+    if (!fs.statSync(path.dirname(mirror)).isDirectory()) return [];
+  } catch (_) {
+    return [];
+  }
+  return [mirror];
+}
+
 /** 账号展示顺序保存在 profile 元数据中，不改写登录备份格式。0 表示未排序，排在末尾。 */
 function getAccountOrder(dataDir) {
   return { mode: readMeta(dataDir).accountOrderMode === 'fixed' ? 'fixed' : 'expiry' };
@@ -2162,6 +2181,19 @@ function switchTo(dataDir, uid, log = () => {}) {
     const now = new Date();
     fs.utimesSync(target, now, new Date(now.getTime() + 1000));
   } catch (_) { /* touch 失败不影响切换文件已写入的结果 */ }
+  // 客户端的 auth 副本（5.13+）必须同步成同一份字节，否则重启后仍按旧身份 hydrate。
+  // 失败只留痕：主登录位已经写好，重启前的 reapply 还会再试一次。
+  const authMirrors = authMirrorTargets(target);
+  for (const mirror of authMirrors) {
+    try {
+      const mirrorTmp = mirror + '.wbswitch.tmp';
+      fs.writeFileSync(mirrorTmp, raw, { mode: 0o600 });
+      fs.renameSync(mirrorTmp, mirror);
+      fs.chmodSync(mirror, 0o600);
+    } catch (e) {
+      log(`[switch] 同步客户端登录副本失败(${e.code || ''}): ${mirror}`);
+    }
+  }
   updateMeta(dataDir, {
     uid: String(acct.uid),
     type: acct.type,
@@ -2175,7 +2207,7 @@ function switchTo(dataDir, uid, log = () => {}) {
   });
   const switchName = wdCompatText(acct.nickname) || uid;
   log(`[switch] 已切换登录账号为 ${switchName} (${uid})`);
-  return { uid, rawUid: String(acct.uid), type: acct.type, enterpriseId: acct.enterpriseId, nickname: wdCompatText(acct.nickname), uin: typeof acct.uin === 'string' || typeof acct.uin === 'number' ? acct.uin : '', authFile: target };
+  return { uid, rawUid: String(acct.uid), type: acct.type, enterpriseId: acct.enterpriseId, nickname: wdCompatText(acct.nickname), uin: typeof acct.uin === 'string' || typeof acct.uin === 'number' ? acct.uin : '', authFile: target, authMirrors };
 }
 
 module.exports = {
@@ -2269,5 +2301,6 @@ module.exports = {
   backupCurrent,
   listAccounts,
   switchTo,
+  authMirrorTargets,
   deleteAccount,
 };

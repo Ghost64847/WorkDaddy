@@ -571,10 +571,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         导致列表永久空白；Windows 自定义安装目录取钥优先使用 versions 下的
 //         *-app.exe（#6），不再退化到不转发参数的顶层启动器。
 // 1.5.0：新增 /api/usage/detail 用量明细（逐轮积分 + 输入/输出/缓存命中率，
-//         可下钻到单次调用），数据源为本地 transcript 与 session_usage。
+//         可下钻到单次调用），数据源为本地 transcript 与 session_usage；
+//         切号同步 WorkBuddy 5.13+ 自己的 <dataRoot>/auth 登录副本，并在
+//         一键重启时于客户端退出后重写一次，修复「面板已切换、重启仍是旧账号」。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.5.0';
-const DAEMON_BUILD_ID = 'release-1.5.0-usage-detail';
+const DAEMON_BUILD_ID = 'release-1.5.0-usage-auth';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -2100,6 +2102,9 @@ let suppressPageLoadInjectionForNavigation = 0;
 let cdpPageSessionId = '';
 const automationEventKeys = new Set();
 let pendingAutomationAccountSwitch = null;
+// 切号已写文件但需要重启才生效时记下目标 uid：客户端退出会用自己的内存身份
+// 回写 <dataRoot>/auth 副本，必须在它退出之后、重新启动之前再写一次（#6）。
+let pendingSwitchUid = '';
 // 自动主题恢复可能与用户刚关闭/开启接管开关并发。递增此序号使旧的
 // Runtime.evaluate 在真正写入页面前失效，避免 WorkDaddy/WorkBuddy 两套主题来回闪烁。
 let themeApplyGeneration = 0;
@@ -11503,6 +11508,18 @@ function handleApi(req, res) {
       // arguments to the old instance. Reuse the existing verified shutdown
       // path before starting the debug-enabled process.
       await quitWorkBuddy();
+      // 切号待重启时，客户端的 auth 副本会被它退出时的内存身份覆盖；
+      // 在启动新进程之前按目标账号再写一次，重启后才真正落到新账号（#6）。
+      if (pendingSwitchUid) {
+        const uid = pendingSwitchUid;
+        pendingSwitchUid = '';
+        try {
+          const reapplied = await switchTo(DATA_DIR, uid, log);
+          log(`[switch] 客户端退出后已重写登录文件（${(reapplied && reapplied.nickname) || uid}），重启后生效`);
+        } catch (e) {
+          log(`[switch] 重启前重写登录文件失败: ${e.message}`);
+        }
+      }
       await relaunchWorkBuddy();
       resetClientDebugState();
       log('[cdp] 用户通过一键恢复重启了客户端，等待调试端口恢复');
@@ -13773,7 +13790,9 @@ function handleApi(req, res) {
             if (switchSync.restartRequired) {
               // 当前窗口仍由旧主进程身份支撑，不能把它当作已就绪页面派发自动化事件。
               pendingAutomationAccountSwitch = null;
+              pendingSwitchUid = String(acct.uid);
             } else {
+              pendingSwitchUid = '';
               // 某些 renderer 不发送 Page.loadEventFired；给正常 load 事件
               // 留出时间后再兜底派发，避免在空白页面上启动自动化任务。
               const fallbackNavigationSerial = mainFrameNavigationSerial;

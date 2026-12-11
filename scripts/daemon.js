@@ -3063,8 +3063,8 @@ async function reloadWorkBuddyPage(options = {}) {
         // 5.12.x 的 watcher 可能在新页面上稍后才 reconcile；刷新后再给一次短暂
         // 验证窗口，确认新账号确实生效，避免把失败当作成功返回给面板。
         const verifyTimeoutMs = Number.isFinite(options.verifyAccountTimeoutMs) && options.verifyAccountTimeoutMs > 0
-          ? Math.min(Number(options.verifyAccountTimeoutMs), 15000)
-          : 8000;
+          ? Math.min(Number(options.verifyAccountTimeoutMs), 20000)
+          : 12000;
         let verified = false;
         try {
           await withTimeout(
@@ -3073,7 +3073,14 @@ async function reloadWorkBuddyPage(options = {}) {
             '验证切换后的 WorkBuddy 账号'
           );
           verified = true;
-        } catch (_) {}
+        } catch (_) {
+          // 后台窗口的定时器会被节流，客户端可能在验证窗口结束的同一时刻才完成
+          // reconcile。超时后再直接读一次身份，避免把已经生效的切换误报成需要重启。
+          try {
+            await readRendererAccountSnapshot(options.account.uid);
+            verified = true;
+          } catch (_) {}
+        }
         if (verified) {
           markAccountSync(true, false);
         } else {

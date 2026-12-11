@@ -575,9 +575,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         切号同步 WorkBuddy 5.13+ 自己的 <dataRoot>/auth 登录副本，并在一键重启时
 //         于客户端退出后重写一次；写完后刷新即可生效，不再默认要求重启。
 //         日志按 4MB 轮转、单条截断到 4KB，自动化诊断不再写入带票据的完整 URL。
+// 1.5.1：例行发送（keep-accounts-active 等自动化）默认模型从 deepseek-v4.1-flash
+//         改为 hy4flash-free（Hy4 flash 限时免费），内置任务 JSON 与 agent 任务默认值同步调整。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.5.0';
-const DAEMON_BUILD_ID = 'release-1.5.0-usage-smooth';
+const DAEMON_VERSION = '1.5.1';
+const DAEMON_BUILD_ID = 'release-1.5.1-hy4-model';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

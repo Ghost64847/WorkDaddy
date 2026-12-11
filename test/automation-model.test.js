@@ -24,7 +24,7 @@ test('V2 session sends accept a model ID without changing the protocol version',
     { op: 'session.send', model: 'deepseek-v4.1-flash' },
   ]);
   assert.equal(builtIn.schemaVersion, 2);
-  assert.equal(builtIn.steps[0].steps.find(step => step.op === 'session.create').model, 'deepseek-v4.1-flash');
+  assert.equal(builtIn.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
   assert.doesNotThrow(() => validateTask(builtIn));
 });
 
@@ -48,7 +48,7 @@ test('the revised builtin upgrades only the unchanged installed task', () => {
     const upgraded = readAutomations(dir)[0];
     assert.equal(upgraded.enabled, false);
     assert.equal(upgraded.schemaVersion, 2);
-    assert.equal(upgraded.steps[0].steps.find(step => step.op === 'session.create').model, 'deepseek-v4.1-flash');
+    assert.equal(upgraded.steps[0].steps.find(step => step.op === 'session.create').model, 'hy4flash-free');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

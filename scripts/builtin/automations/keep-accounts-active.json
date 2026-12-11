@@ -30,7 +30,7 @@
         {
           "op": "session.create",
           "message": "1+1=",
-          "model": "deepseek-v4.1-flash",
+          "model": "hy4flash-free",
           "saveAs": "receipt"
         },
         {

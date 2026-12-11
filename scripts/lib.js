@@ -204,6 +204,17 @@ function wdCompatWindowsExeCandidates(options = {}) {
   }
   const running = options.runningExe !== undefined ? String(options.runningExe || '').trim() : wdCompatRunningExe();
   if (running) candidates.push(running);
+  // 自定义安装盘（例如 D:\Program Files\WorkBuddy）不在下面写死的根目录里，
+  // 而顶层 WorkBuddy.exe 只是启动器、不转发 --wd-compat-print-key。
+  // 因此从已配置/正在运行的主程序反推安装根目录，按版本倒序找真正的 -app.exe。
+  for (const exe of [configured, running]) {
+    if (!exe) continue;
+    const appDir = pathApi.basename(pathApi.dirname(exe));
+    const installRoot = pathApi.dirname(pathApi.dirname(exe));
+    if (appDir && installRoot && appDir !== '.' && installRoot !== '.') {
+      wdCompatVersionedExe(pathApi, installRoot, appDir, candidates);
+    }
+  }
   candidates.push(
     pathApi.join(localAppData, 'Programs', 'WorkBuddy', 'WorkBuddy.exe'),
     pathApi.join(localAppData, 'Programs', 'WorkBuddyAI', 'WorkBuddyAI.exe'),

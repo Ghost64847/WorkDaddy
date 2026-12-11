@@ -476,3 +476,28 @@ test('auth parsing ignores an empty account placeholder before allAccounts', () 
   assert.ok(record, 'empty account placeholder must not hide allAccounts');
   assert.equal(record.uid, 'real-account');
 });
+
+test('Windows key lookup finds the versioned -app.exe when the client lives on a custom drive',
+  { skip: process.platform !== 'win32' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wbs-compat-drive-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const installRoot = path.win32.join(root, 'Program Files', 'WorkBuddy');
+  const launcher = path.win32.join(installRoot, 'WorkBuddy.exe');
+  const appExe = path.win32.join(installRoot, 'versions', '5.12.3', 'WorkBuddy-app.exe');
+  fs.mkdirSync(path.dirname(appExe), { recursive: true });
+  fs.writeFileSync(launcher, '');
+  fs.writeFileSync(appExe, '');
+
+  const candidates = lib.wdCompatWindowsExeCandidates({
+    localAppData: 'C://Users//tester//AppData//Local',
+    programFiles: 'C://Program Files',
+    programFilesX86: 'C://Program Files (x86)',
+    profileId: 'workbuddy-cn',
+    configured: launcher,
+    runningExe: '',
+  });
+  assert.ok(candidates.includes(appExe),
+    'a client installed outside the C: roots must still expose its versioned -app.exe');
+  // 顶层启动器不转发 --wd-compat-print-key，真正的 *-app.exe 必须排在它前面。
+  assert.equal(candidates[0], appExe, 'versioned -app.exe precedes the launcher');
+});

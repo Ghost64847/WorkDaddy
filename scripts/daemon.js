@@ -156,6 +156,7 @@ const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usa
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
 const { scanTokenStatsCached, tokenStatsCacheReady } = require('./token-stats.js');
+const { queryUsageDetail } = require('./usage-detail.js');
 const { classifyCheckinResult, checkinEndpointsForToken } = require('./checkin-result.js');
 const {
   DAY_MS: TOKEN_REFRESH_DAY_MS,
@@ -569,9 +570,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         ReferenceError），账号卡片布局键改为重建成功后才写入，避免一次构建异常
 //         导致列表永久空白；Windows 自定义安装目录取钥优先使用 versions 下的
 //         *-app.exe（#6），不再退化到不转发参数的顶层启动器。
+// 1.5.0：新增 /api/usage/detail 用量明细（逐轮积分 + 输入/输出/缓存命中率，
+//         可下钻到单次调用），数据源为本地 transcript 与 session_usage。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.4.2';
-const DAEMON_BUILD_ID = 'release-1.4.2-panel-fixes';
+const DAEMON_VERSION = '1.5.0';
+const DAEMON_BUILD_ID = 'release-1.5.0-usage-detail';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -11885,6 +11888,31 @@ function handleApi(req, res) {
       const status = /日期范围|开始日期/.test(String(e && e.message)) ? 400 : 500;
       return json(res, status, { ok: false, error: e.message || '读取会话统计失败' });
       });
+  }
+
+  if (req.method === 'GET' && p === '/api/usage/detail') {
+    // 用量明细读的是客户端本地 transcript（~/.workbuddy/projects/*/*.jsonl）
+    // 与 session_usage.credit_json 的轮次级积分，仅 WorkBuddy 系客户端适用。
+    if (PROFILE.kind !== 'workbuddy') {
+      return json(res, 400, { ok: false, error: '当前客户端暂不支持用量明细' });
+    }
+    try {
+      const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days') || 30)));
+      const detail = queryUsageDetail({
+        dataRoot: PROFILE.dataRoot,
+        dbPath: PROFILE.sessionDb,
+        cacheFile: path.join(DATA_DIR, 'usage-detail-cache.json'),
+        days,
+        account: url.searchParams.get('account') || '',
+        model: url.searchParams.get('model') || '',
+        session: url.searchParams.get('session') || '',
+        turn: url.searchParams.get('turn') || '',
+      });
+      return json(res, 200, { ok: true, generatedAt: Date.now(), source: 'local-transcript', ...detail });
+    } catch (e) {
+      log('[usage-detail] 统计失败: ' + e.message);
+      return json(res, 500, { ok: false, error: e.message || '读取用量明细失败' });
+    }
   }
 
   if (req.method === 'GET' && p === '/api/credit-stats') {

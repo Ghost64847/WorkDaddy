@@ -55,6 +55,8 @@ function collectConversationUsage(messages) {
   var totalTokens = 0;
   var totalCredit = 0;
   var creditKnown = true;
+  var totalCacheRead = 0;
+  var cacheKnown = true;
   for (var j = 0; j < order.length; j++) {
     var item = byRequest[order[j]];
     var message = item.message;
@@ -69,16 +71,25 @@ function collectConversationUsage(messages) {
     var tokens = hasInputOutput ? input + output : (last || 0);
     if (tokens === 0 && last !== null && last > 0) tokens = last;
     var credit = finite(usage.credit);
+    // 客户端不同版本把缓存命中放在不同字段里；逐级回退，取不到就留空由 UI 显示 —。
+    var cacheRead = finite(usage.cacheReadTokens);
+    if (cacheRead === null) cacheRead = finite(usage.cacheReadInputTokens);
+    if (cacheRead === null) cacheRead = finite(usage.cacheRead);
+    if (cacheRead === null && usage.details) cacheRead = finite(usage.details.promptCacheHitTokens);
+    if (cacheRead === null && usage.inputTokensDetails) cacheRead = finite(usage.inputTokensDetails.cached_tokens);
+    if (cacheRead === null) cacheRead = finite(usage.cachedTokens);
     var modelId = String(extra.modelId || usage.modelId || message.modelId || 'unknown-model');
     var modelName = String(extra.modelName || usage.modelName || extra.model || message.modelName || modelId || '未知模型');
-    var record = { modelId: modelId, modelName: modelName, inputTokens: input, outputTokens: output, tokens: tokens, credit: credit };
+    var record = { modelId: modelId, modelName: modelName, inputTokens: input, outputTokens: output, tokens: tokens, credit: credit, cacheRead: cacheRead };
     records.push(record);
-    if (!models[modelId]) models[modelId] = { modelId: modelId, modelName: modelName, calls: 0, inputTokens: 0, outputTokens: 0, tokens: 0, credit: 0, creditKnown: true };
+    if (!models[modelId]) models[modelId] = { modelId: modelId, modelName: modelName, calls: 0, inputTokens: 0, outputTokens: 0, tokens: 0, credit: 0, creditKnown: true, cacheRead: 0, cacheKnown: true };
     var model = models[modelId];
     model.calls++;
     model.inputTokens += input;
     model.outputTokens += output;
     model.tokens += tokens;
+    if (cacheRead === null) { model.cacheKnown = false; cacheKnown = false; }
+    else { model.cacheRead += cacheRead; totalCacheRead += cacheRead; }
     if (credit === null) { model.creditKnown = false; creditKnown = false; }
     else { model.credit += credit; totalCredit += credit; }
     totalInputTokens += input;
@@ -94,6 +105,8 @@ function collectConversationUsage(messages) {
     tokens: totalTokens,
     credit: totalCredit,
     creditKnown: creditKnown,
+    cacheRead: totalCacheRead,
+    cacheKnown: cacheKnown,
   };
 }
 
@@ -2981,7 +2994,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '首次加载时间较长，请等候': 'The first load may take a little longer. Please wait.',
     '面板入口：': 'Panel entry:', '右下角机器人按钮': 'Bottom-right robot button', '已连接': 'Connected', '未连接': 'Not connected',
     'Token 用量': 'Token usage', '正在读取统计…': 'Loading statistics…', '搜索': 'Search', '重置': 'Reset', '调用': 'Calls', '输入': 'Input', '输出': 'Output', '导入方式': 'Import method', '复制提示词': 'Copy prompt', '导入 WorkDaddy 加密文件': 'Import WorkDaddy encrypted file', '导入 WorkDaddy 导出的账号备份，选择文件后输入导出密码。': 'Import an account backup exported by WorkDaddy, then enter its export password.', '导入 JSON 文件': 'Import JSON file', '可以导入其他工具导出的明文账号。请先让 WorkBuddy 按指定格式整理，再选择生成的 JSON 文件。': 'Import plain-text accounts exported by another tool. Ask WorkBuddy to convert them to the required format, then choose the generated JSON file.', '把其他工具导出的账号文本发给 WorkBuddy，让它只输出符合 WorkDaddy 格式的 JSON，然后复制保存为文件。': 'Send the account text exported by another tool to WorkBuddy. Ask it to output only WorkDaddy-compatible JSON, then save it as a file.', '提示词已复制': 'Prompt copied', '选择文件': 'Choose file',
-    '缓存读取': 'Cache read', '缓存写入': 'Cache write',
+    '缓存读取': 'Cache read', '缓存写入': 'Cache write', '缓存': 'Cache', '命中': 'Hit',
+    '缓存命中率': 'Cache hit rate', '未命中': 'Cache miss', '对话轮次': 'Conversation turns', '一轮 = 一次输入触发的全部调用，积分按轮记账': 'One turn = all model calls triggered by a single input; credits are billed per turn',
+    '命中率': 'Hit rate', '一轮 = 一次输入触发的全部调用，点击任意一行查看该轮的每次调用': 'One turn = all model calls triggered by a single input; click any row to see each call', '这一轮没有可展示的调用记录': 'No calls to show for this turn', '读取调用明细失败': 'Failed to read call details',
     ' 个文件，解析失败': ' files, parse failures', ' 行': ' lines', '暂无可统计的 Token 用量': 'No Token usage found', '会话用量': 'Conversation usage', '本会话用量': 'This conversation usage', '本会话用量明细': 'Conversation usage details', '暂无已完成用量': 'No completed usage yet', '等待会话完成': 'Waiting for the session to finish', '读取中…': 'Loading…', '未知模型': 'Unknown model', '总计': 'Total', '在会话底部显示 Token、积分和模型汇总': 'Show Token, credits and model summary at the bottom of conversations',
     '当前积分段已用完': 'The current credit segment is used up', '积分将在': ' credits expire in', '到期': ' expires', '要切换账号吗？': 'Switch account?', '可以切换到账号': 'Can switch to account', '检测到积分到期时间最临近的账号': 'The account with the nearest credit expiry is', '积分将于': ' credits expire within', '内过期': '', '较长时间': 'a long time', ' 小时 ': ' hr ', ' 分': ' min',
     '切换到此账号': 'Switch to this account', '今天不再提醒': 'Do not remind me again today', '关闭': 'Close',
@@ -4033,7 +4048,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         name.title = model.modelName;
         row.appendChild(name);
         row.appendChild(el('span', 'wbs-session-usage-calls', model.calls + ' 次'));
-        row.appendChild(el('span', 'wbs-session-usage-tokens', formatUsageTokens(model.tokens)));
+        row.appendChild(el('span', 'wbs-session-usage-input', formatUsageTokens(model.inputTokens)));
+        row.appendChild(el('span', 'wbs-session-usage-output', formatUsageTokens(model.outputTokens)));
+        row.appendChild(el('span', 'wbs-session-usage-cache', model.cacheKnown === false ? '—' : formatUsageTokens(model.cacheRead)));
         row.appendChild(el('span', 'wbs-session-usage-credit', formatUsageCredit(model.credit, model.creditKnown)));
         rows.push(row);
       }
@@ -4064,7 +4081,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         main.appendChild(el('span', 'wbs-session-usage-models', modelLabel));
       }
       var total = popover.querySelector('.wbs-session-usage-detail-total');
-      if (total) total.textContent = '总计  ' + formatUsageTokens(state && state.tokens) + ' Token  ·  ' + formatUsageCredit(state && state.credit, state && state.creditKnown !== false) + ' 积分';
+      if (total) {
+        var hitCopy = '';
+        if (state && state.cacheKnown !== false && state.inputTokens > 0) {
+          hitCopy = '  ·  命中 ' + (Math.round((state.cacheRead / state.inputTokens) * 1000) / 10) + '%';
+        }
+        total.textContent = '总计  ' + formatUsageTokens(state && state.tokens) + ' Token' + hitCopy +
+          '  ·  ' + formatUsageCredit(state && state.credit, state && state.creditKnown !== false) + ' 积分';
+      }
       var rows = usageDetailRows(state);
       for (var i = 0; i < rows.length; i++) body.appendChild(rows[i]);
       applyI18n(summary);
@@ -4117,7 +4141,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var detailHead = el('div', 'wbs-session-usage-detail-head');
         detailHead.appendChild(el('span', '', '模型'));
         detailHead.appendChild(el('span', '', '调用'));
-        detailHead.appendChild(el('span', '', 'Token'));
+        detailHead.appendChild(el('span', '', '输入'));
+        detailHead.appendChild(el('span', '', '输出'));
+        detailHead.appendChild(el('span', '', '缓存'));
         detailHead.appendChild(el('span', '', '积分'));
         popover.appendChild(detailHead);
         popover.appendChild(el('div', 'wbs-session-usage-detail-body'));
@@ -9747,6 +9773,71 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           });
         });
       });
+      // 对话轮次：一轮 = 一次用户输入触发的全部模型调用，积分按轮记账。
+      // 数据来自 /api/usage/detail（1.4.0 起提供）；旧版守护进程没有该接口时整块隐藏。
+      function appendUsageTurns(host, days) {
+        var section = document.createElement('div');
+        section.className = 'wbs-token-stats-section';
+        section.setAttribute('data-usage-turns', '');
+        host.appendChild(section);
+        api('/api/usage/detail?days=' + encodeURIComponent(days)).then(function (result) {
+          if (!section.isConnected) return;
+          var stats = (result && result.stats) || {};
+          var turns = stats.turns || [];
+          if (!turns.length) { section.remove(); return; }
+          var rows = turns.slice(0, 8).map(function (turn) {
+            var rate = Number(turn.hitRate);
+            return '<div data-turn="' + escAttr(turn.requestId || '') + '" role="button" tabindex="0" aria-expanded="false">' +
+              '<span>' + esc(fmtTime(turn.lastTs)) + '</span>' +
+              '<span title="' + escAttr(turn.session || '') + '">' + esc(turn.model || '—') + '</span>' +
+              '<span>' + esc(String(turn.calls || 0)) + '</span>' +
+              '<span>' + esc(formatTokenCount(turn.input)) + '</span>' +
+              '<span>' + esc((Number.isFinite(rate) ? rate : 0) + '%') + '</span>' +
+              '<span>' + esc(turn.credit ? turn.credit.toFixed(2) : '—') + '</span></div>';
+          }).join('');
+          section.innerHTML = '<div class="wbs-token-stats-section-title">对话轮次<small>一轮 = 一次输入触发的全部调用，点击任意一行查看该轮的每次调用</small></div>' +
+            '<div class="wbs-usage-turn-table">' +
+            '<div class="wbs-usage-turn-head"><span>时间</span><span>模型</span><span>调用</span><span>输入</span><span>命中率</span><span>积分</span></div>' +
+            rows + '</div>';
+          // 点击轮次行展开该轮的单次调用明细（懒加载，避免一次拉几百条）。
+          section.querySelectorAll('[data-turn]').forEach(function (row) {
+            var toggle = function () {
+              var id = row.getAttribute('data-turn');
+              if (!id) return;
+              var next = row.nextElementSibling;
+              if (next && next.hasAttribute('data-turn-calls')) {
+                next.remove();
+                row.setAttribute('aria-expanded', 'false');
+                return;
+              }
+              var box = document.createElement('div');
+              box.className = 'wbs-usage-call-list';
+              box.setAttribute('data-turn-calls', '');
+              box.textContent = '读取中…';
+              if (row.parentNode) row.parentNode.insertBefore(box, row.nextSibling);
+              row.setAttribute('aria-expanded', 'true');
+              api('/api/usage/detail?days=' + encodeURIComponent(days) + '&turn=' + encodeURIComponent(id)).then(function (res) {
+                if (!box.isConnected) return;
+                var calls = (res && res.stats && res.stats.turnCalls) || [];
+                if (!calls.length) { box.textContent = '这一轮没有可展示的调用记录'; return; }
+                box.innerHTML = calls.map(function (call) {
+                  var callRate = Number(call.hitRate);
+                  return '<div><span>' + esc(new Date(call.timestamp).toLocaleTimeString('zh-CN', { hour12: false })) + '</span>' +
+                    '<span>' + esc(call.model || '—') + '</span>' +
+                    '<span>' + esc(formatTokenCount(call.input)) + '</span>' +
+                    '<span>' + esc(formatTokenCount(call.output)) + '</span>' +
+                    '<span>' + esc(formatTokenCount(call.cacheRead)) + '</span>' +
+                    '<span>' + esc((Number.isFinite(callRate) ? callRate : 0) + '%') + '</span></div>';
+                }).join('');
+              }).catch(function () { box.textContent = '读取调用明细失败'; });
+            };
+            row.addEventListener('click', toggle);
+            row.addEventListener('keydown', function (event) {
+              if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
+            });
+          });
+        }).catch(function () { section.remove(); });
+      }
       function load(force) {
         if (tokenBusy) return;
         tokenBusy = true;
@@ -9785,8 +9876,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             '<div><span>调用</span><strong>' + esc(formatTokenCount(totals.calls)) + '</strong></div>' +
             '<div><span>输入</span><strong>' + esc(formatTokenCount(totals.input)) + '</strong></div>' +
             '<div><span>输出</span><strong>' + esc(formatTokenCount(totals.output)) + '</strong></div>' +
+            '<div><span>缓存命中率</span><strong>' + esc(totals.input ? (Math.round((totals.cacheRead / totals.input) * 1000) / 10) + '%' : '—') + '</strong></div>' +
             '<div><span>缓存读取</span><strong>' + esc(formatTokenCount(totals.cacheRead)) + '</strong></div>' +
-            '<div><span>缓存写入</span><strong>' + esc(formatTokenCount(totals.cacheWrite)) + '</strong></div>' +
+            // 缓存写入在当前客户端恒为 0，此时改为展示「未命中」（输入 − 缓存读取），
+            // 避免摆一张永远为 0 的卡片。
+            (Number(totals.cacheWrite) > 0
+              ? '<div><span>缓存写入</span><strong>' + esc(formatTokenCount(totals.cacheWrite)) + '</strong></div>'
+              : '<div><span>未命中</span><strong>' + esc(formatTokenCount(Math.max(0, (Number(totals.input) || 0) - (Number(totals.cacheRead) || 0)))) + '</strong></div>') +
             '</div><div class="wbs-token-stats-section"><div class="wbs-token-stats-section-title">每日趋势</div>' + usageTrendChartHtml('每日 Token 趋势', true) + '</div>' +
             '<div class="wbs-usage-columns">' +
             usagePieHtml((stats.models || []).map(function (item) { return { label: item.model, value: item.total == null ? (item.input || 0) + (item.output || 0) + (item.cacheWrite || 0) : item.total, calls: item.calls }; }), '模型用量', 'Token（总量）', formatTokenCount, '暂无模型数据') +
@@ -9798,7 +9894,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             return { day: row.day, account: row.account, model: row.model, value: row.total == null ? (row.input || 0) + (row.output || 0) + (row.cacheWrite || 0) : row.total };
           }), { account: tokenNames, model: Object.create(null) }, tokenTrendState, formatTokenCount);
 
+          // 先置位再拉明细：轮次表失败不应让主统计重新查询（否则切页签会重复请求）。
           hasStats = true;
+          appendUsageTurns(body, usageDays('token'));
         }).catch(function (error) { if (!mask.isConnected || serial !== tokenReadSerial) return; if (hasStats) toast('读取失败：' + (error.message || error), true, root); else body.innerHTML = '<div class="wbs-token-stats-empty">读取失败：' + esc(error.message || error) + '</div>'; }).finally(function () { if (!mask.isConnected || serial !== tokenReadSerial) return; tokenBusy = false; if (firstLoadTimer) { clearTimeout(firstLoadTimer); firstLoadTimer = null; } mask.querySelectorAll('[data-token-days]').forEach(function (button) { button.disabled = false; }); refreshButton.disabled = false; overlay.hidden = true; });
       }
       if (mask.querySelector('[data-usage-tab].active').getAttribute('data-usage-tab') === 'credit') loadCredits(); else load();
@@ -10726,6 +10824,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (silent) {
           listEl.scrollTop = listScroll;
           body.scrollTop = bodyScroll;
+        }
+        // 筛选变化后退出批量模式（勾选框隐藏 + 恢复工具栏右侧按钮）
+        if (!silent && sessionsState.batchMode) {
+          sessionsState.batchMode = false;
+          setSessBatchBar(false);
         }
         updateSessCount();
       }).catch(function (e) {
@@ -19401,13 +19504,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-session-usage-separator{flex:0 0 auto;color:var(--wb-icon-tertiary,#969aa3)}',
     '.wbs-session-usage-models{min-width:0;overflow:hidden;color:var(--wb-color-text-secondary,#5f6368);text-overflow:ellipsis;white-space:nowrap}',
     '.wbs-session-usage-loading{color:var(--wb-icon-secondary,#667085);font-weight:400}',
-    '.wbs-session-usage-popover{position:fixed;z-index:21;width:min(390px,calc(100vw - 16px));box-sizing:border-box;padding:10px 12px;border:0;border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 90%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 6px 18px rgba(20,24,32,.16);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .14s ease,transform .14s ease}',
+    '.wbs-session-usage-popover{position:fixed;z-index:21;width:min(440px,calc(100vw - 16px));box-sizing:border-box;padding:10px 12px;border:0;border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 90%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 6px 18px rgba(20,24,32,.16);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .14s ease,transform .14s ease}',
     '.wbs-session-usage-popover.is-visible{opacity:1;pointer-events:auto;transform:translateY(0)}',
     '.wbs-session-usage-detail-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}',
     '.wbs-session-usage-detail-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:700;line-height:1.4}',
     '.wbs-session-usage-detail-total{flex:0 0 auto;margin-top:0;color:var(--wb-color-text-secondary,#5f6368);font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}',
     '.wbs-session-usage-detail-note{margin-top:6px;color:var(--wb-icon-tertiary,#969aa3);font-size:10px;line-height:1.4;opacity:.72}',
-    '.wbs-session-usage-detail-head,.wbs-session-usage-detail-row{display:grid;grid-template-columns:minmax(0,1fr) 42px 58px 48px;gap:7px;align-items:center}',
+    '.wbs-session-usage-detail-head,.wbs-session-usage-detail-row{display:grid;grid-template-columns:minmax(0,1fr) 40px 52px 46px 52px 46px;gap:6px;align-items:center}',
     '.wbs-session-usage-detail-head{margin-top:10px;padding:6px 0;border-top:1px solid var(--wb-border-subtle,#eee);border-bottom:1px solid var(--wb-border-subtle,#eee);color:var(--wb-color-text-secondary,#5f6368);font-size:12px}',
     '.wbs-session-usage-detail-head span,.wbs-session-usage-detail-row span{text-align:left}',
     '.wbs-session-usage-detail-row{min-height:32px;border-bottom:1px solid var(--wb-border-subtle,#eee);color:var(--wb-color-text-secondary,#5f6368);font-size:12px;font-variant-numeric:tabular-nums}',
@@ -20055,8 +20158,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-group-head{display:flex;align-items:center;gap:6px;padding:2px 2px 6px;border-bottom:1px dashed var(--wb-border-subtle,#eee);margin-bottom:4px}',
     '.wbs-sess-group-head input{accent-color:#fff;flex-shrink:0}',
     '.wbs-sess-group-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}',
-    '.wbs-sess-group-account{flex:0 1 auto;min-width:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-group-type{flex-shrink:0;font-size:10px;font-weight:600;color:var(--wb-icon-secondary,#666);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:5px;padding:2px 6px;margin-right:6px;letter-spacing:.5px}',
+    '.wbs-sess-group-account{flex:0 1 auto;min-width:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-group-count{font-size:10px;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-more{width:100%;padding:5px 8px;margin-top:4px;border:1px dashed var(--wb-border-default,#e5e5e5);border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#555);font-size:11px;cursor:pointer;transition:all .15s;line-height:1}',
     '.wbs-sess-more:hover{border-color:var(--wb-border-strong,#bbb);color:var(--wb-color-text-primary,#1f1f1f)}',
@@ -20395,13 +20498,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-trend-panel,.wbs-usage-pie-section{--wbs-chart-base:var(--wbs-credit-theme-color,var(--wbs-primary));--wbs-trend-series-1:var(--wbs-chart-base);--wbs-trend-series-2:var(--wbs-series-2);--wbs-trend-series-3:var(--wbs-series-3);--wbs-trend-series-4:var(--wbs-series-4);--wbs-trend-series-5:var(--wbs-series-5);--wbs-trend-series-6:var(--wbs-series-6);--wbs-trend-series-7:var(--wbs-series-7);--wbs-trend-series-8:var(--wbs-series-8);--wbs-trend-series-9:var(--wbs-series-9);--wbs-trend-series-10:var(--wbs-series-10);--wbs-trend-series-11:var(--wbs-series-11);--wbs-trend-series-12:var(--wbs-series-12)}',
     '.wbs-trend-controls{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:9px}.wbs-trend-modes{flex-shrink:0}.wbs-trend-modes button{min-width:48px}.wbs-trend-legend{display:flex;align-items:center;gap:6px;flex:1;flex-wrap:wrap;min-width:140px;max-height:74px;overflow-y:auto;scrollbar-width:none}.wbs-trend-legend::-webkit-scrollbar{display:none}.wbs-trend-legend button{display:inline-flex;align-items:center;gap:6px;max-width:165px;height:27px;padding:0 8px;border:1px solid var(--wb-border-subtle,#eee);border-radius:6px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-secondary,#667085);font:inherit;font-size:11px;cursor:pointer;opacity:.55}.wbs-trend-legend button.active{opacity:1;color:var(--wb-color-text-primary,#1f1f1f)}.wbs-trend-legend button i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--wbs-series-color);color:var(--wbs-series-color)}.wbs-trend-legend button span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-trend-no-series{font-size:11px;color:var(--wb-color-text-secondary,#667085)}',
     '.wbs-token-stats-actions{display:flex;justify-content:flex-end;gap:7px;margin:2px 0 12px}.wbs-token-stats-actions button{height:30px;padding:0 14px;border-radius:7px;font:inherit;font-size:11px;cursor:pointer}.wbs-token-stats-search{border:1px solid var(--wb-button-primary-bg,#1f1f1f);background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff)}.wbs-token-stats-reset{border:1px solid var(--wb-border-default,#e2e4e8);background:var(--wb-bg-tertiary,#f5f6f8);color:var(--wb-color-text-secondary,#667085)}.wbs-token-stats-actions button:disabled{opacity:.55;cursor:wait}',
-    '.wbs-token-stats-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}',
+    '.wbs-token-stats-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:10px}',
     '.wbs-token-stats-grid>div{position:relative;display:flex;min-width:0;overflow:hidden;flex-direction:column;gap:6px;padding:14px 12px 13px;border:1px solid var(--wb-border-subtle,#eee);border-radius:9px;background:var(--wb-bg-popover,#fff)}',
     '.wbs-token-stats-grid span{font-size:10.5px;color:var(--wb-icon-secondary,#667085)}',
     '.wbs-token-stats-grid strong{font-size:17px;line-height:1.25;color:var(--wb-color-text-primary,#1f1f1f);font-variant-numeric:tabular-nums}.wbs-usage-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}',
     '.wbs-usage-pie{display:grid;grid-template-columns:116px minmax(0,1fr);gap:14px;align-items:start;min-width:0}.wbs-pie-plot{width:116px;height:116px;margin-top:4px}.wbs-pie-plot svg{display:block;width:100%;height:100%;overflow:visible}.wbs-pie-slice{fill:var(--wbs-pie-color);stroke:var(--wb-bg-popover);stroke-width:1.5;outline:none;transition:opacity .12s,filter .12s}.has-pie-preview .wbs-pie-slice:not(.is-preview){opacity:.35}.wbs-pie-slice.is-preview,.wbs-pie-slice:focus-visible{fill:var(--wbs-pie-color);filter:drop-shadow(0 2px 3px rgba(0,0,0,.12))}.wbs-pie-subtitle{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;margin:-5px 0 12px;color:var(--wb-color-text-secondary);font-size:10px}.wbs-pie-subtitle strong{font-size:13px;font-weight:600;color:var(--wb-color-text-primary);font-variant-numeric:tabular-nums}.wbs-pie-tooltip{position:fixed;z-index:20;max-width:min(260px,calc(100vw - 24px));padding:9px 11px;border:1px solid var(--wb-border-subtle);border-radius:8px;background:var(--wb-bg-popover);color:var(--wb-color-text-primary);box-shadow:0 4px 16px rgba(0,0,0,.12);pointer-events:none;font-size:11px;line-height:1.6;overflow-wrap:anywhere}.wbs-pie-tooltip[hidden]{display:none}.wbs-pie-tooltip strong{font-weight:600}.wbs-pie-tooltip [data-pie-tip-detail]{color:var(--wb-color-text-secondary)}',
     '.wbs-pie-legend{min-width:0;overflow:visible}.wbs-pie-row{display:grid;grid-template-columns:8px minmax(0,1fr) auto 40px;gap:6px;align-items:center;min-height:33px;border-bottom:0;font-size:11px;color:var(--wb-color-text-primary)}.wbs-pie-row>i{width:7px;height:7px;border-radius:50%}.wbs-pie-name{min-width:0;overflow-wrap:anywhere;line-height:1.4}.wbs-pie-name small{display:block;font-size:10px;color:var(--wb-color-text-secondary);font-weight:400}.wbs-pie-row>b{font-weight:600;font-variant-numeric:tabular-nums}.wbs-pie-percent{text-align:right;color:var(--wb-color-text-secondary);font-variant-numeric:tabular-nums}.wbs-pie-other>summary{cursor:pointer;list-style:none}.wbs-pie-other>summary::-webkit-details-marker{display:none}.wbs-pie-other>summary .wbs-pie-name:before{content:"▸ ";color:var(--wb-icon-secondary)}.wbs-pie-other[open]>summary .wbs-pie-name:before{content:"▾ "}.wbs-pie-other>summary:hover{background:var(--wb-bg-hover)}.wbs-pie-other>summary:focus-visible{outline:2px solid var(--wb-accent-blue);outline-offset:-2px}.wbs-pie-details{padding-left:10px}',
     '.wbs-pie-row.is-preview{background:var(--wb-bg-hover);border-radius:5px}.wbs-pie-row{padding:3px 4px;box-sizing:border-box}@media(max-width:900px) and (min-width:701px),(max-width:420px){.wbs-usage-pie{grid-template-columns:90px minmax(0,1fr);gap:8px}.wbs-pie-plot{width:90px;height:90px}.wbs-pie-row{grid-template-columns:6px minmax(0,1fr) auto;gap:4px}.wbs-pie-percent{grid-column:3;font-size:10px}.wbs-pie-row>b{align-self:end}.wbs-pie-name{grid-row:span 2}}',
+    '.wbs-token-stats-section-title small{margin-left:8px;font-size:10.5px;font-weight:400;color:var(--wb-icon-secondary,#667085)}',
+    '.wbs-usage-turn-table{display:flex;flex-direction:column}.wbs-usage-turn-table>div{display:grid;grid-template-columns:74px minmax(0,1fr) 44px 66px 56px 58px;gap:8px;align-items:center;min-height:30px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-usage-turn-table>div:last-child{border-bottom:0}.wbs-usage-turn-table span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-usage-turn-table>div>span:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}.wbs-usage-turn-head{color:var(--wb-icon-tertiary,#8a8f98);font-size:10.5px}',
+    '.wbs-usage-turn-table>div[data-turn]{cursor:pointer}.wbs-usage-turn-table>div[data-turn]:hover{background:var(--wb-bg-hover,rgba(0,0,0,.04))}.wbs-usage-turn-table>div[data-turn]:focus-visible{outline:2px solid var(--wb-accent-blue,#378add);outline-offset:-2px;border-radius:5px}',
+    '.wbs-usage-turn-table>.wbs-usage-call-list{display:flex;flex-direction:column;grid-template-columns:none;min-height:0;margin:2px 0 6px 10px;padding-left:10px;border-left:2px solid var(--wb-border-subtle,#eee);border-bottom:0;font-size:10.5px;color:var(--wb-color-text-secondary,#667085)}',
+    '.wbs-usage-call-list>div{display:grid;grid-template-columns:76px minmax(0,1fr) 62px 62px 62px 52px;gap:8px;align-items:center;min-height:26px}',
+    '.wbs-usage-call-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-usage-call-list>div>span:nth-child(n+3){text-align:right;font-variant-numeric:tabular-nums}',
     '.wbs-token-stats-section{margin-top:20px;border-top:1px solid var(--wb-border-subtle,#eee);padding-top:14px}.wbs-token-stats-section-title{font-size:12.5px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);margin-bottom:11px}',
     '.wbs-token-stats-chart{display:block;height:176px;overflow-x:auto;overflow-y:hidden;padding:5px 12px;border:1px solid var(--wb-border-subtle,#eee);border-radius:10px;background:var(--wb-bg-secondary,#fafafa);scrollbar-width:none}.wbs-token-stats-chart::-webkit-scrollbar{display:none}.wbs-usage-trend-canvas{display:block;height:166px}.wbs-usage-trend-canvas:focus-visible{outline:2px solid var(--wb-color-text-primary);outline-offset:-3px;border-radius:5px}.wbs-usage-trend-tooltip{width:max-content;min-width:104px;max-width:min(320px,calc(100vw - 20px));display:flex;flex-direction:column;gap:6px;padding:8px 11px;font-size:11px;line-height:1.35;pointer-events:none;white-space:nowrap}.wbs-usage-trend-tooltip[hidden]{display:none}.wbs-usage-trend-tooltip span{color:var(--wb-color-text-secondary,#5f6368)}.wbs-usage-trend-tooltip [data-trend-values]{display:flex;flex-direction:column;gap:3px}.wbs-usage-trend-tooltip [data-trend-values]>div{display:flex;justify-content:space-between;gap:18px}.wbs-usage-trend-tooltip [data-trend-values] span{max-width:180px;overflow:hidden;text-overflow:ellipsis}.wbs-usage-trend-tooltip strong{font-size:13px;font-variant-numeric:tabular-nums}',
     '.wbs-token-model-scroll{position:relative;overflow:visible}.wbs-token-model-scroll:after{display:none}.wbs-token-stats-table{display:flex;flex-direction:column}.wbs-token-stats-table>div{display:grid;grid-template-columns:minmax(0,1fr) 88px 58px;gap:8px;align-items:center;min-height:30px;border-bottom:1px solid var(--wb-border-subtle,#eee);font-size:11px;color:var(--wb-color-text-secondary,#667085)}.wbs-token-stats-table>div:last-child{border-bottom:0}.wbs-token-stats-table span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wbs-token-stats-table b{color:var(--wb-color-text-primary,#1f1f1f);font-variant-numeric:tabular-nums;text-align:right}.wbs-token-stats-table em{font-style:normal;color:var(--wb-icon-tertiary,#8a8f98);text-align:right}',

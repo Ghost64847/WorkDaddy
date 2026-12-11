@@ -576,7 +576,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         一键重启时于客户端退出后重写一次，修复「面板已切换、重启仍是旧账号」。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.5.0';
-const DAEMON_BUILD_ID = 'release-1.5.0-usage-smooth';
+const DAEMON_BUILD_ID = 'release-1.5.0-smooth-verify';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

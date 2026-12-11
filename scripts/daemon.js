@@ -3016,28 +3016,29 @@ async function reloadWorkBuddyPage(options = {}) {
       clientVersion = await withTimeout(readRendererClientVersion(), 1500, '读取 WorkBuddy 版本');
     } catch (_) {}
     // WorkBuddy 5.13+ 的 FileAuthenticationStorage 不再监听外部改写：主进程内存
-    // 里的身份不会更新，普通刷新只会再次 hydrate 旧账号。这里用版本号缩短等待，
-    // 并在确认失败后交给面板提示用户重启，而不是制造“已切换并刷新”的假象。
-    const authCacheRestart = workbuddyAuthCacheNeedsRestart(clientVersion);
-    const snapshotTimeoutMs = authCacheRestart ? 1200 : 2200;
+    // 里的身份不会更新，普通刷新只会再次 hydrate 旧账号。renderer 的 profile()
+    // 可能因为读到新文件而"看起来"已经切换（本机 5.13.1 实测），但左下角与主进程
+    // 身份仍是旧账号，所以这里一律要求重启，不再用轮询成功与否判断。
+    // 重启由 /api/client/relaunch 负责：客户端退出后重写登录文件（含它的 auth 副本）
+    // 再启动，才能真正落到新账号。
+    if (workbuddyAuthCacheNeedsRestart(clientVersion)) {
+      // 只清掉 URL 内的旧账号快照；不 reload，避免当前窗口先回到旧账号再弹提示。
+      try {
+        await withTimeout(clearRendererAccountSnapshotUrl(), 3000, '清除旧账号快照');
+      } catch (_) {}
+      markAccountSync(false, true, 'main-process-auth-cache');
+      log(`[cdp] WorkBuddy ${clientVersion} 主进程只在启动时读取登录态，切换结果将在重启客户端后生效`);
+      return true;
+    }
     try {
       // WorkBuddy 5.12.x 通过目录 watcher 异步重读登录文件；写入后立即读取
       // profile 可能仍拿到旧账号。短暂轮询，等客户端完成 reconcile 再导航。
       navigationPlan = await withTimeout(
-        waitForRendererAccountSnapshot(options.account.uid, snapshotTimeoutMs),
-        snapshotTimeoutMs + 800,
+        waitForRendererAccountSnapshot(options.account.uid, 2200),
+        3000,
         '读取切换后的 WorkBuddy 账号'
       );
     } catch (_) {
-      if (authCacheRestart && accountSync) {
-        // 只清掉 URL 内的旧账号快照；不 reload，避免当前窗口先回到旧账号再弹提示。
-        try {
-          await withTimeout(clearRendererAccountSnapshotUrl(), 3000, '清除旧账号快照');
-        } catch (_) {}
-        markAccountSync(false, true, 'main-process-auth-cache');
-        log(`[cdp] WorkBuddy ${clientVersion} 主进程不会重读外部登录文件，切换结果将在重启客户端后生效`);
-        return true;
-      }
       log('[cdp] 账号快照导航失败，回退页面刷新');
     }
   }

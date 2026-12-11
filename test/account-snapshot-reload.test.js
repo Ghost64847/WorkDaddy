@@ -152,17 +152,31 @@ test('failed fallback releases the pending injection', async () => {
   assert.equal(h.settled(), true);
 });
 
-test('WorkBuddy 5.13+ reports restartRequired without reloading the old identity', async () => {
+test('WorkBuddy 5.13+ switches by reloading and only asks for a restart when the identity stays old', async () => {
   const h = harness({ clientVersion: '5.13.0', profile: { uid: 'old', nickname: '旧账号', type: 'personal' } });
   const sync = {};
-  assert.equal(await h.run({ accountSync: sync }), true);
+  assert.equal(await h.run({ accountSync: sync, verifyAccountTimeoutMs: 100 }), true);
   assert.equal(sync.verified, false);
   assert.equal(sync.restartRequired, true);
   assert.equal(sync.reason, 'main-process-auth-cache');
-  assert.equal(h.calls.some(c => c.method === 'Page.reload'), false);
+  // 5.13+ 不再相信 reload 前的快照轮询，必须先刷新再验证身份。
   assert.equal(h.calls.some(c => c.method === 'Page.navigate'), false);
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), true);
   assert.equal(new URL(h.location.href).searchParams.has('accountSnapshot'), false, 'stale snapshot must be removed');
-  assert.match(h.logs.join('\n'), /重启客户端/);
+  assert.match(h.logs.join('\n'), /需要重启客户端/);
+});
+
+test('WorkBuddy 5.13+ switches without a restart when the refreshed identity is the target', async () => {
+  const h = harness({
+    clientVersion: '5.13.1',
+    profile: { uid: 'old', nickname: '旧账号', type: 'personal' },
+    profileAfterReload: { uid: 'target', nickname: '新账号', type: 'personal' },
+  });
+  const sync = {};
+  assert.equal(await h.run({ accountSync: sync }), true);
+  assert.equal(sync.verified, true);
+  assert.equal(sync.restartRequired, false);
+  assert.equal(h.calls.some(c => c.method === 'Page.reload'), true);
 });
 
 test('5.12 fallback verifies a reloaded account and does not ask for a restart', async () => {

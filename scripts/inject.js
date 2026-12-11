@@ -2975,7 +2975,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '登录文件已切换，需要重启 WorkBuddy 后生效': 'Login file switched; restart WorkBuddy to apply the new account',
     '新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务': 'The new account has not taken effect in WorkBuddy yet; restart the client and retry the automation task',
     '需要重启 WorkBuddy': 'Restart WorkBuddy required',
-    '切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。': 'The switch was saved, but this WorkBuddy version does not reload the signed-in account after a page refresh. Restart the client to update the account shown in the bottom-left corner. If the old account is still shown after the restart, sign in to the target account again inside the client.',
+    '切换结果已保存，但登录态没有在页面刷新后生效。重启客户端后左下角账号会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。': 'The switch was saved, but the new sign-in state did not take effect after a page refresh. Restart the client to update the account shown in the bottom-left corner. If the old account is still shown after the restart, sign in to the target account again inside the client.',
     '稍后': 'Later',
     '立即重启': 'Restart now',
     '重启请求已发送，请等待客户端重新打开': 'Restart requested. Waiting for the client to reopen.',
@@ -18401,7 +18401,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.innerHTML =
         '<div class="wbs-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-switch-restart-title">' +
         '<div class="wbs-modal-title" id="wbs-switch-restart-title">' + esc(t('需要重启 WorkBuddy')) + '</div>' +
-        '<div class="wbs-modal-body">' + esc(t('切换结果已保存，但当前 WorkBuddy 版本不会在刷新页面后重新加载登录态。重启客户端后，左下角账号才会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。')) + '</div>' +
+        '<div class="wbs-modal-body">' + esc(t('切换结果已保存，但登录态没有在页面刷新后生效。重启客户端后左下角账号会更新；若重启后仍是旧账号，请在客户端内重新登录一次目标账号。')) + '</div>' +
         '<div class="wbs-switch-restart-status" id="wbs-switch-restart-status" role="status" aria-live="polite"></div>' +
         '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" id="wbs-switch-restart-later">' + esc(t('稍后')) + '</button>' +
         '<button class="wbs-modal-btn wbs-modal-ok" type="button" id="wbs-switch-restart-now">' + esc(t('立即重启')) + '</button></div>' +

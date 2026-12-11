@@ -576,7 +576,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         一键重启时于客户端退出后重写一次，修复「面板已切换、重启仍是旧账号」。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.5.0';
-const DAEMON_BUILD_ID = 'release-1.5.0-usage-auth';
+const DAEMON_BUILD_ID = 'release-1.5.0-usage-smooth';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3015,31 +3015,24 @@ async function reloadWorkBuddyPage(options = {}) {
     try {
       clientVersion = await withTimeout(readRendererClientVersion(), 1500, '读取 WorkBuddy 版本');
     } catch (_) {}
-    // WorkBuddy 5.13+ 的 FileAuthenticationStorage 不再监听外部改写：主进程内存
-    // 里的身份不会更新，普通刷新只会再次 hydrate 旧账号。renderer 的 profile()
-    // 可能因为读到新文件而"看起来"已经切换（本机 5.13.1 实测），但左下角与主进程
-    // 身份仍是旧账号，所以这里一律要求重启，不再用轮询成功与否判断。
-    // 重启由 /api/client/relaunch 负责：客户端退出后重写登录文件（含它的 auth 副本）
-    // 再启动，才能真正落到新账号。
+    // WorkBuddy 5.13+ 的 renderer profile() 会先读到新登录文件，"轮询成功"不能当作
+    // 切换成功的依据（本机 5.13.1：profile 已是新账号，左下角与主进程身份仍是旧账号）。
+    // 因此 5.13+ 跳过快照导航，直接清掉 URL 旧快照后 reload，用刷新后的身份验证；
+    // 只有验证失败才返回 restartRequired（重启时会重写客户端 auth 副本后再启动）。
     if (workbuddyAuthCacheNeedsRestart(clientVersion)) {
-      // 只清掉 URL 内的旧账号快照；不 reload，避免当前窗口先回到旧账号再弹提示。
+      log(`[cdp] WorkBuddy ${clientVersion} 切号后刷新页面验证身份`);
+    } else {
       try {
-        await withTimeout(clearRendererAccountSnapshotUrl(), 3000, '清除旧账号快照');
-      } catch (_) {}
-      markAccountSync(false, true, 'main-process-auth-cache');
-      log(`[cdp] WorkBuddy ${clientVersion} 主进程只在启动时读取登录态，切换结果将在重启客户端后生效`);
-      return true;
-    }
-    try {
-      // WorkBuddy 5.12.x 通过目录 watcher 异步重读登录文件；写入后立即读取
-      // profile 可能仍拿到旧账号。短暂轮询，等客户端完成 reconcile 再导航。
-      navigationPlan = await withTimeout(
-        waitForRendererAccountSnapshot(options.account.uid, 2200),
-        3000,
-        '读取切换后的 WorkBuddy 账号'
-      );
-    } catch (_) {
-      log('[cdp] 账号快照导航失败，回退页面刷新');
+        // WorkBuddy 5.12.x 通过目录 watcher 异步重读登录文件；写入后立即读取
+        // profile 可能仍拿到旧账号。短暂轮询，等客户端完成 reconcile 再导航。
+        navigationPlan = await withTimeout(
+          waitForRendererAccountSnapshot(options.account.uid, 2200),
+          3000,
+          '读取切换后的 WorkBuddy 账号'
+        );
+      } catch (_) {
+        log('[cdp] 账号快照导航失败，回退页面刷新');
+      }
     }
   }
   const pending = armPendingReloadInjection(frameId);

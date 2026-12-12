@@ -555,13 +555,15 @@ function listAuthRecords() {
     const record = parseAuthFile(AUTH_FILE, { strict: false });
     return record ? [record] : [];
   }
-  const dir = authDir();
-  let names;
-  try { names = fs.readdirSync(dir); } catch (_) { return []; }
-  return names
-    .filter(safeAuthFileName)
-    .map((name) => parseAuthFile(path.join(dir, name)))
-    .filter(Boolean);
+  const files = [];
+  try {
+    const dir = authDir();
+    for (const name of fs.readdirSync(dir).filter(safeAuthFileName)) files.push(path.join(dir, name));
+  } catch (_) { /* 目录不可读时仍尝试客户端副本 */ }
+  for (const file of listAuthMirrorFiles()) {
+    if (!files.some((existing) => samePath(existing, file))) files.push(file);
+  }
+  return files.map((file) => parseAuthFile(file)).filter(Boolean);
 }
 
 function resolveCurrentAuth() {
@@ -571,6 +573,15 @@ function resolveCurrentAuth() {
   // 官方固定文件（workbuddy-desktop.info / workbuddy-desktop-ai.info）是官方实际读取的
   // 当前登录文件：多份历史备份可能都残留 lastLogin 标记，只有固定文件是可信的「当前」。
   // 固定文件有效时优先采用，避免被历史标记拖入 ambiguous 而拒绝切换/备份。
+  // WorkBuddy 5.13+ 的权威登录态是客户端的 <dataRoot>/auth/<固定文件名>：客户端
+  // 刷新令牌后只更新这份副本，扩展目录里的旧文件会一直停留在过期 token 上。
+  // 只要副本存在且有效，就优先把它当作「当前」。
+  const mirrorDir = authMirrorDir();
+  const canonicalName = AUTH_FILE ? path.basename(AUTH_FILE) : '';
+  const mirrorCanonical = mirrorDir && canonicalName
+    ? records.find((record) => samePath(path.dirname(record.file), mirrorDir) && path.basename(record.file) === canonicalName)
+    : null;
+  if (mirrorCanonical) return { file: mirrorCanonical.file, record: mirrorCanonical, ambiguous: false };
   const canonical = records.find((record) => AUTH_FILE && path.resolve(record.file) === path.resolve(AUTH_FILE));
   if (canonical) return { file: canonical.file, record: canonical, ambiguous: false };
   const marked = records.filter((record) => record.lastLogin);
@@ -1870,9 +1881,14 @@ function backupCurrent(dataDir, log = () => {}) {
   if (!ACTIVE_PROFILE.capabilities.accounts) throw new Error(`${ACTIVE_PROFILE.name} 暂不支持账号文件备份`);
   ensureDirs(dataDir, log);
   migrateAccountIdentities(dataDir);
+  const current = resolveCurrentAuth();
   const records = listAuthRecords();
   if (!records.length) throw new Error('未找到有效的登录信息文件');
-  const current = resolveCurrentAuth();
+  // 权威登录位先写，避免历史存档（同 uid、旧 token）先落盘后再被覆盖成过期备份。
+  records.sort((a, b) => {
+    const rank = (record) => current.file && samePath(record.file, current.file) ? 1 : 0;
+    return rank(b) - rank(a);
+  });
   let result = null;
   let backedUp = 0;
   for (const record of records) {
@@ -1943,6 +1959,21 @@ function authMirrorTargets(target, profile = ACTIVE_PROFILE) {
     return [];
   }
   return [mirror];
+}
+
+/** WorkBuddy 5.13+ 的实时登录副本目录：<dataRoot>/auth。客户端刷新令牌后只更新这里。 */
+function authMirrorDir(profile = ACTIVE_PROFILE) {
+  if (!profile || profile.kind !== 'workbuddy' || !profile.dataRoot) return '';
+  return path.join(String(profile.dataRoot), 'auth');
+}
+
+/** 列出已存在的客户端登录副本（只读，不新建目录）。 */
+function listAuthMirrorFiles(profile = ACTIVE_PROFILE) {
+  const dir = authMirrorDir(profile);
+  if (!dir) return [];
+  let names;
+  try { names = fs.readdirSync(dir); } catch (_) { return []; }
+  return names.filter(safeAuthFileName).map((name) => path.join(dir, name));
 }
 
 /** 账号展示顺序保存在 profile 元数据中，不改写登录备份格式。0 表示未排序，排在末尾。 */

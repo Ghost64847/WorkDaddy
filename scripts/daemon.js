@@ -2078,6 +2078,18 @@ if (AUTH_FILE) {
   });
 }
 
+// WorkBuddy 5.13+ 刷新令牌后只更新 <dataRoot>/auth 副本；不监听这里，账号备份会
+// 一直停留在扩展目录的过期 token 上，面板就会误报「登录身份过期」。
+if (PROFILE.kind === 'workbuddy' && PROFILE.dataRoot) {
+  const mirrorDir = path.join(String(PROFILE.dataRoot), 'auth');
+  try {
+    fs.watch(mirrorDir, (event, filename) => {
+      if (filename && !/\.info$/i.test(String(filename))) return;
+      scheduleBackup('auth-mirror-change');
+    });
+  } catch (_) { /* 目录不存在或文件系统不支持目录事件时忽略 */ }
+}
+
 /* ================= CDP 客户端（Node 22 内置 WebSocket，零依赖） ================= */
 
 const cdp = {

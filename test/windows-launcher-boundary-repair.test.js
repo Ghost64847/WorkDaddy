@@ -136,6 +136,18 @@ test('launcher enumerates exact lifecycle entries and never kills process trees'
   assert.doesNotMatch(watchdogSource, /Get-CimInstance|PowerShell|taskkill/i);
 });
 
+test('launcher tolerates slow PowerShell and slow VM daemon startup', () => {
+  assert.match(launcherSource, /function runPowerShellCommand\(args, label/);
+  assert.match(launcherSource, /timeout:\s*20000/);
+  assert.match(launcherSource, /killSignal:\s*'SIGKILL'/);
+  assert.match(launcherSource, /attempt < 2/);
+  assert.match(launcherSource, /PowerShell 进程身份查询/);
+  assert.match(launcherSource, /`\$\{label\}超时/);
+  assert.match(launcherSource, /waitForExactDaemon\(nodeBin, 80\)/);
+  assert.match(launcherSource, /waitForExactDaemon\(nodeBin, 120\)/);
+  assert.match(launcherSource, /CDP 兜底进程查询暂不可用，继续等待/);
+});
+
 test('installer boundary releases the exact profile launcher and waits for its runtime lock', () => {
   assert.match(powershellSource, /Get-VerifiedNodeProcessesForScript -ExpectedScript \$expectedLauncherScript/);
   assert.match(powershellSource, /foreach \(\$launcher in \$launchers\) \{ Stop-VerifiedProcess -Process \$launcher \}/);

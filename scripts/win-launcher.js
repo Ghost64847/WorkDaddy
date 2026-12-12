@@ -370,8 +370,14 @@ async function isWorkBuddyCdpAt(port, binary = null) {
   }
   if (Array.isArray(list) && list.some((target) => isTargetForProfile(target, PROFILE))) return true;
   // 某些版本隐藏页面强信号；只有同安装目录进程的精确参数带着该端口时才允许兜底。
-  // CIM 查询错误由共享边界直接抛出，不能伪装成“没有目标进程”。
-  return Boolean(binary && workBuddyProcesses(binary).some((p) => processCdpPort(p) === Number(port)));
+  // 兜底查询只用于“是否已就绪”，查询失败按未就绪继续等待，不能直接让 launcher 退出；
+  // 进程身份校验/结束仍由 workBuddyProcesses 直接抛错并 fail closed。
+  try {
+    return Boolean(binary && workBuddyProcesses(binary).some((p) => processCdpPort(p) === Number(port)));
+  } catch (error) {
+    log('WorkBuddy CDP 兜底进程查询暂不可用，继续等待: ' + error.message);
+    return false;
+  }
 }
 
 async function configureCdpPort() {
@@ -408,9 +414,7 @@ async function configureCdpPort() {
 
 function strictPowerShellLines(cmd) {
   const utf8Command = '$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); ' + cmd;
-  const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', utf8Command], {
-    encoding: 'utf8', timeout: 10000, windowsHide: true,
-  });
+  const result = runPowerShellCommand(['-NoProfile', '-NonInteractive', '-Command', utf8Command], 'PowerShell 路径发现');
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`PowerShell 路径发现失败: ${String(result.stderr || '').trim()}`);
   return String(result.stdout || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -437,9 +441,7 @@ function getWorkBuddyProcesses() {
     path.join(SCRIPTS_DIR, 'windows-process-boundary.ps1'),
     `$names=@(${names}); Get-CimInstance Win32_Process -Filter (($names | ForEach-Object { "Name='$_'" }) -join ' OR ') -ErrorAction Stop | Where-Object { $names -contains $_.Name }`
   );
-  const result = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-    encoding: 'utf8', timeout: 10000, windowsHide: true,
-  });
+  const result = runPowerShellCommand(['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], 'WorkBuddy 进程查询');
   return parseCimProcessResult(result, {
     requireCommandLine: true,
     requireCurrentOwner: true,
@@ -744,14 +746,41 @@ function queryNodeProcesses(nodeBin, pids = null, commandLineHint = '') {
   const command = buildNativeProcessQuery(
     path.join(SCRIPTS_DIR, 'windows-process-boundary.ps1'), source
   );
-  const result = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-    encoding: 'utf8', timeout: 10000, windowsHide: true,
-  });
+  // 虚拟机/低配 Windows 上 PowerShell 首次加载 CIM 可能超过 10 秒；超时后
+  // spawnSync 还可能因为残留子进程一直等管道关闭。用更长超时 + 残留进程清理 +
+  // 一次重试，避免 launcher 永久卡住或直接放弃。
+  const result = runPowerShellCommand([
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', command,
+  ], 'PowerShell 进程身份查询');
   return parseCimProcessResult(result, {
     requireCommandLine: true,
     requireCurrentOwner: true,
     requireNativeArguments: true,
   });
+}
+
+function runPowerShellCommand(args, label = 'PowerShell 查询') {
+  let result = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    result = spawnSync('powershell', args, {
+      encoding: 'utf8', timeout: 20000, killSignal: 'SIGKILL', windowsHide: true,
+    });
+    if (!result.error) return result;
+    if (result.error.code !== 'ETIMEDOUT') return result;
+    if (Number.isSafeInteger(result.pid) && result.pid > 0) {
+      try {
+        // 只结束本次查询派生的 PowerShell PID；不要按镜像名或进程树清理。
+        spawnSync('taskkill', ['/F', '/PID', String(result.pid)], {
+          stdio: 'ignore', windowsHide: true, timeout: 10000,
+        });
+      } catch (_) {}
+    }
+    if (attempt === 0) log(`${label}超时，清理残留进程后重试一次`);
+  }
+  if (result && result.error && result.error.code === 'ETIMEDOUT') {
+    throw new Error(`${label}超时；请稍后重试（虚拟机首次启动可能较慢）`);
+  }
+  return result;
 }
 
 function uniqueNodeProcess(nodeBin, expectedScript) {
@@ -1024,7 +1053,7 @@ async function ensureDaemon(nodeBin) {
     throw new Error('发现没有当前 profile PID 文件的 watchdog 进程，拒绝复用或结束');
   }
   if (watchdog.kind === 'verified') {
-    const ready = await waitForExactDaemon(nodeBin, 20);
+    const ready = await waitForExactDaemon(nodeBin, 80);
     if (ready) return true;
     await stopDaemonByPort(nodeBin);
     watchdog = { kind: 'absent', pid: null };
@@ -1041,7 +1070,7 @@ async function ensureDaemon(nodeBin) {
   log('启动 watchdog: ' + nodeBin);
   const child = spawn(nodeBin, [WATCHDOG_SCRIPT], { detached: true, stdio: 'ignore', windowsHide: true });
   child.unref();
-  if (await waitForExactDaemon(nodeBin, 30)) {
+  if (await waitForExactDaemon(nodeBin, 120)) {
     log('daemon 已通过完整身份校验');
     return true;
   }

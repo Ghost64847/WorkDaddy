@@ -69,9 +69,90 @@ test('selecting an enterprise executable derives its local data and CDP settings
     assert.equal(target.modelsFile, path.join(dataRoot, 'models.json'));
     assert.equal(target.apiHost, 'https://api.ent.example.com');
     assert.deepEqual(target.cdp, { mode: 'environment', port: 9226 });
-    assert.equal(target.capabilities.checkin, false);
+    assert.equal(target.capabilities.checkin, true, '找到 auth 文件的企业目标应保留签到能力');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('versioned -app.exe main program is the official client, not an enterprise client', () => {
+  const dataDir = tempDir();
+  try {
+    const binary = 'E:\\Program Files\\com.tencent.pcgame.workbuddy\\versions\\5.12.3\\WorkBuddy-app.exe';
+    const target = buildTargetFromBinary({
+      binary,
+      profileId: 'workbuddy-cn',
+      version: '5.12.3.0',
+      platform: 'win32',
+    });
+
+    assert.equal(target.clientType, 'official');
+    assert.equal(target.binary, binary);
+    assert.equal(target.version, '5.12.3.0');
+    assert.deepEqual(target.processNames, ['WorkBuddy-app.exe']);
+    assert.deepEqual(target.cdp, { mode: 'argument', port: 9222 });
+    assert.deepEqual(target.capabilities, {});
+
+    writeWorkBuddyTarget({ dataDir, profileId: 'workbuddy-cn', target, platform: 'win32' });
+    const profile = getProfile('workbuddy-cn', { dataDir, env: {}, platform: 'win32' });
+    assert.equal(profile.appPath, binary);
+    assert.equal(profile.dataRoot, PROFILES['workbuddy-cn'].dataRoot);
+    assert.equal(profile.authFile, PROFILES['workbuddy-cn'].authFile);
+    assert.equal(profile.capabilities.accounts, true);
+    assert.equal(profile.capabilities.checkin, true);
+    assert.equal(profile.customTarget, false);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('AI versioned -app.exe main program keeps the AI profile defaults', () => {
+  const target = buildTargetFromBinary({
+    binary: 'C:\\Users\\tester\\AppData\\Local\\Programs\\WorkBuddyAI\\versions\\5.12.3\\WorkBuddyAI-app.exe',
+    profileId: 'workbuddy-ai',
+    version: '5.12.3.0',
+    platform: 'win32',
+  });
+  assert.equal(target.clientType, 'official');
+  assert.deepEqual(target.processNames, ['WorkBuddyAI-app.exe']);
+  assert.deepEqual(target.cdp, { mode: 'argument', port: 9223 });
+  assert.deepEqual(target.capabilities, {});
+});
+
+test('persisted 1.5.2 enterprise target for WorkBuddy-app.exe is healed on read', () => {
+  const dataDir = tempDir();
+  try {
+    const binary = 'E:\\Program Files\\com.tencent.pcgame.workbuddy\\versions\\5.12.3\\WorkBuddy-app.exe';
+    fs.writeFileSync(path.join(dataDir, 'workbuddy-target.json'), JSON.stringify({
+      schemaVersion: 1,
+      clientType: 'enterprise',
+      profileId: 'workbuddy-cn',
+      binary,
+      processNames: ['WorkBuddy-app.exe', 'WorkBuddyApp.exe'],
+      dataRoot: 'C:\\Users\\tester\\.workbuddy-app',
+      authFile: 'C:\\Users\\tester\\AppData\\Local\\CodeBuddyExtension\\Data\\Public\\auth\\workbuddy-desktop.info',
+      sessionDb: 'C:\\Users\\tester\\.workbuddy-app\\workbuddy.db',
+      modelsFile: 'C:\\Users\\tester\\.workbuddy-app\\models.json',
+      apiHost: 'https://www.codebuddy.cn',
+      cdp: { mode: 'environment', port: 9226 },
+      capabilities: { accounts: false, sessions: true, models: true, stashPrompt: true, theme: true, checkin: false },
+    }));
+
+    const healed = readWorkBuddyTarget({ dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32' });
+    assert.equal(healed.clientType, 'official');
+    assert.equal(healed.binary, binary);
+    assert.equal(healed.dataRoot, undefined);
+    assert.equal(healed.authFile, undefined);
+    assert.deepEqual(healed.cdp, { mode: 'argument', port: 9222 });
+    assert.deepEqual(healed.capabilities, {});
+
+    const profile = getProfile('workbuddy-cn', { dataDir, env: {}, platform: 'win32' });
+    assert.equal(profile.dataRoot, PROFILES['workbuddy-cn'].dataRoot);
+    assert.equal(profile.authFile, PROFILES['workbuddy-cn'].authFile);
+    assert.equal(profile.capabilities.accounts, true);
+    assert.equal(profile.capabilities.checkin, true);
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
 
@@ -299,6 +380,15 @@ test('installer configuration command persists exactly one selected client', () 
     ], { encoding: 'utf8' });
     assert.equal(official.status, 0, official.stderr);
     assert.equal(readWorkBuddyTarget({ dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32' }).clientType, 'official');
+
+    const versioned = spawnSync(process.execPath, [
+      script, '--configure', '--profile', 'workbuddy-cn',
+      '--binary', 'C:\\Apps\\versions\\5.12.3\\WorkBuddy-app.exe', '--version', '5.12.3.0', '--data-dir', dataDir,
+    ], { encoding: 'utf8' });
+    assert.equal(versioned.status, 0, versioned.stderr);
+    const versionedTarget = readWorkBuddyTarget({ dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32' });
+    assert.equal(versionedTarget.clientType, 'official');
+    assert.equal(versionedTarget.binary, 'C:\\Apps\\versions\\5.12.3\\WorkBuddy-app.exe');
 
     const enterprise = spawnSync(process.execPath, [
       script, '--configure', '--profile', 'workbuddy-cn',

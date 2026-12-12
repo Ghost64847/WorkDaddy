@@ -578,9 +578,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.5.1：例行发送（keep-accounts-active 等自动化）默认模型从 deepseek-v4.1-flash
 //         改为 hy4flash-free（Hy4 flash 限时免费），内置任务 JSON 与 agent 任务默认值同步调整。
 // 1.5.2：内置任务描述同步为 Hy4 flash；升级标记哈希与落盘内容不一致时不再永久跳过升级。
+// 1.5.3：WorkBuddy 5.12+ 的 versions\<ver>\WorkBuddy-app.exe 按官方客户端处理，
+//         修复升级后账号页为空（issue #10）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.5.2';
-const DAEMON_BUILD_ID = 'release-1.5.2-builtin-copy';
+const DAEMON_VERSION = '1.5.3';
+const DAEMON_BUILD_ID = 'release-1.5.3-app-target';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

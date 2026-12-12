@@ -33,6 +33,36 @@ test('auth mirror targets cover the client-owned copy under dataRoot/auth', () =
   }
 });
 
+test('auth mirror listing only returns existing .info copies', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-auth-mirror-list-'));
+  try {
+    const profile = { kind: 'workbuddy', dataRoot: root };
+    assert.equal(lib.authMirrorDir(profile), path.join(root, 'auth'));
+    assert.deepEqual(lib.listAuthMirrorFiles(profile), []);
+    fs.mkdirSync(path.join(root, 'auth'), { recursive: true });
+    const info = path.join(root, 'auth', 'workbuddy-desktop.info');
+    fs.writeFileSync(info, '{}');
+    fs.writeFileSync(path.join(root, 'auth', 'workbuddy-desktop.info.observation.json'), '{}');
+    assert.deepEqual(lib.listAuthMirrorFiles(profile), [info]);
+    // 非 workbuddy profile 不读取客户端副本。
+    assert.equal(lib.authMirrorDir({ kind: 'codebuddy', dataRoot: root }), '');
+    assert.deepEqual(lib.listAuthMirrorFiles({ kind: 'codebuddy', dataRoot: root }), []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('current auth resolution prefers the client-owned mirror', () => {
+  const libSource = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'lib.js'), 'utf8');
+  const listRecords = libSource.slice(libSource.indexOf('function listAuthRecords'), libSource.indexOf('function resolveCurrentAuth'));
+  assert.match(listRecords, /listAuthMirrorFiles\(\)/, 'listAuthRecords 必须合并客户端副本');
+  const resolve = libSource.slice(libSource.indexOf('function resolveCurrentAuth'), libSource.indexOf('function currentAuthFile'));
+  assert.match(resolve, /const mirrorCanonical/, 'resolveCurrentAuth 必须识别副本固定文件');
+  assert.match(resolve, /if \(mirrorCanonical\) return/, '副本固定文件必须优先于扩展目录');
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  assert.match(daemon, /auth-mirror-change/, 'daemon 必须监听客户端副本变化');
+});
+
 test('daemon re-applies the pending switch after quitting and before relaunching', () => {
   const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
   assert.match(daemon, /let pendingSwitchUid = '';/);

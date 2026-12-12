@@ -2333,5 +2333,7 @@ module.exports = {
   listAccounts,
   switchTo,
   authMirrorTargets,
+  authMirrorDir,
+  listAuthMirrorFiles,
   deleteAccount,
 };

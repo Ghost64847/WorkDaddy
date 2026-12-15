@@ -179,6 +179,12 @@ begin
   Result := CompareText(Name, ExpectedClientExecutableName()) = 0;
   if (not Result) and ('{#ProfileId}' = 'codebuddy-cn') then
     Result := CompareText(Name, 'CodeBuddy.exe') = 0;
+  // 5.12+ 官方客户端把真正的主程序放在 versions\<ver>\ 下并使用 *-app.exe 名称，
+  // 顶层 WorkBuddy.exe/WorkBuddyAI.exe 只是启动器；两者都属于官方客户端。
+  if (not Result) and ('{#ProfileId}' = 'workbuddy-cn') then
+    Result := CompareText(Name, 'WorkBuddy-app.exe') = 0;
+  if (not Result) and ('{#ProfileId}' = 'workbuddy-ai') then
+    Result := CompareText(Name, 'WorkBuddyAI-app.exe') = 0;
 end;
 
 function UsableClientFile(const Candidate: String): Boolean;

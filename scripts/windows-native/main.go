@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -538,6 +539,165 @@ func productName(profile string) string {
 	return "WorkDaddy"
 }
 
+func isOfficialWorkBuddyProfile(profile string) bool {
+	return profile == profileCN || profile == profileAI
+}
+
+func officialWorkBuddyAppName(profile string) string {
+	if profile == profileAI {
+		return "WorkBuddyAI-app.exe"
+	}
+	return "WorkBuddy-app.exe"
+}
+
+func officialWorkBuddyLauncherName(profile string) string {
+	if profile == profileAI {
+		return "WorkBuddyAI.exe"
+	}
+	return "WorkBuddy.exe"
+}
+
+// 5.12+ official WorkBuddy keeps the real Electron main program under
+// <installRoot>\versions\<ver>\<Product>-app.exe; the top-level launcher does
+// not forward the CDP flag. Resolve the newest existing versioned main program
+// from the same install root so stale target files or official updates cannot
+// break process detection, termination, or CDP startup.
+func officialWorkBuddyInstallRoot(profile, binary string) string {
+	if !isOfficialWorkBuddyProfile(profile) || strings.TrimSpace(binary) == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(strings.TrimSpace(binary))
+	base := filepath.Base(cleaned)
+	parent := filepath.Dir(cleaned)
+	if strings.EqualFold(base, officialWorkBuddyLauncherName(profile)) {
+		return parent
+	}
+	if !strings.EqualFold(base, officialWorkBuddyAppName(profile)) {
+		return ""
+	}
+	versionsDir := filepath.Dir(parent)
+	if strings.EqualFold(filepath.Base(versionsDir), "versions") {
+		return filepath.Dir(versionsDir)
+	}
+	return parent
+}
+
+func isVersionedOfficialWorkBuddyBinary(profile, binary string) bool {
+	if !isOfficialWorkBuddyProfile(profile) {
+		return false
+	}
+	cleaned := filepath.Clean(strings.TrimSpace(binary))
+	if !strings.EqualFold(filepath.Base(cleaned), officialWorkBuddyAppName(profile)) {
+		return false
+	}
+	return strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(cleaned))), "versions")
+}
+
+func parseVersionDirName(name string) ([]int, bool) {
+	if name == "" {
+		return nil, false
+	}
+	parts := strings.Split(name, ".")
+	if len(parts) > 4 {
+		return nil, false
+	}
+	result := make([]int, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			return nil, false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return nil, false
+			}
+		}
+		value, err := strconv.Atoi(part)
+		if err != nil {
+			return nil, false
+		}
+		result = append(result, value)
+	}
+	return result, true
+}
+
+func compareVersionDirNames(left, right string) int {
+	leftParts, leftOK := parseVersionDirName(left)
+	rightParts, rightOK := parseVersionDirName(right)
+	if leftOK && rightOK {
+		count := len(leftParts)
+		if len(rightParts) > count {
+			count = len(rightParts)
+		}
+		for index := 0; index < count; index++ {
+			leftValue, rightValue := 0, 0
+			if index < len(leftParts) {
+				leftValue = leftParts[index]
+			}
+			if index < len(rightParts) {
+				rightValue = rightParts[index]
+			}
+			if leftValue > rightValue {
+				return 1
+			}
+			if leftValue < rightValue {
+				return -1
+			}
+		}
+		return 0
+	}
+	if leftOK {
+		return 1
+	}
+	if rightOK {
+		return -1
+	}
+	return strings.Compare(left, right)
+}
+
+func resolveOfficialWorkBuddyBinary(profile, binary string) (string, string) {
+	cleaned := strings.TrimSpace(binary)
+	root := officialWorkBuddyInstallRoot(profile, cleaned)
+	if root == "" {
+		return cleaned, ""
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "versions"))
+	if err != nil {
+		return cleaned, ""
+	}
+	dirs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, entry.Name())
+		}
+	}
+	sort.SliceStable(dirs, func(i, j int) bool {
+		return compareVersionDirNames(dirs[i], dirs[j]) > 0
+	})
+	for _, dir := range dirs {
+		versionDir := filepath.Join(root, "versions", dir)
+		children, err := os.ReadDir(versionDir)
+		if err != nil {
+			continue
+		}
+		for _, child := range children {
+			if child.IsDir() || !strings.EqualFold(child.Name(), officialWorkBuddyAppName(profile)) {
+				continue
+			}
+			candidate := filepath.Join(versionDir, child.Name())
+			info, err := os.Stat(candidate)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			version := ""
+			if _, ok := parseVersionDirName(dir); ok {
+				version = dir
+			}
+			return filepath.Clean(candidate), version
+		}
+	}
+	return cleaned, ""
+}
+
 func configuredTarget(profile string) workBuddyTarget {
 	dir, err := dataDir(profile)
 	if err != nil {
@@ -576,6 +736,17 @@ func configuredTarget(profile string) workBuddyTarget {
 	}
 	target.Binary = filepath.Clean(configuredBinary)
 	target.ProcessNames = processNames
+	if isOfficialWorkBuddyProfile(profile) &&
+		(strings.EqualFold(strings.TrimSpace(target.ClientType), "official") || officialWorkBuddyInstallRoot(profile, target.Binary) != "") {
+		if resolved, version := resolveOfficialWorkBuddyBinary(profile, target.Binary); resolved != "" {
+			target.Binary = resolved
+			target.ClientType = "official"
+			target.ProcessNames = []string{filepath.Base(resolved)}
+			if version != "" {
+				target.Version = version
+			}
+		}
+	}
 	return target
 }
 
@@ -679,6 +850,17 @@ func targetForBinary(profile, binary string) workBuddyTarget {
 		!codeBuddyExplicitBinaryMatches(profile, binary) {
 		return workBuddyTarget{}
 	}
+	if isOfficialWorkBuddyProfile(profile) {
+		base := filepath.Base(binary)
+		if strings.EqualFold(base, officialWorkBuddyLauncherName(profile)) ||
+			strings.EqualFold(base, officialWorkBuddyAppName(profile)) {
+			resolved, version := resolveOfficialWorkBuddyBinary(profile, binary)
+			return workBuddyTarget{
+				ProfileID: profile, ClientType: "official", Binary: filepath.Clean(resolved), Version: version,
+				ProcessNames: []string{filepath.Base(resolved)},
+			}
+		}
+	}
 	return workBuddyTarget{ProfileID: profile, Binary: filepath.Clean(binary), ProcessNames: processNamesForBinary(binary)}
 }
 
@@ -743,6 +925,18 @@ func matchingWorkBuddyProcessesForTarget(profile string, target workBuddyTarget)
 	if len(target.ProcessNames) > 0 {
 		expectedNames = target.ProcessNames
 	}
+	officialRoot := ""
+	if isOfficialWorkBuddyProfile(profile) && strings.TrimSpace(target.Binary) != "" &&
+		(strings.EqualFold(strings.TrimSpace(target.ClientType), "official") || officialWorkBuddyInstallRoot(profile, target.Binary) != "") {
+		effective := target.Binary
+		if resolved, _ := resolveOfficialWorkBuddyBinary(profile, target.Binary); resolved != "" {
+			effective = resolved
+		}
+		officialRoot = officialWorkBuddyInstallRoot(profile, effective)
+		if officialRoot != "" && isVersionedOfficialWorkBuddyBinary(profile, effective) {
+			expectedNames = []string{officialWorkBuddyAppName(profile)}
+		}
+	}
 	matched := make([]processRecord, 0)
 	for _, record := range records {
 		nameMatches := false
@@ -755,6 +949,11 @@ func matchingWorkBuddyProcessesForTarget(profile string, target workBuddyTarget)
 		pathMatches := target.Binary == "" || (record.Path != "" &&
 			samePath(filepath.Dir(record.Path), filepath.Dir(target.Binary)) &&
 			strings.EqualFold(filepath.Base(record.Path), record.Name))
+		if officialRoot != "" {
+			processRoot := officialWorkBuddyInstallRoot(profile, record.Path)
+			pathMatches = record.Path != "" && processRoot != "" && samePath(processRoot, officialRoot) &&
+				strings.EqualFold(filepath.Base(record.Path), record.Name)
+		}
 		identityMatches := target.Binary != "" || codeBuddyBinaryMatches(profile, record.Path)
 		if nameMatches && pathMatches && identityMatches {
 			matched = append(matched, record)

@@ -184,6 +184,67 @@ test('native lifecycle matching keeps WorkBuddy CN separate from CodeBuddy CN', 
   assert.match(source, /return "WorkBuddy\.exe"/);
 });
 
+test('installer recognizes versioned official -app.exe candidates', () => {
+  const installer = read('scripts/win/workdaddy.iss');
+  assert.match(installer, /WorkBuddy-app\.exe/);
+  assert.match(installer, /WorkBuddyAI-app\.exe/);
+  const start = installer.indexOf('function ClientExecutableNameMatches');
+  const end = installer.indexOf('\nfunction ', start + 1);
+  const block = installer.slice(start, end);
+  assert.match(block, /'WorkBuddy-app\.exe'/);
+  assert.match(block, /'WorkBuddyAI-app\.exe'/);
+});
+
+test('JS process boundary allows official versioned -app.exe process names', () => {
+  const { filterVerifiedWindowsProcesses } = require('../scripts/windows-process-boundary.js');
+  for (const [profileExe, processName] of [
+    ['C:\\Apps\\WorkBuddy\\versions\\5.13.1\\WorkBuddy-app.exe', 'WorkBuddy-app.exe'],
+    ['C:\\Apps\\WorkBuddyAI\\versions\\5.13.1\\WorkBuddyAI-app.exe', 'WorkBuddyAI-app.exe'],
+  ]) {
+    const process = {
+      ProcessId: 910,
+      Name: processName,
+      ExecutablePath: profileExe,
+      CommandLine: profileExe,
+      Owner: 'DESKTOP\\alice',
+      OwnerIsCurrent: true,
+    };
+    const verified = filterVerifiedWindowsProcesses(profileExe, [process], (value) => path.win32.normalize(value));
+    assert.equal(verified.length, 1);
+    assert.equal(verified[0].Name, processName);
+  }
+});
+
+test('native helper resolves versioned official WorkBuddy and matches its install root', () => {
+  const source = read('scripts/windows-native/main.go');
+  assert.match(source, /func officialWorkBuddyInstallRoot\(/);
+  assert.match(source, /func resolveOfficialWorkBuddyBinary\(/);
+  assert.match(source, /func isVersionedOfficialWorkBuddyBinary\(/);
+  assert.match(source, /WorkBuddy-app\.exe/);
+  assert.match(source, /WorkBuddyAI-app\.exe/);
+
+  const configuredStart = source.indexOf('func configuredTarget(');
+  const configuredEnd = source.indexOf('\nfunc codeBuddyFileNameMatches(', configuredStart);
+  assert.ok(configuredStart >= 0 && configuredEnd > configuredStart);
+  const configured = source.slice(configuredStart, configuredEnd);
+  assert.match(configured, /resolveOfficialWorkBuddyBinary\(profile, target\.Binary\)/);
+  assert.match(configured, /target\.ProcessNames = \[\]string\{filepath\.Base\(resolved\)\}/);
+
+  const forBinaryStart = source.indexOf('func targetForBinary(');
+  const forBinaryEnd = source.indexOf('\nfunc enumerateProcesses(', forBinaryStart);
+  assert.ok(forBinaryStart >= 0 && forBinaryEnd > forBinaryStart);
+  const forBinary = source.slice(forBinaryStart, forBinaryEnd);
+  assert.match(forBinary, /resolveOfficialWorkBuddyBinary\(profile, binary\)/);
+  assert.match(forBinary, /ClientType: "official"/);
+
+  const matchStart = source.indexOf('func matchingWorkBuddyProcessesForTarget(');
+  const matchEnd = source.indexOf('\nfunc matchingWorkBuddyProcesses(', matchStart);
+  const match = source.slice(matchStart, matchEnd);
+  assert.match(match, /officialRoot = officialWorkBuddyInstallRoot\(profile, effective\)/);
+  assert.match(match, /samePath\(processRoot, officialRoot\)/);
+  assert.match(match, /expectedNames = \[\]string\{officialWorkBuddyAppName\(profile\)\}/);
+});
+
 test('CodeDaddy installer rejects a wrong executable before native process inspection', () => {
   const installer = read('scripts/win/workdaddy.iss');
   assert.match(installer, /function SelectedClientFile\(const Candidate: String\): Boolean/);

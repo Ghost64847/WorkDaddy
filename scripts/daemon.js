@@ -172,7 +172,7 @@ const {
 } = require('./growth-daily.js');
 const { getProfile, profileDataDir, listInstalledModelSources, sharedDataDir } = require('./profiles.js');
 const plat = require('./platform.js');
-const { readWorkBuddyTarget } = require('./workbuddy-target.js');
+const { readWorkBuddyTarget, officialInstallRoot } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
 const { createCodeBuddyNative } = require('./codebuddy-native.js');
 const { recoverNativeSession } = require('./codebuddy-native-recovery.js');
@@ -595,9 +595,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        没有任何可用共享副本时只跳过本次个性化同步并留日志。
 // 1.6.2：手动复制恢复被删除的会话副本后，清除该 lineage 对目标账号的 excludedUids
 //        残留标记，避免排他状态继续影响后续自动同步的分支修复（PR #14，@liujunchao-nju）。
+// 1.6.3：官方 WorkBuddy 5.12+/5.13+ 的 versions\<ver>\WorkBuddy-app.exe 启动器与
+//        进程匹配按安装根目录解析最新版本，避免升级后旧 target/进程名导致 CDP 起不来。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.2';
-const DAEMON_BUILD_ID = 'release-1.6.2-auto-copy-exclusion-restore';
+const DAEMON_VERSION = '1.6.3';
+const DAEMON_BUILD_ID = 'release-1.6.3-official-versioned-binary';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3309,8 +3311,11 @@ function resolveWorkBuddyBinary() {
     return (wbBinaryCache = envBin);
   }
   if (configuredBin) {
+    const sameDir = runningBin && sameWindowsPath(path.win32.dirname(runningBin), path.win32.dirname(configuredBin));
+    const runningRoot = !PROFILE.customTarget && runningBin ? officialInstallRoot(runningBin, PROFILE.id) : '';
+    const configuredRoot = !PROFILE.customTarget && configuredBin ? officialInstallRoot(configuredBin, PROFILE.id) : '';
     const sameConfiguredInstall = runningBin && PROFILE_BINARY_NAMES.has(path.win32.basename(runningBin).toLowerCase()) &&
-      sameWindowsPath(path.win32.dirname(runningBin), path.win32.dirname(configuredBin));
+      (sameDir || Boolean(runningRoot && configuredRoot && sameWindowsPath(runningRoot, configuredRoot)));
     if (runningBin && !sameConfiguredInstall) {
       throw new Error('检测到当前 profile 正从另一安装目录运行，登录信息未修改');
     }

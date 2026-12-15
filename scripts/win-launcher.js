@@ -49,6 +49,7 @@ if (process.platform === 'win32') {
   }
 }
 const { getProfile, profileDataDir, isCodeBuddyBinary } = require('./profiles.js');
+const { officialInstallRoot } = require('./workbuddy-target.js');
 const { isTargetForProfile } = require('./cdp-targets.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
@@ -1190,6 +1191,12 @@ async function quitWorkBuddy(binary) {
   throw new Error(`${PROFILE.name} 无法在当前权限模式下安全退出（剩余镜像=${names}; PID=${pidsLeft}）。请手动关闭该程序，并用相同权限重新启动 WorkDaddy`);
 }
 
+function sameOfficialInstallRootPath(candidate, expected) {
+  const left = officialInstallRoot(candidate, PROFILE.id);
+  const right = officialInstallRoot(expected, PROFILE.id);
+  return Boolean(left && right && sameWindowsPath(left, right));
+}
+
 function launchWorkBuddy(wb) {
   const environmentMode = !!(PROFILE.cdp && PROFILE.cdp.mode === 'environment');
   const args = environmentMode ? [] : ['--remote-debugging-port=' + CDP_PORT];
@@ -1457,6 +1464,10 @@ function findWorkBuddyNative() {
     : PROFILE.id === 'workbuddy-ai'
     ? [path.join(local, 'Programs', 'WorkBuddyAI'), path.join(local, 'Programs', 'WorkBuddy AI'), path.join(local, 'WorkBuddyAI')]
     : [path.join(local, 'Programs', 'WorkBuddy'), path.join(local, 'WorkBuddy'), path.join(process.env.APPDATA || '', 'WorkBuddy')];
+  if (PROFILE.configuredTarget && !PROFILE.customTarget) {
+    const configuredRoot = officialInstallRoot(PROFILE.appPath, PROFILE.id);
+    if (configuredRoot) scanDirs.push(configuredRoot);
+  }
   const scanCommand = [
     '$roots=@(' + scanDirs.map(powershellLiteral).join(',') + ')',
     'foreach($root in $roots){',
@@ -1471,7 +1482,8 @@ function findWorkBuddyNative() {
       if (!PROFILE_BINARY_NAMES.has(path.win32.basename(item.path).toLowerCase())) continue;
       if (PROFILE.kind === 'codebuddy' && !isCodeBuddyBinary(item.path,PROFILE.id)) continue;
       if (PROFILE.configuredTarget &&
-          !sameWindowsPath(path.win32.dirname(item.path), path.win32.dirname(PROFILE.appPath))) continue;
+          !(sameWindowsPath(path.win32.dirname(item.path), path.win32.dirname(PROFILE.appPath)) ||
+            (!PROFILE.customTarget && sameOfficialInstallRootPath(item.path, PROFILE.appPath)))) continue;
       summary.validCandidateCount += 1;
       summary.selectedSource = item.source;
       summary.completed = true;

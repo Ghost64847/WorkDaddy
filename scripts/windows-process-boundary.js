@@ -6,7 +6,9 @@ const { spawnSync } = require('child_process');
 
 const ALLOWED_WORKBUDDY_PROCESS_NAMES = new Set([
   'workbuddy.exe',
+  'workbuddy-app.exe',
   'workbuddyai.exe',
+  'workbuddyai-app.exe',
   'codebuddy.exe',
 ]);
 

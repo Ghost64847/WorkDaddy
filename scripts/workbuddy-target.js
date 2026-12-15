@@ -14,6 +14,14 @@ const OFFICIAL_WINDOWS_MAIN_NAMES = {
   'workbuddy-cn': ['workbuddy.exe', 'workbuddy-app.exe'],
   'workbuddy-ai': ['workbuddyai.exe', 'workbuddyai-app.exe'],
 };
+const OFFICIAL_WINDOWS_APP_NAMES = {
+  'workbuddy-cn': 'WorkBuddy-app.exe',
+  'workbuddy-ai': 'WorkBuddyAI-app.exe',
+};
+const OFFICIAL_WINDOWS_LAUNCHER_NAMES = {
+  'workbuddy-cn': 'WorkBuddy.exe',
+  'workbuddy-ai': 'WorkBuddyAI.exe',
+};
 
 function clean(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -23,6 +31,90 @@ function isOfficialWindowsMain(binary, profileId) {
   const id = CUSTOM_PROFILES.has(clean(profileId)) ? clean(profileId) : 'workbuddy-cn';
   const name = path.win32.basename(clean(binary)).toLowerCase();
   return OFFICIAL_WINDOWS_MAIN_NAMES[id].includes(name);
+}
+
+// 5.12+ 官方客户端把真正的 Electron 主程序放在 <installRoot>\versions\<ver>\
+// 下，顶层 WorkBuddy.exe 只是不转发调试参数的启动器。安装/升级写出或遗留的
+// target 可能仍指向顶层启动器或旧版本的 versions 目录，读取与执行前统一解析到
+// 同一安装根目录下最新的 *-app.exe，避免找不到/关不掉新版本进程或起不了 CDP。
+function officialInstallRoot(binary, profileId) {
+  const id = CUSTOM_PROFILES.has(clean(profileId)) ? clean(profileId) : 'workbuddy-cn';
+  const cleaned = clean(binary);
+  if (!cleaned) return '';
+  const base = path.win32.basename(cleaned).toLowerCase();
+  const parent = path.win32.dirname(cleaned);
+  if (base === OFFICIAL_WINDOWS_LAUNCHER_NAMES[id].toLowerCase()) return parent;
+  if (base !== OFFICIAL_WINDOWS_APP_NAMES[id].toLowerCase()) return '';
+  const versionsDir = path.win32.dirname(parent);
+  if (path.win32.basename(versionsDir).toLowerCase() === 'versions') {
+    return path.win32.dirname(versionsDir);
+  }
+  return parent;
+}
+
+function compareVersionDirNames(left, right) {
+  const parse = (name) => (/^\d+(?:\.\d+){0,3}$/.test(name) ? name.split('.').map(Number) : null);
+  const leftParts = parse(left);
+  const rightParts = parse(right);
+  if (leftParts && rightParts) {
+    const length = Math.max(leftParts.length, rightParts.length);
+    for (let index = 0; index < length; index += 1) {
+      const diff = (leftParts[index] || 0) - (rightParts[index] || 0);
+      if (diff) return diff;
+    }
+    return 0;
+  }
+  if (leftParts) return 1;
+  if (rightParts) return -1;
+  return String(left).localeCompare(String(right), undefined, { numeric: true });
+}
+
+function resolveOfficialWindowsBinary(binary, profileId, options = {}) {
+  const platform = options.platform || 'win32';
+  const cleaned = clean(binary);
+  if (platform !== 'win32' || !cleaned) return { binary: cleaned, version: '' };
+  const id = CUSTOM_PROFILES.has(clean(profileId)) ? clean(profileId) : 'workbuddy-cn';
+  const root = officialInstallRoot(cleaned, id);
+  if (!root) return { binary: cleaned, version: '' };
+  const versionsDir = path.join(root, 'versions');
+  let entries;
+  try {
+    entries = fs.readdirSync(versionsDir, { withFileTypes: true });
+  } catch (_) {
+    return { binary: cleaned, version: '' };
+  }
+  const expectedName = OFFICIAL_WINDOWS_APP_NAMES[id].toLowerCase();
+  const dirs = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+    .sort((left, right) => compareVersionDirNames(right, left));
+  for (const dir of dirs) {
+    let children;
+    try {
+      children = fs.readdirSync(path.join(versionsDir, dir), { withFileTypes: true });
+    } catch (_) {
+      continue;
+    }
+    const match = children.find((entry) => entry.isFile() && entry.name.toLowerCase() === expectedName);
+    if (!match) continue;
+    return {
+      binary: path.join(versionsDir, dir, match.name),
+      version: /^\d+(?:\.\d+){1,3}$/.test(dir) ? dir : '',
+    };
+  }
+  return { binary: cleaned, version: '' };
+}
+
+function resolveOfficialTarget(target, platform) {
+  if (!target || target.clientType !== 'official' || platform !== 'win32') return target;
+  const resolved = resolveOfficialWindowsBinary(target.binary, target.profileId, { platform });
+  const currentBinary = clean(target.binary);
+  const binaryChanged = Boolean(resolved.binary) && resolved.binary.toLowerCase() !== currentBinary.toLowerCase();
+  const versionChanged = Boolean(resolved.version) && clean(target.version) !== resolved.version;
+  if (!binaryChanged && !versionChanged) return target;
+  return validateTarget({
+    ...target,
+    ...(binaryChanged ? { binary: resolved.binary, processNames: [path.win32.basename(resolved.binary)] } : {}),
+    ...(versionChanged ? { version: resolved.version } : {}),
+  }, { platform });
 }
 
 function emptyTarget(configured = false, source = 'default') {
@@ -425,11 +517,16 @@ function readWorkBuddyTarget({ dataDir, profileId, env = process.env, platform =
     // target（进程名非 .exe），按当前平台严格校验会误报；先按当前平台尝试，
     // 失败则按另一平台校验，仅平台相关约束（.exe / 绝对路径形态）被放宽。
     try {
-      return { ...normalizePersistedTarget(validateTarget(merged, { platform })), configured: true, source: envBinary ? 'environment' : 'file' };
+      const normalized = resolveOfficialTarget(normalizePersistedTarget(validateTarget(merged, { platform })), platform);
+      return { ...normalized, configured: true, source: envBinary ? 'environment' : 'file' };
     } catch (error) {
       const fallbackPlatform = platform === 'win32' ? 'darwin' : 'win32';
       if (fallbackPlatform === platform) throw error;
-      return { ...normalizePersistedTarget(validateTarget(merged, { platform: fallbackPlatform })), configured: true, source: envBinary ? 'environment' : 'file' };
+      const normalized = resolveOfficialTarget(
+        normalizePersistedTarget(validateTarget(merged, { platform: fallbackPlatform })),
+        fallbackPlatform
+      );
+      return { ...normalized, configured: true, source: envBinary ? 'environment' : 'file' };
     }
   }
   if (envBinary) return { configured: true, binary: envBinary, version: envVersion, source: 'environment' };
@@ -500,7 +597,7 @@ function configureFromInstaller(argv = process.argv.slice(2)) {
   }
   const official = isOfficialWindowsMain(binary, profileId);
   const target = official
-    ? buildOfficialTargetFromBinary({ binary, version, profileId, platform: 'win32' })
+    ? resolveOfficialTarget(buildOfficialTargetFromBinary({ binary, version, profileId, platform: 'win32' }), 'win32')
     : buildTargetFromBinary({
       binary,
       version,
@@ -546,6 +643,8 @@ module.exports = {
   buildTargetFromBinary,
   configureFromInstaller,
   inferredProcessNames,
+  officialInstallRoot,
+  resolveOfficialWindowsBinary,
   resolveFromConfig,
   readWorkBuddyTarget,
   removeWorkBuddyTarget,

@@ -106,6 +106,111 @@ test('versioned -app.exe main program is the official client, not an enterprise 
   }
 });
 
+test('official targets resolve the newest versioned -app.exe after launcher or version changes', () => {
+  const root = tempDir();
+  try {
+    const versions = path.join(root, 'versions');
+    for (const ver of ['5.12.3', '5.13.1', '5.13.10']) {
+      const dir = path.join(versions, ver);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'WorkBuddy-app.exe'), 'fixture');
+    }
+    const newest = path.join(versions, '5.13.10', 'WorkBuddy-app.exe');
+    const launcher = path.join(root, 'WorkBuddy.exe');
+    fs.writeFileSync(launcher, 'fixture');
+    const aiDir = path.join(versions, '5.13.1');
+    fs.writeFileSync(path.join(aiDir, 'WorkBuddyAI-app.exe'), 'fixture');
+
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir);
+    const write = (profileId, binary, version, processNames) => fs.writeFileSync(
+      path.join(dataDir, 'workbuddy-target.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        clientType: 'official',
+        profileId,
+        binary,
+        version,
+        processNames,
+        cdp: { mode: 'argument', port: profileId === 'workbuddy-ai' ? 9223 : 9222 },
+        capabilities: {},
+      })
+    );
+
+    write('workbuddy-cn', launcher, '5.12.3.0', ['WorkBuddy.exe']);
+    const fromLauncher = readWorkBuddyTarget({
+      dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32',
+    });
+    assert.equal(fromLauncher.binary, newest);
+    assert.equal(fromLauncher.version, '5.13.10');
+    assert.deepEqual(fromLauncher.processNames, ['WorkBuddy-app.exe']);
+    const launcherProfile = getProfile('workbuddy-cn', { dataDir, env: {}, platform: 'win32' });
+    assert.equal(launcherProfile.appPath, newest);
+    assert.deepEqual(launcherProfile.binaryNames, ['WorkBuddy-app.exe']);
+    assert.equal(launcherProfile.configuredTarget, true);
+    assert.equal(launcherProfile.customTarget, false);
+    assert.equal(launcherProfile.capabilities.accounts, true);
+    assert.equal(launcherProfile.dataRoot, PROFILES['workbuddy-cn'].dataRoot);
+
+    write('workbuddy-cn', path.join(versions, '5.12.3', 'WorkBuddy-app.exe'), '5.12.3.0', ['WorkBuddy-app.exe']);
+    const fromOldVersion = readWorkBuddyTarget({
+      dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32',
+    });
+    assert.equal(fromOldVersion.binary, newest);
+    assert.equal(fromOldVersion.version, '5.13.10');
+    assert.deepEqual(fromOldVersion.processNames, ['WorkBuddy-app.exe']);
+
+    write('workbuddy-ai', path.join(root, 'WorkBuddyAI.exe'), '5.12.3.0', ['WorkBuddyAI.exe']);
+    const aiTarget = readWorkBuddyTarget({
+      dataDir, profileId: 'workbuddy-ai', env: {}, platform: 'win32',
+    });
+    assert.equal(aiTarget.binary, path.join(aiDir, 'WorkBuddyAI-app.exe'));
+    assert.equal(aiTarget.version, '5.13.1');
+    assert.deepEqual(aiTarget.processNames, ['WorkBuddyAI-app.exe']);
+
+    const configured = spawnSync(process.execPath, [
+      path.join(__dirname, '..', 'scripts', 'workbuddy-target.js'),
+      '--configure', '--profile', 'workbuddy-cn',
+      '--binary', launcher, '--version', '5.12.3.0', '--data-dir', dataDir,
+    ], { encoding: 'utf8' });
+    assert.equal(configured.status, 0, configured.stderr);
+    const saved = readWorkBuddyTarget({ dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32' });
+    assert.equal(saved.binary, newest);
+    assert.equal(saved.version, '5.13.10');
+    assert.deepEqual(saved.processNames, ['WorkBuddy-app.exe']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('official top-level target stays unchanged when no versioned layout exists', () => {
+  const root = tempDir();
+  try {
+    const launcher = path.join(root, 'WorkBuddy.exe');
+    fs.writeFileSync(launcher, 'fixture');
+    const dataDir = path.join(root, 'data');
+    fs.mkdirSync(dataDir);
+    fs.writeFileSync(path.join(dataDir, 'workbuddy-target.json'), JSON.stringify({
+      schemaVersion: 1,
+      clientType: 'official',
+      profileId: 'workbuddy-cn',
+      binary: launcher,
+      version: '5.4.4.0',
+      processNames: ['WorkBuddy.exe'],
+      cdp: { mode: 'argument', port: 9222 },
+      capabilities: {},
+    }));
+    const target = readWorkBuddyTarget({
+      dataDir, profileId: 'workbuddy-cn', env: {}, platform: 'win32',
+    });
+    assert.equal(target.binary, launcher);
+    assert.equal(target.version, '5.4.4.0');
+    assert.deepEqual(target.processNames, ['WorkBuddy.exe']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('AI versioned -app.exe main program keeps the AI profile defaults', () => {
   const target = buildTargetFromBinary({
     binary: 'C:\\Users\\tester\\AppData\\Local\\Programs\\WorkBuddyAI\\versions\\5.12.3\\WorkBuddyAI-app.exe',

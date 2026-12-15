@@ -49,7 +49,7 @@ if (process.platform === 'win32') {
   }
 }
 const { getProfile, profileDataDir, isCodeBuddyBinary } = require('./profiles.js');
-const { officialInstallRoot } = require('./workbuddy-target.js');
+const { officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { isTargetForProfile } = require('./cdp-targets.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
@@ -1209,6 +1209,27 @@ function sameOfficialInstallRootPath(candidate, expected) {
   return Boolean(left && right && sameWindowsPath(left, right));
 }
 
+// 5.12+ 官方客户端的顶层 WorkBuddy.exe 只是不转发参数的启动器；实际主程序位于
+// versions\<ver>\WorkBuddy-app.exe。无论安装器 target 是否缺失/陈旧，启动前都解析到
+// 最新版本化主程序，避免启动器异常退出被误报为错误码 14。
+function resolveLatestOfficialWorkBuddyBinary(candidate, options = {}) {
+  const original = String(candidate || '').trim();
+  if (!original) return original;
+  try {
+    const resolved = resolveOfficialWindowsBinary(original, PROFILE.id, { platform: 'win32' });
+    const next = resolved && resolved.binary ? String(resolved.binary).trim() : '';
+    if (!next || sameWindowsPath(next, original)) return original;
+    if (!fs.existsSync(next)) return original;
+    if (!options.quiet) {
+      log('已解析官方版本化 WorkBuddy 主程序: ' + original + ' -> ' + next +
+        (resolved.version ? ' (version=' + resolved.version + ')' : ''));
+    }
+    return next;
+  } catch (_) {
+    return original;
+  }
+}
+
 function launchWorkBuddy(wb) {
   const environmentMode = !!(PROFILE.cdp && PROFILE.cdp.mode === 'environment');
   const args = environmentMode ? [] : ['--remote-debugging-port=' + CDP_PORT];
@@ -1433,7 +1454,10 @@ function findWorkBuddyNative() {
         summary.validCandidateCount += 1;
         summary.selectedSource = item.source;
         summary.completed = true;
-        return fs.realpathSync.native(item.path);
+        const resolvedPath = fs.realpathSync.native(item.path);
+        return typeof resolveLatestOfficialWorkBuddyBinary === 'function'
+          ? resolveLatestOfficialWorkBuddyBinary(resolvedPath)
+          : resolvedPath;
       } catch (_) {}
     }
     return null;
@@ -1665,14 +1689,35 @@ async function waitForWorkBuddyCdpNative(binary) {
   let retriedAfterUpdate = false;
   let installationChanged = false;
   let launchInstallation = null;
+  let launchWasIncomplete = false;
   let launchStartedAt = 0;
+  const resolveBinary = (value, options) => {
+    if (typeof resolveLatestOfficialWorkBuddyBinary !== 'function') return value;
+    try {
+      return resolveLatestOfficialWorkBuddyBinary(value, options) || value;
+    } catch (_) {
+      return value;
+    }
+  };
+  const sameBinary = (left, right) => {
+    if (!left || !right) return false;
+    if (typeof sameWindowsPath === 'function') return sameWindowsPath(left, right);
+    return String(left).toLowerCase() === String(right).toLowerCase();
+  };
+  binary = resolveBinary(binary, { quiet: false });
   const start = () => {
+    const resolved = resolveBinary(binary, { quiet: true });
+    if (resolved && !sameBinary(resolved, binary)) {
+      log('启动前切换到新的 WorkBuddy 主程序: ' + resolved);
+      binary = resolved;
+    }
     launchInstallation = readWorkBuddyInstallation(binary);
+    launchWasIncomplete = launchInstallation && launchInstallation.ready === false;
     installationChanged = false;
     nativeLaunchState = launchWorkBuddy(binary);
     launchStartedAt = Date.now();
     log('WorkBuddy 启动请求已派发 method=' + nativeLaunchState.method + ' expectedPort=' + CDP_PORT +
-      (nativeLaunchState.pid ? ' pid=' + nativeLaunchState.pid : ''));
+      ' binary=' + binary + (nativeLaunchState.pid ? ' pid=' + nativeLaunchState.pid : ''));
   };
   start();
   const deadline = Date.now() + CDP_STARTUP_TIMEOUT_MS;
@@ -1686,19 +1731,32 @@ async function waitForWorkBuddyCdpNative(binary) {
         return true;
       }
     }
+    const resolved = resolveBinary(binary, { quiet: true });
+    if (resolved && !sameBinary(resolved, binary)) {
+      log('检测到新的 WorkBuddy 主程序，切换到: ' + resolved);
+      binary = resolved;
+      installationChanged = true;
+    }
     const installation = readWorkBuddyInstallation(binary);
     installationChanged = installationChanged || installation.signature !== launchInstallation.signature;
+    const installationIncomplete = installation.ready === false || launchWasIncomplete;
     const launchFailed = nativeLaunchFailed(nativeLaunchState);
     const handoffExited = Number.isInteger(nativeLaunchState && nativeLaunchState.exitCode) &&
       Date.now() - launchStartedAt >= 5000;
-    if (installationChanged && !retriedAfterUpdate && (launchFailed || handoffExited)) {
+    if ((installationChanged || installationIncomplete) && !retriedAfterUpdate && (launchFailed || handoffExited)) {
       retriedAfterUpdate = true;
-      // A changed executable/archive during this attempt is evidence of an
+      // A changed/incomplete executable or archive during this attempt is evidence of an
       // installation write, even when the launching child exits successfully
       // after a single-instance handoff. Keep the original startup deadline
       // and exact-process checks for both exit paths.
-      log('启动期间安装文件发生变化，等待稳定后重试一次');
+      log('启动期间 WorkBuddy 安装文件发生变化或不完整，等待稳定后重试一次 changed=' +
+        installationChanged + ' incomplete=' + installationIncomplete + ' binary=' + binary);
       await waitForStableWorkBuddyInstallation(binary, deadline);
+      const stableResolved = resolveBinary(binary, { quiet: true });
+      if (stableResolved && !sameBinary(stableResolved, binary)) {
+        binary = stableResolved;
+        await waitForStableWorkBuddyInstallation(binary, deadline);
+      }
       // The official updater may have already restarted a usable instance.
       // Reuse its verified CDP endpoint instead of stopping it again.
       for (const port of cdpPortCandidates()) {
@@ -1723,7 +1781,8 @@ async function waitForWorkBuddyCdpNative(binary) {
         continue;
       }
       const error = new Error('WorkBuddy 启动进程异常退出' +
-        (nativeLaunchState.errorCode ? '（' + nativeLaunchState.errorCode + '）' : '（退出码 ' + nativeLaunchState.exitCode + ' / 0x' + (nativeLaunchState.exitCode >>> 0).toString(16).toUpperCase().padStart(8, '0') + '）'));
+        (nativeLaunchState.errorCode ? '（' + nativeLaunchState.errorCode + '）' : '（退出码 ' + nativeLaunchState.exitCode + ' / 0x' + (nativeLaunchState.exitCode >>> 0).toString(16).toUpperCase().padStart(8, '0') + '）') +
+        ' binary=' + binary);
       error.exitCode = 14;
       throw error;
     }
@@ -1876,6 +1935,7 @@ if (require.main === module && process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
 module.exports = {
   nativeLaunchFailed,
   nativeStartupExitCode,
+  resolveLatestOfficialWorkBuddyBinary,
   strictPowerShellLines,
   getWorkBuddyProcesses,
   workBuddyProcesses,

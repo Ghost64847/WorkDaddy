@@ -1609,7 +1609,7 @@ func startupFailureMessage(code int) string {
 	case exitPreserveLifecycle:
 		detail = "无法安全确认当前组件的归属，已保留现有进程。请手动退出当前客户端及其 WorkDaddy 后重试。"
 	case 14:
-		detail = "WorkBuddy 启动进程异常退出。请等待官方更新完成后重试；具体退出码（含十六进制）见日志。"
+		detail = "WorkBuddy 启动进程异常退出。若官方客户端刚更新完，请先手动打开 WorkBuddy 等待更新完成，完全退出后再从 WorkDaddy 重试；具体退出码（含十六进制）见日志。"
 	case 15:
 		detail = "WorkBuddy 安装文件仍在变化或尚不完整。请等待官方更新完成后重试。"
 	case exitChildSpawnBlocked:

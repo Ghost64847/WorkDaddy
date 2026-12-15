@@ -85,6 +85,8 @@ const {
   AUTH_FILE,
   authDir,
   authFileOverrideNotice,
+  authMirrorPath,
+  authStoragePaths,
   listAuthRecords,
   currentAuthFile,
   resolveCurrentAuth,
@@ -108,6 +110,10 @@ const {
   normalizeAccountImportJson, // [wd-compat] 明文/信封账号导入归一化
   backupPath,
   updateMeta,
+  retireLogoutMarker,
+  writeLogoutMarker,
+  normalizeAuthDomain,
+  tokenIssuerOrigin,
   canonicalWorkspace,
   getAutoCopyRules,
   dedupeAutoCopySessionRows,
@@ -172,7 +178,7 @@ const {
 } = require('./growth-daily.js');
 const { getProfile, profileDataDir, listInstalledModelSources, sharedDataDir } = require('./profiles.js');
 const plat = require('./platform.js');
-const { readWorkBuddyTarget, officialInstallRoot } = require('./workbuddy-target.js');
+const { readWorkBuddyTarget, officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
 const { createCodeBuddyNative } = require('./codebuddy-native.js');
 const { recoverNativeSession } = require('./codebuddy-native-recovery.js');
@@ -606,9 +612,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        调用中的 -WindowStyle Hidden，进一步降低被安全软件拦截的风险。
 // 1.7.3：Windows 启动/常规路径继续去除 PowerShell 依赖：运行中 WorkBuddy 路径改用
 //        原生 helper 枚举，防休眠改用原生 keep-awake 模式；安装目录路径统一安全解析。
+// 1.7.4：适配 WorkBuddy 5.13+ 镜像登录态：假退出同时清理旧目录与镜像并写退出标记，
+//        切号清理两侧标记，无感登录保存完整账号快照与登录位信息；自动更新增加超时、
+//        失败状态恢复、安装器退出回收与前端轮询兜底；Windows 启动前解析版本化主程序。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.3';
-const DAEMON_BUILD_ID = 'release-1.7.3-startup-native-hardening';
+const DAEMON_VERSION = '1.7.4';
+const DAEMON_BUILD_ID = 'release-1.7.4-auth-mirror-update-reliability';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -809,11 +818,16 @@ const UPDATE_SOURCES = [
 const UPDATE_API = UPDATE_SOURCES[0].api; // 首选源（日志/调试兼容保留）
 const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（GitHub 未认证限流 60 次/h）
 const UPDATE_REQ_TIMEOUT = 10000; // 网络超时，超时静默失败不阻塞面板
+const UPDATE_DOWNLOAD_TIMEOUT_MS = 30000; // 下载/校验期间 30 秒无任何进展即失败，避免永久卡在下载中
+const UPDATE_DOWNLOAD_MAX_REDIRECTS = 5;
+const UPDATE_DOWNLOAD_ATTEMPTS = 2;
+const UPDATE_ATTEMPT_RECOVERY_MS = 24 * 3600 * 1000;
+const UPDATE_INSTALLER_OPEN_TTL_MS = 10 * 60 * 1000;
 const UPDATE_DIR = path.join(DATA_DIR, 'update'); // 下载/解包目录
 const UPDATE_CHECK_CACHE = path.join(DATA_DIR, 'update-check.json');
 const UPDATE_ATTEMPT_FILE = path.join(UPDATE_DIR, 'last-attempt.json');
 const UPDATE_DEBUG_LOG = path.join(UPDATE_DIR, 'update-debug.log');
-// 更新状态机（面板轮询用）：idle | checking | downloading | verifying | installing | done | error
+// 更新状态机（面板轮询用）：idle | checking | downloading | verifying | installing | installer-opened | error
 const updateState = {
   status: 'idle',
   latest: null,
@@ -830,17 +844,58 @@ const updateState = {
   error: null,
   checkedAt: 0,
   attemptId: null,
+  installerOpenedAt: 0,
   source: null, // 本次/上次检查成功的更新源（github | gitee），用于粘性优先与面板展示
 };
 let updateTimer = null;
 let updateDownloadPromise = null;
 let updateApplyPromise = null;
+let activeWindowsInstaller = null;
 
 // 启动时读取上次成功的更新源（粘性源）：下次检查优先用它，避免 GitHub 不通时每次都白等一次超时。
 try {
   const c = JSON.parse(fs.readFileSync(UPDATE_CHECK_CACHE, 'utf8'));
   if (c && UPDATE_SOURCES.some((s) => s.id === c.source)) updateState.source = c.source;
 } catch (_) {}
+
+function updateOperationActive() {
+  return updateState.status === 'downloading' ||
+    updateState.status === 'verifying' ||
+    updateState.status === 'installing' ||
+    updateState.status === 'installer-opened' ||
+    !!updateDownloadPromise ||
+    !!updateApplyPromise;
+}
+
+function setUpdateError(error, message) {
+  updateState.status = 'error';
+  updateState.error = error && error.message ? error.message : String(error || '更新失败');
+  updateState.message = message || '更新失败，可重试';
+}
+
+// 上次 mac/旧链路更新脚本在替换文件前失败/回滚后，新启动的 daemon 版本仍等于
+// fromVersion；把持久化的 attempt 恢复为可见错误，面板重启等待能立刻结束而不是干等超时。
+function recoverFailedUpdateAttempt() {
+  try {
+    const attempt = JSON.parse(fs.readFileSync(UPDATE_ATTEMPT_FILE, 'utf8'));
+    if (!attempt || typeof attempt !== 'object') return;
+    if (attempt.platform !== process.platform) return;
+    if (attempt.fromVersion !== DAEMON_VERSION) return;
+    if (attempt.status !== 'starting' && attempt.status !== 'script-started') return;
+    if (attempt.targetVersion && semverCompare(attempt.targetVersion, DAEMON_VERSION) === 0) return;
+    const startedAt = Date.parse(String(attempt.startedAt || ''));
+    if (Number.isFinite(startedAt) && Date.now() - startedAt > UPDATE_ATTEMPT_RECOVERY_MS) return;
+    updateState.latest = attempt.targetVersion || updateState.latest;
+    updateState.attemptId = attempt.id || updateState.attemptId;
+    setUpdateError(new Error('上次更新未完成，已保留当前版本'), '上次更新失败，可重试');
+    updateDebug('apply-recovered-failure', {
+      attemptId: attempt.id || null,
+      fromVersion: attempt.fromVersion || null,
+      targetVersion: attempt.targetVersion || null,
+    });
+  } catch (_) {}
+}
+recoverFailedUpdateAttempt();
 
 // 源尝试顺序：粘性源优先，其余按 UPDATE_SOURCES 定义顺序补齐
 function updateSourceOrder() {
@@ -1036,6 +1091,11 @@ function checkUpdate(force) {
     return Promise.resolve(updateState);
   }
   if (IS_PORTABLE_WIN) return Promise.resolve(updateState);
+  // 下载/校验/安装进行中时，面板打开触发的更新检查不得覆盖活动状态机。
+  if (updateOperationActive()) {
+    updateDebug('check-skip-active', { status: updateState.status });
+    return Promise.resolve(updateState);
+  }
   if (!force && updateTimer) {
     // 有缓存且未过期且非强制 → 直接返回缓存（面板高频打开不重复请求）
     if (Date.now() - updateState.checkedAt < UPDATE_CHECK_INTERVAL && updateState.latest) {
@@ -1076,8 +1136,11 @@ function checkUpdate(force) {
       updateState.dmgSha256 = packageCandidate ? packageCandidate.dmgSha256 : null;
       updateState.assetName = packageCandidate && packageCandidate.asset ? packageCandidate.asset.name : null;
       updateState.checkedAt = Date.now();
-      updateState.status = 'idle';
-      updateState.message = updateState.hasUpdate ? '发现新版本 v' + latestCandidate.latest : '已是最新版本';
+      updateState.error = null;
+      if (updateState.status === 'checking') {
+        updateState.status = 'idle';
+        updateState.message = updateState.hasUpdate ? '发现新版本 v' + latestCandidate.latest : '已是最新版本';
+      }
       // 缓存发布信息（含成功的更新源），不缓存依赖当前运行版本的判断结果。
       try { fs.writeFileSync(UPDATE_CHECK_CACHE, JSON.stringify({ latest: latestCandidate.latest, source: updateState.source, dmgUrl: updateState.dmgUrl, dmgSize: updateState.dmgSize, dmgSha256: updateState.dmgSha256, assetName: updateState.assetName, notes: updateState.notes, checkedAt: updateState.checkedAt })); } catch (_) {}
       log(`[update] 检查完成: source=${updateState.source} latest=${latestCandidate.latest} hasUpdate=${updateState.hasUpdate} (current=${DAEMON_VERSION})`);
@@ -1085,9 +1148,11 @@ function checkUpdate(force) {
       return updateState;
     })
     .catch((e) => {
-      updateState.status = 'idle';
-      updateState.error = e.message;
-      updateState.message = '检查更新失败';
+      if (updateState.status === 'checking') {
+        updateState.status = 'idle';
+        updateState.error = e.message;
+        updateState.message = '检查更新失败';
+      }
       log(`[update] 检查失败: ${e.message}`);
       updateDebug('check-error', { error: e.message });
       // 尝试读缓存兜底（上次成功的结果）
@@ -1103,7 +1168,9 @@ function checkUpdate(force) {
         updateState.notes = c.notes;
         updateState.checkedAt = c.checkedAt || Date.now();
         if (UPDATE_SOURCES.some((s) => s.id === c.source)) updateState.source = c.source;
-        updateState.message = updateState.hasUpdate ? '发现新版本 v' + cachedLatest : '已是最新版本';
+        if (updateState.status !== 'error' && updateState.status !== 'downloading' && updateState.status !== 'verifying' && updateState.status !== 'installing' && updateState.status !== 'installer-opened') {
+          updateState.message = updateState.hasUpdate ? '发现新版本 v' + cachedLatest : '已是最新版本';
+        }
       } catch (_) {}
       return updateState;
     });
@@ -1114,16 +1181,42 @@ function checkUpdate(force) {
 function downloadUpdate() {
   if (IS_PORTABLE_WIN) return Promise.reject(new Error('便携版请从发布页手动下载新版 ZIP'));
   if (updateDownloadPromise) return updateDownloadPromise;
-  updateDownloadPromise = Promise.resolve()
-    .then(() => downloadUpdateInternal())
-    .finally(() => { updateDownloadPromise = null; });
+  const run = async () => {
+    let lastError = null;
+    for (let attempt = 1; attempt <= UPDATE_DOWNLOAD_ATTEMPTS; attempt++) {
+      try {
+        return await downloadUpdateInternal();
+      } catch (error) {
+        lastError = error;
+        const retryable = error && error.retryable === true;
+        if (attempt < UPDATE_DOWNLOAD_ATTEMPTS && retryable) {
+          updateState.status = 'downloading';
+          updateState.message = '下载中断，正在重试…';
+          updateState.error = null;
+          updateState.downloadRate = 0;
+          updateDebug('download-retry', { attempt, nextAttempt: attempt + 1, error: error.message });
+          await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
+          continue;
+        }
+        break;
+      }
+    }
+    if (lastError) {
+      if (updateState.status !== 'error') setUpdateError(lastError, '下载安装包失败');
+      throw lastError;
+    }
+  };
+  updateDownloadPromise = run().finally(() => { updateDownloadPromise = null; });
   return updateDownloadPromise;
 }
 
-function downloadUpdateInternal() {
-  if (!updateState.dmgUrl) {
-    updateDebug('download-error', { error: '无可用安装包', latest: updateState.latest, assetName: updateState.assetName });
-    return Promise.reject(new Error('无可用安装包'));
+function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
+  const sourceUrl = downloadUrl || updateState.dmgUrl;
+  if (!sourceUrl) {
+    const error = new Error('无可用安装包');
+    updateDebug('download-error', { stage: 'preflight', error: error.message, latest: updateState.latest, assetName: updateState.assetName });
+    setUpdateError(error, '无可用安装包');
+    return Promise.reject(error);
   }
   fs.mkdirSync(UPDATE_DIR, { recursive: true });
   updateState.downloaded = false;
@@ -1148,13 +1241,14 @@ function downloadUpdateInternal() {
   if (!expectSha) {
     // Gitee 资产没有 asset.digest，哈希来自 Release notes 里的逐文件 SHA-256。
     const error = new Error('发布未提供可信的 SHA-256，已停止更新');
+    error.retryable = false;
     updateState.status = 'error';
     updateState.error = error.message;
     updateState.message = '安装包缺少完整性校验，已停止更新';
     updateDebug('download-error', { stage: 'preflight', error: error.message, target: path.basename(target) });
     return Promise.reject(error);
   }
-  if (fs.existsSync(target)) {
+  if (redirectDepth === 0 && fs.existsSync(target)) {
     const checked = validateUpdateArtifact(target, expectSha);
     if (checked.ok) {
       updateState.downloaded = true;
@@ -1178,40 +1272,94 @@ function downloadUpdateInternal() {
     const mod = require('https');
     const cleanupTemp = () => { try { fs.unlinkSync(tempTarget); } catch (_) {} };
     let settled = false;
-    const failDownload = (error) => {
+    let req = null;
+    let res = null;
+    let out = null;
+    let idleTimer = null;
+    const clearIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } };
+    const failDownload = (error, stage = 'stream', retryable = true) => {
       if (settled) return;
       settled = true;
+      clearIdle();
       cleanupTemp();
-      updateState.status = 'error';
-      updateState.error = error && error.message ? error.message : String(error);
-      updateState.message = '下载安装包失败';
+      try { if (out) out.destroy(); } catch (_) {}
+      try { if (res) res.destroy(); } catch (_) {}
+      try { if (req) req.destroy(); } catch (_) {}
       const failure = error instanceof Error ? error : new Error(String(error));
-      log(`[update] 下载失败 stage=stream target=${path.basename(target)} temp=${path.basename(tempTarget)}: ${failure.message}`);
-      updateDebug('download-error', { stage: 'stream', error: failure.message, target: path.basename(target), tempTarget: path.basename(tempTarget) });
+      if (retryable) failure.retryable = true;
+      updateState.status = 'error';
+      updateState.error = failure.message;
+      updateState.message = '下载安装包失败';
+      log(`[update] 下载失败 stage=${stage} target=${path.basename(target)} temp=${path.basename(tempTarget)}: ${failure.message}`);
+      updateDebug('download-error', { stage, error: failure.message, target: path.basename(target), tempTarget: path.basename(tempTarget) });
       reject(failure);
     };
-    mod.get(updateState.dmgUrl, { headers: { 'User-Agent': 'WorkDaddy/' + DAEMON_VERSION } }, (res) => {
+    const touch = () => {
+      if (settled) return;
+      clearIdle();
+      idleTimer = setTimeout(() => {
+        failDownload(new Error(`下载超时（${Math.round(UPDATE_DOWNLOAD_TIMEOUT_MS / 1000)} 秒无数据）`), 'timeout', true);
+      }, UPDATE_DOWNLOAD_TIMEOUT_MS);
+      if (idleTimer.unref) idleTimer.unref();
+    };
+    touch();
+    const onResponse = (response) => {
+      if (settled) {
+        try { response.resume(); } catch (_) {}
+        return;
+      }
+      res = response;
+      touch();
       updateDebug('download-response', { statusCode: res.statusCode, contentType: res.headers['content-type'] || null, contentLength: res.headers['content-length'] || null, target: path.basename(target) });
-      if (res.statusCode >= 400) return failDownload(new Error('下载失败 HTTP ' + res.statusCode));
-      if ((res.statusCode >= 300) && res.headers.location) {
-        // 跟随重定向（GitHub 资产会 302 到 objects.githubusercontent.com）
-        updateState.dmgUrl = res.headers.location;
-        resolve(downloadUpdateInternal());
+      if (res.statusCode >= 400) {
         res.resume();
+        return failDownload(new Error('下载失败 HTTP ' + res.statusCode), 'http', res.statusCode >= 500 || res.statusCode === 429);
+      }
+      if ((res.statusCode >= 300) && res.headers.location) {
+        // 跟随重定向（GitHub 资产会 302 到 objects.githubusercontent.com）。
+        // 只对本次请求使用重定向后的 URL，不覆盖 updateState.dmgUrl，保证重试走原始地址。
+        if (redirectDepth >= UPDATE_DOWNLOAD_MAX_REDIRECTS) {
+          res.resume();
+          return failDownload(new Error('下载重定向次数过多'), 'redirect', false);
+        }
+        let nextUrl;
+        try {
+          nextUrl = new URL(res.headers.location, sourceUrl).href;
+        } catch (_) {
+          res.resume();
+          return failDownload(new Error('下载重定向地址无效'), 'redirect', false);
+        }
+        if (!/^https?:\/\//i.test(nextUrl)) {
+          res.resume();
+          return failDownload(new Error('下载重定向仅支持 http(s) 地址'), 'redirect', false);
+        }
+        settled = true;
+        clearIdle();
+        try { res.resume(); } catch (_) {}
+        downloadUpdateInternal(redirectDepth + 1, nextUrl).then(resolve, reject);
         return;
       }
       const contentType = String(res.headers['content-type'] || '').toLowerCase();
       if (IS_MAC && /text\/html|application\/json/.test(contentType)) {
         res.resume();
-        return failDownload(new Error(`下载响应不是 DMG (content-type=${contentType})`));
+        return failDownload(new Error(`下载响应不是 DMG (content-type=${contentType})`), 'response', false);
       }
-      const total = parseInt(res.headers['content-length'] || '0', 10) || updateState.dmgSize;
+      const declaredLength = parseInt(res.headers['content-length'] || '0', 10) || 0;
+      const total = declaredLength || updateState.dmgSize;
       let received = 0;
       let lastDebugProgress = -1;
       const startedAt = Date.now();
       updateState.totalBytes = total || 0;
-      const out = fs.createWriteStream(tempTarget, { flags: 'wx' });
+      try {
+        out = fs.createWriteStream(tempTarget, { flags: 'wx' });
+      } catch (error) {
+        res.resume();
+        return failDownload(new Error('无法创建临时文件: ' + error.message), 'stream', false);
+      }
+      out.on('error', (error) => failDownload(error, 'stream', true));
       res.on('data', (c) => {
+        if (settled) return;
+        touch();
         received += c.length;
         updateState.downloadedBytes = received;
         const elapsed = Math.max(0.001, (Date.now() - startedAt) / 1000);
@@ -1225,12 +1373,24 @@ function downloadUpdateInternal() {
           }
         }
       });
+      res.on('aborted', () => failDownload(new Error('下载连接中断'), 'stream', true));
+      res.on('error', (error) => failDownload(error, 'stream', true));
       res.pipe(out);
       out.on('finish', () => {
+        if (settled) return;
+        clearIdle();
+        if (declaredLength > 0 && received !== declaredLength) {
+          return failDownload(new Error(`下载内容不完整 (${received}/${declaredLength})`), 'stream', true);
+        }
         updateState.progress = 100;
         updateState.status = 'verifying';
         updateState.message = '校验安装包…';
-        const checked = validateUpdateArtifact(tempTarget, expectSha);
+        let checked;
+        try {
+          checked = validateUpdateArtifact(tempTarget, expectSha);
+        } catch (error) {
+          checked = { ok: false, reason: error && error.message ? error.message : String(error) };
+        }
         if (!checked.ok) {
           settled = true;
           cleanupTemp();
@@ -1243,7 +1403,7 @@ function downloadUpdateInternal() {
         try {
           fs.renameSync(tempTarget, target);
         } catch (error) {
-          return failDownload(new Error('安装包落盘失败: ' + error.message));
+          return failDownload(new Error('安装包落盘失败: ' + error.message), 'stream', false);
         }
         settled = true;
         updateState.downloaded = true;
@@ -1257,9 +1417,13 @@ function downloadUpdateInternal() {
         updateDebug('download-verified', { target: path.basename(target), size: received, sha256: checked.digest });
         resolve(target);
       });
-      out.on('error', failDownload);
-      res.on('error', failDownload);
-    }).on('error', failDownload);
+    };
+    try {
+      req = mod.get(sourceUrl, { headers: { 'User-Agent': 'WorkDaddy/' + DAEMON_VERSION } }, onResponse);
+      req.on('error', (error) => failDownload(error, 'stream', true));
+    } catch (error) {
+      failDownload(error, 'stream', true);
+    }
   });
 }
 
@@ -1407,10 +1571,15 @@ function httpJson(url, method, body, headers) {
 
 // 把 OAuth token + 账号信息拼成官方 workbuddy-desktop.info 结构
 // （{account, auth, accounts, allAccounts}，与 lib.js switchTo 写回的格式一致）
-function buildSeamlessAuthFile(tokenData, accData) {
+function buildSeamlessAuthFile(tokenData, accData, accountSnapshot) {
   const now = Date.now();
   const rawToken = tokenData && typeof tokenData === 'object' ? tokenData : {};
-  const domain = String(rawToken.domain || '');
+  let domain = String(rawToken.domain || '');
+  const accessToken = String(rawToken.accessToken || rawToken.access_token || '');
+  if (!domain) {
+    const issuer = tokenIssuerOrigin(accessToken);
+    if (issuer) domain = issuer.replace(/^https?:\/\//i, '').split('/')[0];
+  }
   let expiresAt = normTs(rawToken.expiresAt != null ? rawToken.expiresAt : rawToken.expires_at);
   if (expiresAt == null) {
     const expiresIn = Number(rawToken.expiresIn != null ? rawToken.expiresIn : rawToken.expires_in);
@@ -1441,7 +1610,7 @@ function buildSeamlessAuthFile(tokenData, accData) {
   // 保留官方响应中的额外字段（例如 idToken/sessionState），只覆盖标准字段。
   // WorkBuddy 后续可能依赖这些字段，不能把 OAuth 响应压缩成固定白名单。
   const authObj = Object.assign({}, rawToken, {
-    accessToken: String(rawToken.accessToken || rawToken.access_token || ''),
+    accessToken,
     refreshToken: String(rawToken.refreshToken || rawToken.refresh_token || ''),
     tokenType: String(rawToken.tokenType || rawToken.token_type || 'Bearer'),
     domain,
@@ -1460,18 +1629,33 @@ function buildSeamlessAuthFile(tokenData, accData) {
     authObj.refreshExpiresIn = 0;
   }
 
-  // 合并现有登录文件里的 allAccounts（按 uid 去重），保持与官方文件结构一致
+  // 优先采用官方 /v2/plugin/accounts 返回的完整账号快照；接口不可用时沿用当前
+  // 登录文件里的 allAccounts，保持与官方 createSession 的 accounts/allAccounts 结构一致。
   let all = [];
   try {
     const activeAuthFile = currentAuthFile();
     const cur = activeAuthFile ? wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(activeAuthFile, 'utf8'))) : null; // [wd-compat]
-    const arr = cur.allAccounts || cur.accounts;
+    const arr = cur && (cur.allAccounts || cur.accounts);
     if (Array.isArray(arr)) all = arr;
   } catch (_) {}
-  all = all.filter((a) => a && a.uid !== accountObj.uid);
-  all.push(accountObj);
-
-  return { account: accountObj, auth: authObj, accounts: all, allAccounts: all };
+  const snapshot = Array.isArray(accountSnapshot)
+    ? accountSnapshot.filter((item) => item && typeof item === 'object' && String(item.uid || '').trim())
+    : [];
+  if (snapshot.length) all = snapshot;
+  const merged = [];
+  let matched = false;
+  for (const item of all) {
+    if (!item || typeof item !== 'object') continue;
+    if (String(item.uid || '') === accountObj.uid) {
+      merged.push(Object.assign({}, item, accountObj));
+      matched = true;
+    } else {
+      merged.push(item);
+    }
+  }
+  if (!matched) merged.push(accountObj);
+  const enabled = merged.filter((item) => item && item.pluginEnabled !== false);
+  return { account: accountObj, auth: authObj, accounts: enabled.length ? enabled : merged, allAccounts: merged };
 }
 
 function scheduleOAuthStateCleanup(loginId) {
@@ -1480,12 +1664,12 @@ function scheduleOAuthStateCleanup(loginId) {
 }
 
 // 把无感登录采集到的账号写入 accounts/<uid>.info 备份（不触碰当前登录文件）
-function saveSeamlessAccount(tokenData, accData) {
+function saveSeamlessAccount(tokenData, accData, accountSnapshot) {
   if (!String(accData.uid || '')) throw new Error('官方接口未返回 uid，无法保存账号');
   const uid = accountIdentity(accData);
   ensureDirs(DATA_DIR);
   migrateAccountIdentities(DATA_DIR);
-  const session = buildSeamlessAuthFile(tokenData, accData);
+  const session = buildSeamlessAuthFile(tokenData, accData, accountSnapshot);
   const dest = backupPath(DATA_DIR, uid);
   const tmp = dest + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(session, null, 2), { mode: 0o600 });
@@ -1493,11 +1677,15 @@ function saveSeamlessAccount(tokenData, accData) {
   fs.chmodSync(dest, 0o600);
   updateMeta(DATA_DIR, {
     uid: String(accData.uid),
+    rawUid: String(accData.uid),
     type: accData.type,
     enterpriseId: accData.enterpriseId,
     nickname: accData.nickname || '',
     uin: accData.uin || '',
     phone: accData.phoneNumber || '',
+    authFileName: AUTH_FILE ? String(AUTH_FILE).replace(/^.*[\\/]/, '') : '',
+    authDomain: normalizeAuthDomain(session.auth.domain),
+    authIssuer: tokenIssuerOrigin(session.auth.accessToken),
   });
   log(`[oauth] 无感登录已入库账号 ${accData.nickname || uid} (${uid}) -> ${dest}`);
   return { uid, nickname: accData.nickname || '', email: accData.email || '' };
@@ -1524,8 +1712,13 @@ async function oauthPollOnce(loginId) {
   const accessToken = data.accessToken || data.access_token || '';
   if (!accessToken) return { done: false };
 
-  // 已授权：拉取账号信息并入库
-  const accHeaders = { Authorization: `Bearer ${accessToken}` };
+  // 已授权：按官方客户端顺序拉取账号信息 + 完整账号快照（/accounts）后入库
+  const accHeaders = {
+    Authorization: `Bearer ${accessToken}`,
+    'X-No-User-Id': 'true',
+    'X-No-Enterprise-Id': 'true',
+    'X-No-Department-Info': 'true',
+  };
   if (data.domain) accHeaders['X-Domain'] = data.domain;
   const accResp = await httpJson(
     `${WB_API_ENDPOINT}${WB_API_PREFIX}/login/account?state=${encodeURIComponent(info.state)}`,
@@ -1533,10 +1726,37 @@ async function oauthPollOnce(loginId) {
     null,
     accHeaders
   );
+  const accCode = accResp && typeof accResp.code === 'number' ? accResp.code : 0;
+  if (accCode !== 0 && accCode !== 200) {
+    if (accCode === 12151) return { done: false };
+    info.done = true;
+    info.error = (accResp && (accResp.msg || accResp.message)) || `获取账号信息失败（code=${accCode}）`;
+    scheduleOAuthStateCleanup(loginId);
+    return { done: true, error: info.error };
+  }
   const accData = (accResp && accResp.data) || {};
+  let accountSnapshot = null;
+  if (String(accData.uid || '')) {
+    try {
+      const snapshotHeaders = {
+        Authorization: `Bearer ${accessToken}`,
+        'X-No-Department-Info': 'true',
+      };
+      if (data.domain) snapshotHeaders['X-Domain'] = data.domain;
+      const snapResp = await httpJson(
+        `${WB_API_ENDPOINT}${WB_API_PREFIX}/accounts`,
+        'GET',
+        null,
+        snapshotHeaders
+      );
+      const list = snapResp && snapResp.data && Array.isArray(snapResp.data.accounts)
+        ? snapResp.data.accounts : null;
+      if (list && list.length) accountSnapshot = list;
+    } catch (_) {}
+  }
   info.done = true;
   try {
-    info.result = saveSeamlessAccount(data, accData);
+    info.result = saveSeamlessAccount(data, accData, accountSnapshot);
   } catch (e) {
     info.error = e.message;
   }
@@ -1559,8 +1779,9 @@ function extractAppFromDmg(dmgPath) {
     }
     // 先清理可能残留的挂载点（上次更新失败/中断会遗留，direct attach -mountpoint 会报 Resource busy），
     // 再用只读 + 免校验挂载（只取包内容，不做写操作）
-    exec('hdiutil', ['detach', mountPoint, '-force'], () => {
-      exec('hdiutil', ['attach', '-nobrowse', '-readonly', '-noverify', '-mountpoint', mountPoint, dmgPath], (err) => {
+    const runHdiutil = (args, timeout, callback) => exec('hdiutil', args, { timeout, windowsHide: true }, callback);
+    runHdiutil(['detach', mountPoint, '-force'], 20000, () => {
+      runHdiutil(['attach', '-nobrowse', '-readonly', '-noverify', '-mountpoint', mountPoint, dmgPath], 30000, (err) => {
         if (err) {
           const detail = String(err.stderr || err.message || '未知 hdiutil 错误').replace(/\s+/g, ' ').trim().slice(0, 300);
           log(`[update] hdiutil attach 失败 ${path.basename(dmgPath)}: ${detail}`);
@@ -1568,13 +1789,25 @@ function extractAppFromDmg(dmgPath) {
         }
         const src = path.join(mountPoint, WORKDADDY_INSTALL_NAME + '.app');
         if (!fs.existsSync(src)) {
-          exec('hdiutil', ['detach', mountPoint, '-force'], () => reject(new Error(`dmg 中未找到 ${WORKDADDY_INSTALL_NAME}.app`)));
+          runHdiutil(['detach', mountPoint, '-force'], 20000, () => reject(new Error(`dmg 中未找到 ${WORKDADDY_INSTALL_NAME}.app`)));
           return;
         }
         fs.rmSync(appDest, { recursive: true, force: true });
         const cp = require('child_process').spawn('cp', ['-R', src, appDest], { stdio: 'ignore' });
-        cp.on('close', (code) => {
-          exec('hdiutil', ['detach', mountPoint, '-force'], () => {
+        let copyTimedOut = false;
+        const copyTimer = setTimeout(() => {
+          copyTimedOut = true;
+          try { cp.kill('SIGKILL'); } catch (_) {}
+        }, 120000);
+        if (copyTimer.unref) copyTimer.unref();
+        let copyDone = false;
+        const finishCopy = (code, error) => {
+          if (copyDone) return;
+          copyDone = true;
+          clearTimeout(copyTimer);
+          runHdiutil(['detach', mountPoint, '-force'], 20000, () => {
+            if (error) return reject(error);
+            if (copyTimedOut) return reject(new Error('解包应用超时'));
             if (code !== 0 || !fs.existsSync(path.join(appDest, 'Contents', 'Info.plist'))) {
               return reject(new Error('解包应用失败'));
             }
@@ -1584,8 +1817,9 @@ function extractAppFromDmg(dmgPath) {
             if (versionError) return reject(versionError);
             resolve(appDest);
           });
-        });
-        cp.on('error', (e) => { exec('hdiutil', ['detach', mountPoint, '-force'], () => reject(e)); });
+        };
+        cp.on('close', (code) => finishCopy(code));
+        cp.on('error', (error) => finishCopy(null, error));
       });
     });
   });
@@ -1595,17 +1829,35 @@ function extractAppFromDmg(dmgPath) {
 // 由 Inno Setup 确认 WorkBuddy 已退出、替换文件并启动新版。
 function applyUpdate() {
   if (updateState.status === 'installer-opened' && updateState.attemptId) {
-    updateDebug('installer-already-open', { attemptId: updateState.attemptId, assetName: updateState.assetName });
-    return Promise.resolve({
-      ok: true,
-      opened: true,
-      alreadyOpen: true,
-      status: 'installer-opened',
-      message: '安装程序已打开，请到任务栏选择安装窗口完成安装',
-    });
+    const expired = updateState.installerOpenedAt > 0 &&
+      Date.now() - updateState.installerOpenedAt > UPDATE_INSTALLER_OPEN_TTL_MS;
+    const childExited = activeWindowsInstaller && activeWindowsInstaller.__wddExited === true;
+    if (!expired && !childExited && activeWindowsInstaller) {
+      updateDebug('installer-already-open', { attemptId: updateState.attemptId, assetName: updateState.assetName });
+      return Promise.resolve({
+        ok: true,
+        opened: true,
+        alreadyOpen: true,
+        status: 'installer-opened',
+        message: '安装程序已打开，请到任务栏选择安装窗口完成安装',
+      });
+    }
+    // 安装器已关闭/超时：清除卡死的 installer-opened，允许用户重新打开已校验的安装包。
+    updateState.status = updateState.downloaded ? 'idle' : 'error';
+    updateState.message = updateState.downloaded ? '安装包已就绪' : '安装程序已关闭，请重新下载';
+    updateState.installerOpenedAt = 0;
+    updateState.attemptId = null;
+    updateDebug('installer-state-reset', { expired, childExited });
   }
   if (updateApplyPromise) return updateApplyPromise;
-  updateApplyPromise = applyUpdateOnce().finally(() => {
+  updateApplyPromise = applyUpdateOnce().catch((error) => {
+    if (updateState.status === 'installing' || updateState.status === 'starting') {
+      updateState.status = 'error';
+      updateState.error = error && error.message ? error.message : String(error);
+      updateState.message = '安装失败，可重试';
+    }
+    throw error;
+  }).finally(() => {
     updateApplyPromise = null;
   });
   return updateApplyPromise;
@@ -1676,13 +1928,38 @@ function applyUpdateOnce() {
     return new Promise((resolve, reject) => {
       let settled = false;
       const child = launchWindowsInstaller(srcPackage);
+      activeWindowsInstaller = child;
+      child.__wddExited = false;
+      const onInstallerGone = (code, signal) => {
+        if (child.__wddExited) return;
+        child.__wddExited = true;
+        if (activeWindowsInstaller === child) activeWindowsInstaller = null;
+        const exitCode = Number.isInteger(code) ? code : null;
+        attempt.status = 'installer-exited';
+        attempt.finishedAt = new Date().toISOString();
+        attempt.exitCode = exitCode;
+        attempt.signal = signal ? String(signal).slice(0, 32) : null;
+        writeUpdateAttempt(attempt);
+        if (updateState.attemptId === attempt.id && updateState.status === 'installer-opened') {
+          updateState.installerOpenedAt = 0;
+          if (exitCode === 0 || exitCode === null) {
+            updateState.status = updateState.downloaded ? 'idle' : 'error';
+            updateState.message = updateState.downloaded ? '安装程序已关闭' : '安装程序已关闭，请重新下载';
+            updateState.error = null;
+          } else {
+            updateState.status = 'error';
+            updateState.message = '安装程序未完成，可重新打开安装包重试';
+            updateState.error = `安装程序退出码 ${exitCode}`;
+          }
+        }
+        updateDebug('installer-exited', { attemptId: attempt.id, exitCode, signal: signal ? String(signal).slice(0, 32) : null });
+      };
       child.once('error', (error) => {
+        if (activeWindowsInstaller === child) activeWindowsInstaller = null;
         if (settled) return;
         settled = true;
         markSpawnFailure(error);
-        updateState.status = 'error';
-        updateState.message = '无法打开安装程序';
-        updateState.error = error.message;
+        setUpdateError(error, '无法打开安装程序');
         reject(error);
       });
       child.once('spawn', () => {
@@ -1694,10 +1971,12 @@ function applyUpdateOnce() {
         attempt.finishedAt = new Date().toISOString();
         writeUpdateAttempt(attempt);
         updateState.status = 'installer-opened';
+        updateState.installerOpenedAt = Date.now();
         updateState.message = '安装程序已打开';
         updateDebug('installer-opened', { attemptId: attempt.id, pid: child.pid, assetName: updateState.assetName });
         resolve({ ok: true, opened: true, status: 'installer-opened', message: '安装程序已打开，请到任务栏选择安装窗口完成安装' });
       });
+      child.once('exit', onInstallerGone);
     });
   }
   const scriptPath = path.join(__dirname, 'apply-update.sh');
@@ -1742,21 +2021,39 @@ function applyUpdateOnce() {
     writeUpdateAttempt(attempt);
     log('[update] 执行 apply-update.sh attempt=' + attempt.id + ' src=' + p + ' dst=' + appPath + ' log=' + applyLog);
     updateDebug('apply-script-start', { script: 'apply-update.sh', attemptId: attempt.id, sourceApp: p, targetApp: appPath, applyLog });
-    const child = spawn('bash', [scriptPath, p, appPath, String(ACTUAL_PORT), applyLog, attempt.id, PROFILE.id], { detached: true, stdio: 'ignore' });
-    child.once('error', markSpawnFailure);
-    child.once('spawn', () => {
-      attempt.status = 'script-started';
-      attempt.scriptPid = child.pid;
-      writeUpdateAttempt(attempt);
-      log('[update] apply-update.sh 已启动 pid=' + child.pid);
-      updateDebug('apply-script-spawned', { script: 'apply-update.sh', attemptId: attempt.id, pid: child.pid });
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const child = spawn('bash', [scriptPath, p, appPath, String(ACTUAL_PORT), applyLog, attempt.id, PROFILE.id], { detached: true, stdio: 'ignore' });
+      child.once('error', (error) => {
+        if (settled) return;
+        settled = true;
+        markSpawnFailure(error);
+        setUpdateError(error, '无法启动更新脚本');
+        reject(error);
+      });
+      child.once('spawn', () => {
+        if (settled) return;
+        settled = true;
+        attempt.status = 'script-started';
+        attempt.scriptPid = child.pid;
+        writeUpdateAttempt(attempt);
+        log('[update] apply-update.sh 已启动 pid=' + child.pid);
+        updateDebug('apply-script-spawned', { script: 'apply-update.sh', attemptId: attempt.id, pid: child.pid });
+        resolve({ ok: true, message: '已启动更新，正在替换文件并自动重启，请稍候…' });
+      });
+      child.once('exit', (code, signal) => {
+        if (code === 0 || updateState.status !== 'installing') return;
+        const error = new Error(`更新脚本退出码 ${code === null ? signal || 'unknown' : code}`);
+        markAttemptFailure(error, 'script-exit');
+        setUpdateError(error, '更新安装失败，已保留当前版本，可重试');
+        updateDebug('apply-script-exit', { attemptId: attempt.id, exitCode: Number.isInteger(code) ? code : null, signal: signal ? String(signal).slice(0, 32) : null });
+      });
+      child.unref();
     });
-    child.unref();
-    return { ok: true, message: '已启动更新，正在替换文件并自动重启，请稍候…' };
   }).catch((error) => {
     updateState.status = 'error';
     updateState.error = error.message;
-    updateState.message = '安装包版本校验失败';
+    updateState.message = /版本/.test(String(error.message || '')) ? '安装包版本校验失败' : '准备安装失败';
     if (attempt.status === 'starting') markAttemptFailure(error, 'preflight-error');
     throw error;
   });
@@ -2090,22 +2387,35 @@ function scheduleBackup(reason) {
 
 // 兜底：登录文件本身变化（每次打开/刷新 WorkBuddy 都会重写该文件）
 if (AUTH_FILE) {
-  const dir = authDir();
-  if (dir) {
+  const watchedDirs = new Set();
+  const addWatchDir = (dir) => {
+    if (!dir) return;
+    const resolved = path.resolve(dir);
+    if (!watchedDirs.has(resolved)) watchedDirs.add(resolved);
+  };
+  addWatchDir(authDir());
+  const mirrorAuthFile = authMirrorPath(AUTH_FILE);
+  if (mirrorAuthFile) addWatchDir(path.dirname(mirrorAuthFile));
+  for (const watchDir of watchedDirs) {
     try {
-      fs.watch(dir, (event, filename) => {
+      fs.watch(watchDir, (event, filename) => {
         if (filename && !/\.info$/i.test(String(filename))) return;
         scheduleBackup('auth-directory-change');
       });
     } catch (e) {
-      log(`[sync] 无法监听认证目录: ${e.message}`);
+      log(`[sync] 无法监听认证目录 ${watchDir}: ${e.message}`);
     }
   }
-  // 固定路径轮询保留给显式 WBSWITCH_AUTH_FILE 和不支持目录事件的文件系统。
-  fs.watchFile(AUTH_FILE, { interval: WATCH_INTERVAL }, (cur, prev) => {
-    if (!fs.existsSync(AUTH_FILE)) return;
-    if (cur.mtimeMs !== prev.mtimeMs) scheduleBackup('file-change');
-  });
+  // 固定路径轮询保留给显式 WBSWITCH_AUTH_FILE 和不支持目录事件的文件系统；
+  // 5.13+ 的镜像目录可能在 daemon 启动后才创建，文件轮询同样覆盖它。
+  const polledAuthFiles = [AUTH_FILE];
+  if (mirrorAuthFile && path.resolve(mirrorAuthFile) !== path.resolve(AUTH_FILE)) polledAuthFiles.push(mirrorAuthFile);
+  for (const polledAuthFile of polledAuthFiles) {
+    fs.watchFile(polledAuthFile, { interval: WATCH_INTERVAL }, (cur, prev) => {
+      if (!fs.existsSync(polledAuthFile)) return;
+      if (cur.mtimeMs !== prev.mtimeMs) scheduleBackup('file-change');
+    });
+  }
 }
 
 /* ================= CDP 客户端（Node 22 内置 WebSocket，零依赖） ================= */
@@ -3293,9 +3603,18 @@ function resolveWorkBuddyBinary() {
     try {
       const candidate = String(p || '').trim().replace(/^"(.*)"(?:,\d+)?$/, '$1').replace(/,\d+$/, '');
       if (!candidate || !fs.existsSync(candidate)) return null;
-      const resolved = resolveWindowsExecutable(candidate);
+      let resolved = resolveWindowsExecutable(candidate);
       const name = path.win32.basename(resolved).toLowerCase();
-      return PROFILE_BINARY_NAMES.has(name) ? resolved : null;
+      if (!PROFILE_BINARY_NAMES.has(name)) return null;
+      // 5.12+ 顶层 WorkBuddy.exe 只是启动器（不转发 CDP/取钥参数）；即使旧的
+      // workbuddy-target.json 缺失或仍记录顶层入口，也解析到最新 versions\<ver>\*-app.exe。
+      if (!PROFILE.customTarget) {
+        try {
+          const official = resolveOfficialWindowsBinary(resolved, PROFILE.id, { platform: 'win32' });
+          if (official && official.binary && fs.existsSync(official.binary)) resolved = official.binary;
+        } catch (_) {}
+      }
+      return resolved;
     } catch (_) {
       return null;
     }
@@ -11430,7 +11749,7 @@ function handleApi(req, res) {
   }
 
   // 「假退出登录」：先退出 WorkBuddy，再删除当前登录文件（备份的 accounts/<uid>.info
-  // 仍保留，token 未过期），最后重新打开，让应用回到登录页，方便登录新账号。
+  // 仍保留，token 未过期），写入官方识别的退出标记，最后重新打开，让应用回到登录页。
   if (req.method === 'POST' && p === '/api/logout') {
     if (codeBuddyNative) return (async () => {
       await syncCodeBuddyAuth();
@@ -11451,20 +11770,28 @@ function handleApi(req, res) {
         return json(res, 409, { ok: false, quit, relaunched, error: '当前登录文件无法唯一确认，已拒绝退出登录' });
       }
       const targetAuthFile = resolution.file;
+      const authFiles = authStoragePaths(targetAuthFile);
       try {
         // 必须先停宿主：优雅退出可能把内存中的旧身份重新写回登录文件。
         await quitWorkBuddy();
         quit = true;
-        // Dynamic profiles use targetAuthFile; legacy fixed-path source remains documented as fs.unlinkSync(AUTH_FILE).
-        if (fs.existsSync(targetAuthFile)) {
-          fs.unlinkSync(targetAuthFile); // token 仍保留在 accounts/ 备份里
-          log('[logout] WorkBuddy 已退出，已删除登录文件（假退出，token 未过期，备份保留）');
-        } else {
-          log('[logout] WorkBuddy 已退出，当前无登录文件');
+        const markerTime = new Date().toISOString();
+        let removed = 0;
+        for (const authFile of authFiles) {
+          if (fs.existsSync(authFile)) {
+            fs.unlinkSync(authFile); // token 仍保留在 accounts/ 备份里
+            removed += 1;
+          }
         }
-        if (fs.existsSync(targetAuthFile)) {
+        // WorkBuddy 5.13+ 以 <dataRoot>/auth 副本为准，只删除旧扩展目录文件会
+        // 让客户端重启后继续登录旧账号；两处都写退出标记，确保回到登录页。
+        for (const authFile of authFiles) writeLogoutMarker(authFile, markerTime);
+        if (authFiles.some((authFile) => fs.existsSync(authFile))) {
           throw new Error('删除登录文件后仍然存在');
         }
+        log(removed > 0
+          ? '[logout] WorkBuddy 已退出，已删除登录文件并写入退出标记（假退出，token 未过期，备份保留）'
+          : '[logout] WorkBuddy 已退出，当前无登录文件，已写入退出标记');
         await relaunchWorkBuddy();
         relaunched = true;
         return json(res, 200, { ok: true, quit, relaunched });
@@ -13621,6 +13948,7 @@ function handleApi(req, res) {
       downloadRate: updateState.downloadRate,
       etaSeconds: updateState.etaSeconds,
       attemptId: updateState.attemptId,
+      installerOpenedAt: updateState.installerOpenedAt || 0,
     };
     if (hasApiToken(req)) {
       status.applyLog = path.join(UPDATE_DIR, 'apply.log');
@@ -13634,8 +13962,7 @@ function handleApi(req, res) {
     downloadUpdate().then(() => {
       log('[update] 后台下载任务完成');
     }).catch((e) => {
-      updateState.error = e.message;
-      updateState.message = '下载失败';
+      setUpdateError(e, '下载安装包失败');
     });
     return json(res, 202, {
       ok: true,

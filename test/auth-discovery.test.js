@@ -54,6 +54,8 @@ function run(root, dataDir, code, profile = 'workbuddy-cn', prelude = '') {
     env: {
       ...process.env,
       HOME: root,
+      USERPROFILE: root,
+      APPDATA: path.join(root, 'AppData', 'Roaming'),
       LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
       XDG_DATA_HOME: path.join(root, '.local', 'share'),
       XDG_CONFIG_HOME: path.join(root, '.config'),

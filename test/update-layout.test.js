@@ -1684,3 +1684,78 @@ test('session summary counts effective sessions and models tab only exposes sani
   assert.match(inject, /height:650px/);
   assert.doesNotMatch(inject, /模型备份保存在 WorkDaddy 本地目录/);
 });
+
+test('auto-update guards every failure path with timeouts, recoverable state and redirect-safe retries', () => {
+  const daemon = read('daemon.js');
+  const inject = read('inject.js');
+  assert.match(daemon, /const UPDATE_DOWNLOAD_TIMEOUT_MS = 30000/);
+  assert.match(daemon, /const UPDATE_DOWNLOAD_ATTEMPTS = 2/);
+  assert.match(daemon, /下载超时（/);
+  assert.match(daemon, /stage, error: failure\.message/);
+  assert.match(daemon, /updateDebug\('download-retry'/);
+  assert.match(daemon, /downloadUpdateInternal\(redirectDepth \+ 1, nextUrl\)/);
+  assert.doesNotMatch(daemon, /updateState\.dmgUrl = res\.headers\.location/);
+  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 120000/);
+});
+test('download/apply failures reset the visible update state instead of sticking in progress', () => {
+  const daemon = read('daemon.js');
+  const inject = read('inject.js');
+  assert.match(daemon, /function recoverFailedUpdateAttempt\(\)/);
+  assert.match(daemon, /updateDebug\('apply-recovered-failure'/);
+  assert.match(daemon, /if \(updateOperationActive\(\)\) \{/);
+  assert.match(daemon, /function setUpdateError\(error, message\)/);
+  assert.match(daemon, /function setUpdateError\(error, message\)[\s\S]*updateState\.status = 'error';/);
+  assert.match(daemon, /setUpdateError\(e, '下载安装包失败'\)/);
+  assert.match(daemon, /updateDebug\('installer-state-reset'/);
+  assert.match(daemon, /updateDebug\('installer-exited'/);
+  assert.match(daemon, /installerOpenedAt/);
+  assert.match(daemon, /更新脚本退出码/);
+  assert.match(daemon, /checked = validateUpdateArtifact\(tempTarget, expectSha\);\s*\} catch \(error\)/);
+  assert.match(inject, /var UPDATE_POLL_STALL_MS = 45000/);
+  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 120000/);
+  assert.match(inject, /if \(pollErrors < 3\) return;/);
+  assert.match(inject, /if \(s\.status === 'error'\) \{[\s\S]*新版本服务在 120 秒内未恢复/);
+  assert.doesNotMatch(inject, /if \(!rebooting && rounds > 2\) \{ appendUpdateLog\(prog, '更新服务正在重启…'\); enterRebootWait\(\); return; \}/);
+});
+
+test('failed update attempt persisted before rollback surfaces as an error on the restored daemon', () => {
+  const daemon = read('daemon.js');
+  const start = daemon.indexOf('function setUpdateError(error, message)');
+  const end = daemon.indexOf('\nrecoverFailedUpdateAttempt();', start) + '\nrecoverFailedUpdateAttempt();'.length;
+  assert.ok(start >= 0 && end > start);
+  const run = (attempt, currentVersion = '1.7.4') => {
+    let debug = null;
+    const context = {
+      fs: { readFileSync: () => JSON.stringify(attempt) },
+      process: { platform: 'darwin' },
+      DAEMON_VERSION: currentVersion,
+      UPDATE_ATTEMPT_FILE: '/fixture/last-attempt.json',
+      UPDATE_ATTEMPT_RECOVERY_MS: 24 * 3600 * 1000,
+      semverCompare: (a, b) => (a === b ? 0 : a > b ? 1 : -1),
+      updateState: { status: 'idle', latest: null, attemptId: null, error: null, message: '' },
+      updateDebug: (stage, details) => { debug = { stage, details }; },
+      Date,
+    };
+    vm.runInNewContext(daemon.slice(start, end), context);
+    return { debug, state: context.updateState };
+  };
+  const failed = run({
+    id: 'attempt-1', platform: 'darwin', status: 'script-started',
+    fromVersion: '1.7.4', targetVersion: '1.8.0', startedAt: new Date().toISOString(),
+  });
+  assert.equal(failed.state.status, 'error');
+  assert.equal(failed.state.error, '上次更新未完成，已保留当前版本');
+  assert.equal(failed.state.message, '上次更新失败，可重试');
+  assert.equal(failed.state.latest, '1.8.0');
+  assert.equal(failed.debug.stage, 'apply-recovered-failure');
+  const succeeded = run({
+    id: 'attempt-2', platform: 'darwin', status: 'script-started',
+    fromVersion: '1.7.3', targetVersion: '1.7.4', startedAt: new Date().toISOString(),
+  });
+  assert.equal(succeeded.state.status, 'idle');
+  const stale = run({
+    id: 'attempt-3', platform: 'darwin', status: 'script-started',
+    fromVersion: '1.7.4', targetVersion: '1.8.0', startedAt: '2020-01-01T00:00:00.000Z',
+  });
+  assert.equal(stale.state.status, 'idle');
+});

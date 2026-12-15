@@ -111,4 +111,6 @@ test('seamless login saves enterprise credentials under their scoped backup iden
   const stored = JSON.parse(fs.readFileSync(lib.backupPath(root, uid), 'utf8'));
   assert.equal(stored.account.uid, 'same-oauth');
   assert.equal(lib.listAccounts(root)[0].uid, uid);
+  const meta = JSON.parse(fs.readFileSync(path.join(root, 'meta.json'), 'utf8'));
+  assert.equal(meta.accounts[uid].authFileName, 'workbuddy-desktop.info');
 });

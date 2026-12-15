@@ -7,22 +7,26 @@ const os = require('node:os');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../scripts/win-launcher.js'), 'utf8');
 
-function harness({ changed = false, running = false, stable = true, recovered = true, exitCode = 3221226505 } = {}) {
+function harness({ changed = false, running = false, stable = true, recovered = true, exitCode = 3221226505, incomplete = false } = {}) {
   let now = 0, launches = 0, stops = 0, waits = 0;
+  const logs = [];
   const context = {
     DATA_DIR: '/fixture', runPendingClientTempCleanup: async () => ({}),
     PROFILE: { id: 'workbuddy-cn' }, nativeLaunchState: null, CDP_PORT: 9222, CDP_STARTUP_TIMEOUT_MS: 60000,
-    Date: { now: () => now }, process: { env: {} }, log() {}, writeCdpPortFile() {},
+    Date: { now: () => now }, process: { env: {} }, log: (...args) => logs.push(args.join(' ')), writeCdpPortFile() {},
     sleep: async ms => { now += ms; }, cdpPortCandidates: () => [9222],
     isWorkBuddyCdpAt: async () => launches > 1 && recovered,
     launchWorkBuddy: () => { launches++; return { exitCode }; },
     nativeWorkBuddyRunning: () => running, stopNativeWorkBuddy: () => { stops++; },
     nativeWorkBuddyProcessSummary: () => ({}), nativeWorkBuddyDiscoverySummary: () => ({}),
-    readWorkBuddyInstallation: () => ({ signature: changed && launches ? 'new' : 'old', ready: true }),
+    readWorkBuddyInstallation: () => ({
+      signature: changed && launches ? 'new' : 'old',
+      ready: !(incomplete && launches === 0),
+    }),
     waitForStableWorkBuddyInstallation: async () => { waits++; if (!stable) { const e = Error('安装文件仍在变化'); e.exitCode = 15; throw e; } },
   };
   vm.runInNewContext(source.slice(source.indexOf('async function waitForWorkBuddyCdpNative('), source.indexOf('async function nativeStartupMain()')), context);
-  return { context, run: () => context.waitForWorkBuddyCdpNative('fixture.exe'), counts: () => ({ launches, stops, waits }) };
+  return { context, logs, run: () => context.waitForWorkBuddyCdpNative('fixture.exe'), counts: () => ({ launches, stops, waits }) };
 }
 
 test('installation changed during a failed launch: wait for stability then retry even without surviving processes', async () => {
@@ -198,4 +202,37 @@ test('installation sampling uses file metadata and waits for a continuous quiet 
   await assert.rejects(waitForStableWorkBuddyInstallation(binary, 4000, {
     now: () => now, sleep: async ms => { now += ms; }, read: () => ({ signature: String(now), ready: true }),
   }), error => error.exitCode === 15);
+});
+
+test('an incomplete official installation during launch waits for stability and retries once', async () => {
+  const h = harness({ incomplete: true });
+  assert.equal(await h.run(), true);
+  assert.deepEqual(h.counts(), { launches: 2, stops: 0, waits: 1 });
+  assert.ok(h.logs.some(line => line.includes('安装文件发生变化或不完整')));
+});
+
+test('a replacement official version binary detected during launch triggers the stability retry', async () => {
+  const h = harness();
+  let current = 'C:\\WorkBuddy\\versions\\5.13.1\\WorkBuddy-app.exe';
+  const originalLaunch = h.context.launchWorkBuddy;
+  h.context.resolveLatestOfficialWorkBuddyBinary = () => current;
+  h.context.launchWorkBuddy = (binary) => {
+    const result = originalLaunch();
+    if (binary.includes('5.13.1')) current = 'C:\\WorkBuddy\\versions\\5.14.0\\WorkBuddy-app.exe';
+    return result;
+  };
+  assert.equal(await h.run(), true);
+  assert.deepEqual(h.counts(), { launches: 2, stops: 0, waits: 1 });
+  assert.ok(h.logs.some(line => line.includes('检测到新的 WorkBuddy 主程序')));
+});
+
+test('Windows launcher resolves official versioned main binaries before launching or discovery', () => {
+  const launcher = fs.readFileSync(path.join(__dirname, '../scripts/win-launcher.js'), 'utf8');
+  const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  assert.match(launcher, /resolveOfficialWindowsBinary/);
+  assert.match(launcher, /function resolveLatestOfficialWorkBuddyBinary/);
+  assert.match(launcher, /resolveOfficialWindowsBinary\(original, PROFILE\.id, \{ platform: 'win32' \}\)/);
+  assert.match(launcher, /return typeof resolveLatestOfficialWorkBuddyBinary === 'function'/);
+  assert.match(launcher, /nativeLaunchState = launchWorkBuddy\(binary\)/);
+  assert.match(daemon, /resolveOfficialWindowsBinary\(resolved, PROFILE\.id, \{ platform: 'win32' \}\)/);
 });

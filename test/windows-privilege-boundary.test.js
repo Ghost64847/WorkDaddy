@@ -331,8 +331,9 @@ test('logout and restart paths refuse unverified profile processes', () => {
   assert.match(quitFunction, /revalidateWindowsWorkBuddyProcess[\s\S]*taskkill[\s\S]*revalidateWindowsWorkBuddyProcess[\s\S]*taskkill/);
   const logoutStart = daemonSource.indexOf("p === '/api/logout'");
   const quitIndex = daemonSource.indexOf('await quitWorkBuddy()', logoutStart);
-  const unlinkIndex = daemonSource.indexOf('fs.unlinkSync(AUTH_FILE)', logoutStart);
-  assert.ok(logoutStart >= 0 && quitIndex > logoutStart && unlinkIndex > quitIndex);
+  const unlinkIndex = daemonSource.indexOf('fs.unlinkSync(authFile)', logoutStart);
+  const markerIndex = daemonSource.indexOf('writeLogoutMarker(authFile', logoutStart);
+  assert.ok(logoutStart >= 0 && quitIndex > logoutStart && unlinkIndex > quitIndex && markerIndex > unlinkIndex);
 });
 
 test('Windows self-check includes the shared boundary and old admin comments are removed', () => {

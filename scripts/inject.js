@@ -2867,7 +2867,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '昨天': 'Yesterday', '分钟': ' min', '小时': ' h', '定位到第': 'Jump to message ', '条用户消息': ' user message', '发送中': 'Sending', '附件': 'Attachment', '疑似未完成': 'Possibly incomplete',
     '已开启': 'Enabled', '已关闭': 'Disabled', '已领取': 'Claimed', '立即领取,今日可领': 'Claim now, available today', '继续执行': 'Continue',
     '下载': 'Download', '安装': 'Install', '校验': 'Verify', '检查': 'Check', '重启': 'Restart', '即将打开安装包…': 'Opening installer…', '安装包已打开': 'Installer opened', '安装失败': 'Install failed', '更新出错': 'Update error', '更新失败': 'Update failed', '检查更新失败': 'Update check failed', '已是最新版本': 'Already up to date',
-    '正在下载…': 'Downloading…', '正在准备更新…': 'Preparing update…', '正在安装新版本…': 'Installing new version…', '正在打开已校验的安装程序…': 'Opening verified installer…', '正在重启…': 'Restarting…', '启动新版本…': 'Launching new version…', '启动较慢，请稍候…': 'Startup is slow, please wait…', '更新服务正在重启…': 'Update service restarting…', '新版本服务在 120 秒内未恢复': 'New version service not recovered within 120s', '下载完成，准备安装…': 'Download complete, preparing to install…', '写入新文件…': 'Writing new file…', '已升级到 v': 'Upgraded to v', '已发现': 'Found', '网络暂时失败，正在重试…': 'Network hiccup, retrying…', '已是最新版本': 'Already up to date',
+    '正在下载…': 'Downloading…', '正在准备更新…': 'Preparing update…', '正在安装新版本…': 'Installing new version…', '正在打开已校验的安装程序…': 'Opening verified installer…', '正在重启…': 'Restarting…', '启动新版本…': 'Launching new version…', '启动较慢，请稍候…': 'Startup is slow, please wait…', '更新服务正在重启…': 'Update service restarting…', '新版本服务在 120 秒内未恢复，请检查后重试': 'New version service not recovered within 120s; please check and retry', '更新长时间无进展，请重试': 'Update stalled for too long; please retry', '新版本服务在 120 秒内未恢复': 'New version service not recovered within 120s', '下载完成，准备安装…': 'Download complete, preparing to install…', '写入新文件…': 'Writing new file…', '已升级到 v': 'Upgraded to v', '已发现': 'Found', '网络暂时失败，正在重试…': 'Network hiccup, retrying…', '已是最新版本': 'Already up to date',
     '上传图片失败': 'Image upload failed', '图片读取失败': 'Could not read image', '图片处理失败:': 'Image processing failed:', '生成皮肤失败:': 'Could not generate skin:', '替换背景图失败': 'Could not replace wallpaper', '替换背景图失败:': 'Could not replace wallpaper:', '已用图片生成皮肤并应用': 'Generated and applied a skin from the image', '我的图片皮肤': 'My image skin', '显示或隐藏 API Key': 'Show or hide API key',
     '打开面板失败:': 'Could not open panel:', '无法连接本地服务:': 'Cannot connect to local service:', '退出失败:': 'Could not log out:', '登录失败，请关闭后重试': 'Login failed, please close and retry', '登录方式': 'Login method', '请求超时': 'Request timed out', '超时': 'Timeout',
     '开启「弹窗自动点允许」？': 'Enable “auto-allow dialogs”?', '开启「系统级工具放行」？': 'Enable “system-wide tool allow”?', '开启后，AI 可直接读写工作区外的任意文件，不再逐次询问。': 'When enabled, the AI can read and write any file outside the workspace without asking each time.', '风险：误改文件时不会提醒。': 'Risk: accidental edits will not trigger warnings.', '开启后 npm、git、curl、python3 等常用命令直接本地执行，不再先进沙箱': 'When enabled, common commands like npm, git, curl, and python3 run directly without the sandbox first', '开启后仅阻止系统睡眠，显示器可黑屏省电': 'When enabled, only system sleep is blocked; the display can still turn off to save power', '开启，移入回收站': 'Enable and move to Trash', '关闭（指令块已移除）': 'Off (custom prompt block removed)', '开启（指令块已写入 app-config.customPrompt）': 'On (custom prompt block written to app-config.customPrompt)', '允许完全访问': 'Allow full access', '环境变量': 'Environment variable', '命令行参数': 'Command-line arguments', '隐藏工具已呼出': 'Hidden tools revealed',
@@ -12992,7 +12992,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function formatUpdateFailure(value, fallback) {
       var payload = value && value.payload ? value.payload : (value && typeof value === 'object' ? value : null);
       var detail = payload && (payload.error || payload.message) || (value && value.message) || fallback || '未知错误';
-      var stage = payload && payload.status;
+      var stage = payload && payload.status && payload.status !== 'error' ? payload.status : '';
       var stageNames = { checking: '检查', downloading: '下载', verifying: '校验', installing: '安装', rebooting: '重启' };
       var text = '更新失败' + (stage ? '（阶段：' + (stageNames[stage] || stage) + '）' : '') + '：' + detail;
       if (payload && payload.attemptId) text += '；尝试 ID：' + payload.attemptId;
@@ -13015,7 +13015,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!d.ok) throw new Error(d.error || '下载失败');
         return pollUpdateProgress(prog, btn, card);
       }).catch(function (e) {
-        if (btn) { btn.disabled = false; btn.textContent = '重试更新'; }
+        if (btn) { btn.disabled = false; btn.textContent = '重试更新'; btn.onclick = function () { startUpdate(); }; }
         var failure = formatUpdateFailure(e, '更新失败');
         if (prog) appendUpdateLog(prog, failure);
         try { toast(failure, true, root); } catch (_) {}
@@ -13098,13 +13098,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       { t: 16000, pct: 80, text: '连接新服务…' },
       { t: 26000, pct: 95, text: '即将完成…' },
     ];
+    var UPDATE_POLL_STALL_MS = 45000;
+    var UPDATE_REBOOT_TIMEOUT_MS = 120000;
     function pollUpdateProgress(prog, btn, card) {
       return new Promise(function (resolve, reject) {
         var rounds = 0;
+        var pollErrors = 0;
         var rebooting = false;
+        var rebootStartedAt = 0;
         var rebootElapsed = 0;
         var applyStarted = false;
         var lastStatus = null;
+        var lastProgressKey = '';
+        var progressChangedAt = Date.now();
         var bar = card ? card.querySelector('#wbs-update-bar') : null;
         var barFill = bar ? bar.querySelector('#wbs-update-bar-fill') : null;
         function renderRebootUi() {
@@ -13124,10 +13130,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             if (!prog) return;
             if (!s) throw new Error('status-empty');
             lastStatus = s;
+            pollErrors = 0;
+            var progressKey = [s.status || '', s.progress || 0, s.downloadedBytes || 0, s.downloaded ? 1 : 0, s.message || ''].join('|');
+            if (progressKey !== lastProgressKey) {
+              lastProgressKey = progressKey;
+              progressChangedAt = Date.now();
+            }
             if (rebooting) {
-              if (rebootElapsed > 120000) {
+              rebootElapsed = Math.max(0, Date.now() - rebootStartedAt);
+              // 安装脚本失败回滚到旧版本时，新启动的 daemon 会恢复错误状态；
+              // 不能把它当成“仍在重启”而一直等到 120 秒超时。
+              if (s.status === 'error') {
                 clearInterval(timer);
-                var timeoutError = new Error('新版本服务在 120 秒内未恢复');
+                var rebootError = new Error(formatUpdateFailure(s, '更新失败'));
+                rebootError.payload = s;
+                reject(rebootError);
+                return;
+              }
+              if (rebootElapsed > UPDATE_REBOOT_TIMEOUT_MS) {
+                clearInterval(timer);
+                var timeoutError = new Error('新版本服务在 120 秒内未恢复，请检查后重试');
                 timeoutError.payload = lastStatus || {};
                 reject(timeoutError);
                 return;
@@ -13142,13 +13164,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 if (btn) btn.textContent = '已完成';
                 resolve(true);
               } else {
-                rebootElapsed += 1000;
                 renderRebootUi();
               }
               return;
             }
             var st = s.status;
-            if (st === 'downloading' || st === 'verifying') {
+            if (Date.now() - progressChangedAt > UPDATE_POLL_STALL_MS &&
+                (st === 'checking' || st === 'downloading' || st === 'verifying' || st === 'installing' || (st === 'idle' && s.hasUpdate && !s.downloaded))) {
+              clearInterval(timer);
+              var stallError = new Error(formatUpdateFailure(s, '更新长时间无进展，请重试'));
+              stallError.payload = s;
+              reject(stallError);
+              return;
+            }
+            if (st === 'checking') {
+              appendUpdateLog(prog, s.message || '正在检查更新…');
+            } else if (st === 'downloading' || st === 'verifying') {
               var transfer = '';
               if (st === 'downloading') {
                 transfer = formatDownloadTransfer(s);
@@ -13180,12 +13211,31 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 fireApply();
               }
             } else if (st === 'idle' && s.hasUpdate) {
+              if (s.error) {
+                clearInterval(timer);
+                var idleError = new Error(formatUpdateFailure(s, '更新失败'));
+                idleError.payload = s;
+                reject(idleError);
+                return;
+              }
               appendUpdateLog(prog, s.message || '发现新版本，准备更新…');
             }
           }).catch(function (e) {
-            // 连接断开（daemon 已退出替换文件）= 正在重启；稍等片刻再进入等待态
-            if (!rebooting && rounds > 2) { appendUpdateLog(prog, '更新服务正在重启…'); enterRebootWait(); return; }
-            if (rebooting) { rebootElapsed += 1000; renderRebootUi(); return; }
+            if (rebooting) {
+              rebootElapsed = Math.max(0, Date.now() - rebootStartedAt);
+              if (rebootElapsed > UPDATE_REBOOT_TIMEOUT_MS) {
+                clearInterval(timer);
+                var rebootTimeout = new Error('新版本服务在 120 秒内未恢复，请检查后重试');
+                rebootTimeout.payload = lastStatus || {};
+                reject(rebootTimeout);
+                return;
+              }
+              renderRebootUi();
+              return;
+            }
+            pollErrors++;
+            // 仅短暂重试状态接口抖动；不要在网络错误时误入“重启等待”而与 daemon 失联。
+            if (pollErrors < 3) return;
             clearInterval(timer); reject(new Error(formatUpdateFailure(e, '更新失败')));
           });
 
@@ -13205,6 +13255,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           function enterRebootWait() {
             if (rebooting) return;
             rebooting = true;
+            rebootStartedAt = Date.now();
             rebootElapsed = 0;
             renderRebootUi();
             if (btn) btn.textContent = '重启中…';

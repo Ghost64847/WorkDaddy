@@ -597,9 +597,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        残留标记，避免排他状态继续影响后续自动同步的分支修复（PR #14，@liujunchao-nju）。
 // 1.6.3：官方 WorkBuddy 5.12+/5.13+ 的 versions\<ver>\WorkBuddy-app.exe 启动器与
 //        进程匹配按安装根目录解析最新版本，避免升级后旧 target/进程名导致 CDP 起不来。
+// 1.7.0：新增自动化能力 account.activate（账号活跃激活），并将「派猫猫旅行」任务改为
+//        每轮先为每个账号静默激活今日活跃，再执行原有 Buddy 旅行逻辑，不切换账号。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.6.3';
-const DAEMON_BUILD_ID = 'release-1.6.3-official-versioned-binary';
+const DAEMON_VERSION = '1.7.0';
+const DAEMON_BUILD_ID = 'release-1.7.0-issue-15-buddy-activate';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3870,6 +3872,33 @@ function writeAutomationState(value) {
   fs.writeFileSync(tmp, JSON.stringify(value || {}, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, file);
 }
+async function activateGrowthForUid(uid) {
+  const file = accountBackupFile(uid);
+  if (!fs.existsSync(file)) {
+    const error = new Error('账号备份不存在');
+    error.statusCode = 404;
+    throw error;
+  }
+  const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
+  const tk = wdCompatAuthToken(j.auth);
+  if (!tk) {
+    const error = new Error('备份中无 accessToken');
+    error.statusCode = 400;
+    throw error;
+  }
+  const before = await fetchGrowthTodayActive(tk, { apiHost: PROFILE.apiHost });
+  if (before.is_active) return { ok: true, uid, activated: false, alreadyActive: true, ...before };
+  const created = await activateGrowthAccount(tk, { apiHost: PROFILE.apiHost });
+  let after = before;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    after = await fetchGrowthTodayActive(tk, { apiHost: PROFILE.apiHost });
+    if (after.is_active || attempt === 2) break;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  log(`[growth] 账号 ${uid} 已通过独立会话发起活跃探测（active=${after.is_active}）`);
+  return { ok: true, uid, activated: after.is_active, alreadyActive: false, conversationId: created.conversationId, ...after };
+}
+
 async function automationAccountStatus(account, fields) {
   const target = account || currentAccount();
   if (!target || !target.uid) throw new Error('没有可用账号');
@@ -4543,7 +4572,12 @@ function startAutomationRun(task, event = null) {
       run.phase = progress.phase;
       run.sync = progress.sync;
     },
-  }), !!(detail && detail.restore)), accountStatus: automationAccountStatus, accountCheckin: async (account) => {
+  }), !!(detail && detail.restore)), accountStatus: automationAccountStatus, accountActivate: async (account) => {
+    if (!account || !account.uid) throw new Error('没有可用账号');
+    const result = await activateGrowthForUid(account.uid);
+    appendRunLog('account:activate:' + (result.alreadyActive ? 'already-active' : result.activated ? 'activated' : 'unconfirmed'));
+    return result;
+  }, accountCheckin: async (account) => {
     if (!account || !account.uid) throw new Error('没有可用账号');
     const result = await claimDailyForUid(account.uid);
     appendRunLog('account:checkin:' + (result.skipped ? 'skipped' : result.ok ? 'success' : 'failed'));
@@ -12155,25 +12189,11 @@ function handleApi(req, res) {
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       try {
-        const file = accountBackupFile(uid);
-        if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
-        const j = wdCompatDecryptAuthJson(JSON.parse(fs.readFileSync(file, 'utf8'))); // [wd-compat]
-        const tk = wdCompatAuthToken(j.auth);
-        if (!tk) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
-        const before = await fetchGrowthTodayActive(tk, { apiHost: PROFILE.apiHost });
-        if (before.is_active) return json(res, 200, { ok: true, uid, activated: false, alreadyActive: true, ...before });
-        const created = await activateGrowthAccount(tk, { apiHost: PROFILE.apiHost });
-        let after = before;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          after = await fetchGrowthTodayActive(tk, { apiHost: PROFILE.apiHost });
-          if (after.is_active || attempt === 2) break;
-          await new Promise((resolve) => setTimeout(resolve, 500));
-        }
-        log(`[growth] 账号 ${uid} 已通过独立会话发起活跃探测（active=${after.is_active}）`);
-        return json(res, 200, { ok: true, uid, activated: after.is_active, alreadyActive: false, conversationId: created.conversationId, ...after });
+        return json(res, 200, await activateGrowthForUid(uid));
       } catch (e) {
         log(`[growth] 账号 ${uid} 独立会话活跃失败: ${e.message}`);
-        return json(res, 500, { ok: false, error: e.message });
+        const status = e && Number.isInteger(e.statusCode) ? e.statusCode : 500;
+        return json(res, status, { ok: false, error: e.message });
       }
     });
   }

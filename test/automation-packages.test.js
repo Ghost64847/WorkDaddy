@@ -55,6 +55,8 @@ test('preview refuses oversized documents and collects onFailure side effects',(
  assert.throws(()=>previewPackage(' '.repeat(1024*1024+1)));
  const p=example();p.task.onFailure=[{op:'account.forEach',switch:true,steps:[{op:'session.create',message:'hello'}]}];
  const result=previewPackage(p,{runtime});assert.ok(result.analysis.effects.includes('account-switch'));assert.ok(result.analysis.effects.includes('send-message'));
+ const activate=example();activate.task.steps=[{op:'account.activate',saveAs:'activation'}];
+ const preview=previewPackage(activate,{runtime});assert.equal(preview.compatible,true);assert.ok(preview.analysis.effects.includes('account-activate'));
 });
 test('same-schema tasks also stop on version downgrade or missing capabilities',async()=>{
  automation.configureAutomationRuntime(runtime);

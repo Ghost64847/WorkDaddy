@@ -2661,6 +2661,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '输入框仍有内容，未确认发送；不会自动重发': 'The composer still contains text, so sending was not confirmed. It will not be retried automatically',
     '派猫猫旅行': 'Send Buddy traveling',
     '自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。': 'Select an owned Buddy, send it traveling, and claim travel gifts. Accounts without an adopted Buddy are skipped until the agreement is accepted and Buddy is unlocked on the official site. Requires WorkDaddy 1.2.66 or later.',
+    '自动选择已拥有的 Buddy，派出旅行并领取旅行礼物；每个账号会先检查今日活跃并通过独立会话自动激活（不切换账号、不修改登录态）。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。': 'Select an owned Buddy, send it traveling, and claim travel gifts. Each account first checks today\'s activity and activates it through a standalone conversation without switching accounts or changing login state. Accounts without an adopted Buddy are skipped until the agreement is accepted and Buddy is unlocked on the official site. Requires WorkDaddy 1.2.66 or later.',
+    '账号 {account}：已通过独立会话激活今日活跃': 'Account {account}: Activated today\'s activity through a standalone conversation',
+    '账号 {account}：已发起活跃会话，暂未确认今日活跃': 'Account {account}: Started an activity conversation; today\'s activity is not confirmed yet',
+    '账号 {account}：今日活跃激活失败：{reason}': 'Account {account}: Activity activation failed: {reason}',
     '账号 {account}：开始检查猫猫旅行': 'Account {account}: Checking Buddy travel', '当前 Buddy 查询失败': 'Could not load current Buddy', 'Buddy 列表查询失败': 'Could not load Buddy list',
     '账号 {account}：尚未领养 Buddy，跳过旅行；请先在官网同意领养协议并解锁': 'Account {account}: No adopted Buddy. Accept the agreement and unlock Buddy on the official site first.',
     '选择当前 Buddy 失败': 'Could not select current Buddy', '账号 {account}：已选择拥有的 Buddy': 'Account {account}: Selected an owned Buddy', '账号 {account}：Buddy 查询或选择失败：{reason}': 'Account {account}: Buddy lookup or selection failed: {reason}',
@@ -3306,7 +3310,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       },
       "daily-growth-and-buddy": {
         "name": ["派猫猫旅行"],
-        "description": ["自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。"]
+        "description": [
+          "自动选择已拥有的 Buddy，派出旅行并领取旅行礼物；每个账号会先检查今日活跃并通过独立会话自动激活（不切换账号、不修改登录态）。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。",
+          "自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。"
+        ]
       },
       "daily-account-checkin": {
         "name": ["循环账号静默签到"],

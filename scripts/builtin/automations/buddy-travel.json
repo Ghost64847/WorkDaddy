@@ -2,7 +2,11 @@
   "schemaVersion": 2,
   "id": "daily-growth-and-buddy",
   "name": "派猫猫旅行",
-  "description": "自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。",
+  "description": "自动选择已拥有的 Buddy，派出旅行并领取旅行礼物；每个账号会先检查今日活跃并通过独立会话自动激活（不切换账号、不修改登录态）。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。",
+  "revision": 2,
+  "upgradeFromContentHashes": [
+    "e330c49b5221fdd8b0390d8d85820d3ae6e9d382aa45afa2039863fcd4785223"
+  ],
   "enabled": false,
   "concurrency": { "policy": "skip" },
   "trigger": {
@@ -21,6 +25,31 @@
         { "op": "vars.set", "key": "buddySelected", "value": false },
         { "op": "vars.set", "key": "skipTravel", "value": false },
         { "op": "log.write", "message": "账号 {account}：开始检查猫猫旅行", "params": { "account": "{{account.uid}}" } },
+        {
+          "op": "logic.catch",
+          "steps": [
+            { "op": "account.activate", "saveAs": "activation" },
+            {
+              "op": "logic.if",
+              "condition": { "left": "{{vars.activation.activated}}", "operator": "truthy" },
+              "then": [
+                { "op": "log.write", "message": "账号 {account}：已通过独立会话激活今日活跃", "params": { "account": "{{account.uid}}" } }
+              ],
+              "else": [
+                {
+                  "op": "logic.if",
+                  "condition": { "left": "{{vars.activation.alreadyActive}}", "operator": "falsy" },
+                  "then": [
+                    { "op": "log.write", "message": "账号 {account}：已发起活跃会话，暂未确认今日活跃", "params": { "account": "{{account.uid}}" } }
+                  ]
+                }
+              ]
+            }
+          ],
+          "onError": [
+            { "op": "log.write", "message": "账号 {account}：今日活跃激活失败：{reason}", "params": { "account": "{{account.uid}}", "reason": "{{vars.error.message}}" } }
+          ]
+        },
         {
           "op": "logic.catch",
           "steps": [

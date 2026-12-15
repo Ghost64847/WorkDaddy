@@ -65,6 +65,155 @@ test('an imported task can silently iterate accounts, continue after failures an
   assert.deepEqual(calls,['a','b','c']);
 });
 
+test('account.activate validates and runs per account without switching accounts', async () => {
+  assert.equal(automation.SUPPORTED_OPS.has('account.activate'), true);
+  const task = automation.validateTask({
+    schemaVersion: 2, id: 'activate-accounts', enabled: false, trigger: { type: 'manual' },
+    steps: [{ op: 'account.forEach', accounts: 'all', switch: false, steps: [
+      { op: 'logic.catch', steps: [{ op: 'account.activate', saveAs: 'activation' }], onError: [
+        { op: 'log.write', message: '账号 {account} 激活失败：{reason}', params: { account: '{{account.uid}}', reason: '{{vars.error.message}}' } },
+      ] },
+    ] }],
+  });
+  const calls = [];
+  const logs = [];
+  await automation.executeTask(task, {
+    listAccounts: async () => [{ uid: 'a' }, { uid: 'b' }],
+    accountActivate: async (account) => {
+      calls.push(account.uid);
+      if (account.uid === 'b') throw new Error('offline');
+      return { ok: true, uid: account.uid, activated: true, alreadyActive: false };
+    },
+    accountSwitch: () => assert.fail('must not switch accounts'),
+    log: line => logs.push(line),
+  });
+  assert.deepEqual(calls, ['a', 'b']);
+  assert.ok(logs.some(line => /账号 \*\*\*b|账号 b 激活失败：offline/.test(line) || /激活失败：offline/.test(line)));
+  const missing = automation.validateTask({ id: 'activate-no-dep', steps: [
+    { op: 'account.forEach', accounts: 'all', switch: false, steps: [{ op: 'account.activate' }] },
+  ] });
+  await assert.rejects(() => automation.executeTask(missing, { listAccounts: async () => [{ uid: 'a' }] }), /账号活跃激活能力不可用/);
+});
+
+test('built-in Buddy travel activates each account without switching before travel logic', () => {
+  const file = path.join(__dirname, '../scripts/builtin/automations/buddy-travel.json');
+  const preset = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const task = automation.validateTask(preset);
+  const loop = task.steps[0];
+  assert.equal(loop.op, 'account.forEach');
+  assert.equal(loop.switch, false);
+  assert.equal(task.schedule.minutes, 10);
+  const activateIndex = loop.steps.findIndex(step => step.op === 'logic.catch' && step.steps.some(inner => inner.op === 'account.activate'));
+  const buddyIndex = loop.steps.findIndex(step => JSON.stringify(step).includes('activity/growth/buddy/info'));
+  assert.ok(activateIndex > 0, 'per-account activation step must exist');
+  assert.ok(activateIndex < buddyIndex, 'activation must run before Buddy travel checks');
+  assert.ok(!JSON.stringify(task).includes('"switch": true'));
+  assert.equal(preset.revision, 2);
+  assert.ok(preset.upgradeFromContentHashes.includes('e330c49b5221fdd8b0390d8d85820d3ae6e9d382aa45afa2039863fcd4785223'));
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-buddy-upgrade-'));
+  try {
+    const legacy = JSON.parse(JSON.stringify(preset));
+    delete legacy.revision;
+    delete legacy.upgradeFromContentHashes;
+    legacy.description = '自动选择已拥有的 Buddy，派出旅行并领取旅行礼物。未领养 Buddy 的账号需先在官网同意协议并解锁，此任务会跳过。需要 WorkDaddy 1.2.66 或更新版本。';
+    legacy.steps[0].steps = legacy.steps[0].steps.filter(step => !(step.op === 'logic.catch' && step.steps.some(inner => inner.op === 'account.activate')));
+    const legacyFile = path.join(dir, 'legacy-buddy.json');
+    fs.writeFileSync(legacyFile, JSON.stringify(legacy));
+    assert.equal(automation.installBuiltinTask(dir, legacyFile).status, 'installed');
+    const before = automation.readAutomations(dir);
+    before[0].enabled = true;
+    automation.writeAutomations(dir, before);
+    assert.equal(automation.installBuiltinTask(dir, file).status, 'upgraded');
+    const updated = automation.readAutomations(dir)[0];
+    assert.equal(updated.enabled, true, 'user enabled state survives the preset upgrade');
+    assert.ok(JSON.stringify(updated.steps).includes('"account.activate"'));
+    assert.equal(updated.description, preset.description);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('built-in Buddy travel executes activation per account before Buddy API calls', async () => {
+  const file = path.join(__dirname, '../scripts/builtin/automations/buddy-travel.json');
+  const task = automation.validateTask(JSON.parse(fs.readFileSync(file, 'utf8')));
+  const calls = [];
+  const result = await automation.executeTask(task, {
+    listAccounts: async () => [{ uid: 'a' }, { uid: 'b' }],
+    accountActivate: async (account) => {
+      calls.push(`activate:${account.uid}`);
+      return { ok: true, uid: account.uid, activated: true, alreadyActive: false };
+    },
+    httpRequest: async (request, account) => {
+      if (request.url.endsWith('/activity/growth/buddy/info')) {
+        calls.push(`buddy-info:${account.uid}`);
+        return { ok: true, status: 200, headers: {}, text: '', json: { code: 0, data: { buddy: null } } };
+      }
+      if (request.url.endsWith('/activity/growth/buddy/list')) {
+        calls.push(`buddy-list:${account.uid}`);
+        return { ok: true, status: 200, headers: {}, text: '', json: { code: 0, data: { buddies: [] } } };
+      }
+      throw new Error('unexpected request: ' + request.url);
+    },
+    accountSwitch: () => assert.fail('must not switch accounts'),
+    log: () => {},
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, ['activate:a', 'buddy-info:a', 'buddy-list:a', 'activate:b', 'buddy-info:b', 'buddy-list:b']);
+});
+
+function activateHarness(options = {}) {
+  const start = source.indexOf('async function activateGrowthForUid(uid) {');
+  const end = source.indexOf('\nasync function automationAccountStatus', start);
+  assert.ok(start > 0 && end > start);
+  let reads = 0, activationCalls = 0, exists = options.exists !== false, token = options.token === undefined ? 'account-token' : options.token;
+  const beforeActive = options.beforeActive === true;
+  const afterActive = options.afterActive !== false;
+  const ctx = {
+    Promise, Date, setTimeout,
+    fs: { existsSync: () => exists, readFileSync: () => '{}' },
+    accountBackupFile: uid => `/fake/${uid}.json`,
+    wdCompatDecryptAuthJson: value => value,
+    wdCompatAuthToken: () => token,
+    PROFILE: { apiHost: 'https://api.test' },
+    fetchGrowthTodayActive: async () => {
+      reads++;
+      const active = beforeActive || (reads > 1 && afterActive);
+      return { date: '2026-12-15', score: active ? 100 : 0, status_text: active ? '今日已活跃' : '', is_active: active };
+    },
+    activateGrowthAccount: async () => { activationCalls++; return { conversationId: 'conv-test' }; },
+    log: () => {},
+  };
+  vm.createContext(ctx);
+  vm.runInContext(source.slice(start, end), ctx);
+  return {
+    run: uid => ctx.activateGrowthForUid(uid),
+    counts: () => ({ reads, activationCalls }),
+  };
+}
+
+test('standalone activity activation skips active accounts and reuses the same flow for automation', async () => {
+  const active = activateHarness({ beforeActive: true });
+  const activeResult = await active.run('a');
+  assert.deepEqual(JSON.parse(JSON.stringify(activeResult)), { ok: true, uid: 'a', activated: false, alreadyActive: true, date: '2026-12-15', score: 100, status_text: '今日已活跃', is_active: true });
+  assert.deepEqual(active.counts(), { reads: 1, activationCalls: 0 });
+
+  const inactive = activateHarness();
+  const result = await inactive.run('b');
+  assert.equal(result.ok, true);
+  assert.equal(result.activated, true);
+  assert.equal(result.alreadyActive, false);
+  assert.equal(result.conversationId, 'conv-test');
+  assert.deepEqual(inactive.counts(), { reads: 2, activationCalls: 1 });
+
+  await assert.rejects(() => activateHarness({ exists: false }).run('c'), error => error.statusCode === 404 && /账号备份不存在/.test(error.message));
+  await assert.rejects(() => activateHarness({ token: '' }).run('d'), error => error.statusCode === 400 && /备份中无 accessToken/.test(error.message));
+  const routeStart = source.indexOf("p === '/api/growth/activate'");
+  const routeBlock = source.slice(routeStart, routeStart + 1200);
+  assert.match(source, /accountActivate: async \(account\) => \{[\s\S]{0,260}activateGrowthForUid\(account\.uid\)/);
+  assert.match(routeBlock, /activateGrowthForUid\(uid\)/);
+});
+
 function claimHarness({stored=null,cached=null}={}) {
   const start=source.indexOf('const checkinClaims = new Map()');
   const end=source.indexOf('/** 通过 CDP 把右下角组件',start);

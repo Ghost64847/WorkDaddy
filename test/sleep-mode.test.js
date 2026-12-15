@@ -61,6 +61,23 @@ test('sleep status reports the Windows power process as active', () => {
   assert.equal(h.status().active, true);
 });
 
+test('Windows keep-awake uses the native launcher helper when available', () => {
+  const h = harness(true);
+  h.ctx.WORKDADDY_DIR_WIN = 'C:\\app';
+  h.ctx.path = { join: (a, b) => a + '\\' + b };
+  h.ctx.fs = { readFileSync: () => '{"mode":"keep"}', existsSync: () => true };
+  assert(h.ctx.applySleepMode('keep', false));
+  assert.equal(h.children[0].spawnargs[0], 'C:\\app\\WorkDaddyLauncher.exe');
+  assert.deepEqual(h.children[0].spawnargs.slice(1), ['--keep-awake']);
+  assert(h.ctx.applySleepMode('keep', true));
+  const second = h.children.at(-1);
+  assert.equal(second.spawnargs[0], 'C:\\app\\WorkDaddyLauncher.exe');
+  assert.deepEqual(second.spawnargs.slice(1), ['--keep-awake', '--display-sleep']);
+  assert.equal(h.children[0].killed, true);
+  assert(h.ctx.applySleepMode('allow', false));
+  assert.equal(h.status().active, false);
+});
+
 test('Linux keep/until-done uses an inhibitor and allow releases its entire process group', () => {
   const h = harness(false, true);
   assert(h.ctx.applySleepMode('keep', false));

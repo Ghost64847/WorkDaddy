@@ -155,10 +155,23 @@ function wdCompatVersionedExe(pathApi, root, appDir, out) {
 }
 
 // 自定义安装目录无法靠固定根目录猜出：从正在运行的官方进程取主程序路径。
-// 成功结果缓存，避免每次取钥都启动 PowerShell；失败时不缓存，留待下次重试。
+// 成功结果缓存，避免每次取钥都启动 PowerShell；优先用原生启动器枚举进程，
+// 原生 helper 不可用时才回退 PowerShell。
 function wdCompatRunningExe() {
   if (!IS_WIN) return '';
   if (wdCompatRunningExe.cached) return wdCompatRunningExe.cached;
+  const nativeLauncher = path.join(__dirname, '..', 'WorkDaddyLauncher.exe');
+  if (fs.existsSync(nativeLauncher)) {
+    try {
+      const raw = require('child_process').execFileSync(nativeLauncher, [
+        '--running-workbuddy-exe', '--profile', String(process.env.WBSWITCH_PROFILE || 'workbuddy-cn'),
+      ], { timeout: 6000, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      const parsed = JSON.parse(String(raw || '{}'));
+      const value = parsed && typeof parsed.path === 'string' ? parsed.path.trim() : '';
+      if (/\.exe$/i.test(value)) wdCompatRunningExe.cached = value;
+      return wdCompatRunningExe.cached || '';
+    } catch (_) {}
+  }
   try {
     const out = require('child_process').execFileSync('powershell.exe', [
       '-NoProfile', '-NonInteractive', '-Command',

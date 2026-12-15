@@ -604,9 +604,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        前释放单实例互斥量（issue #16）。
 // 1.7.2：原生启动路径不再通过 PowerShell 发送启动/进度通知，并移除剩余 PowerShell
 //        调用中的 -WindowStyle Hidden，进一步降低被安全软件拦截的风险。
+// 1.7.3：Windows 启动/常规路径继续去除 PowerShell 依赖：运行中 WorkBuddy 路径改用
+//        原生 helper 枚举，防休眠改用原生 keep-awake 模式；安装目录路径统一安全解析。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.2';
-const DAEMON_BUILD_ID = 'release-1.7.2-startup-powershell-hardening';
+const DAEMON_VERSION = '1.7.3';
+const DAEMON_BUILD_ID = 'release-1.7.3-startup-native-hardening';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -14024,8 +14026,18 @@ function startCaffeinate(displaySleep) {
     return child;
   }
   if (IS_WIN) {
-    // Windows：常驻 powershell 循环调用 SetThreadExecutionState。
+    // Windows：优先用原生启动器的无界面 keep-awake 模式持有 SetThreadExecutionState；
+    // 旧安装或开发目录缺少 WorkDaddyLauncher.exe 时才回退 powershell。
     // 0x80000000 ES_CONTINUOUS | 0x1 ES_SYSTEM_REQUIRED | 0x2 ES_DISPLAY_REQUIRED
+    const launcher = typeof WORKDADDY_DIR_WIN === 'string' ? path.join(WORKDADDY_DIR_WIN, 'WorkDaddyLauncher.exe') : '';
+    if (launcher && typeof fs.existsSync === 'function' && fs.existsSync(launcher)) {
+      const args = ['--keep-awake'].concat(displaySleep ? ['--display-sleep'] : []);
+      const child = spawn(launcher, args, { stdio: 'ignore', windowsHide: true });
+      child.on('error', (e) => { log('[sleep] 防休眠进程启动失败: ' + e.message); if (sleepPowershell === child) sleepPowershell = null; });
+      child.on('exit', () => { if (sleepPowershell === child) sleepPowershell = null; });
+      sleepPowershell = child;
+      return child;
+    }
     const flags = displaySleep ? '0x80000001' : '0x80000003';
     const ps = "Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint e);' -Name WSleep -Namespace WB -PassThru | Out-Null; while($true){ [WB.WSleep]::SetThreadExecutionState(" + flags + "); Start-Sleep -Seconds 90 }";
     // windowsHide 已隐藏控制台；不再叠加 -WindowStyle Hidden，避免被安全软件按隐藏 PowerShell 拦截。

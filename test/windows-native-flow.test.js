@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
+const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const test = require('node:test');
@@ -324,11 +326,17 @@ test('Windows startup EPERM category and error dialog release the single-instanc
   const source = read('scripts/windows-native/main.go');
   assert.match(source, /exitChildSpawnBlocked\s*=\s*16/);
   assert.match(source, /case exitChildSpawnBlocked:[\s\S]*安全软件/);
+  assert.match(source, /func resolveInstallDir\(/);
+  assert.match(source, /func resolveInstallPath\(/);
   const runStart = source.indexOf('func runNodeLauncher(');
   const runEnd = source.indexOf('\nfunc helperMain(', runStart);
   assert.ok(runStart >= 0 && runEnd > runStart);
   const run = source.slice(runStart, runEnd);
   assert.match(run, /func runNodeLauncher\(appDir, profile string, releaseMutex func\(\)\) int/);
+  assert.doesNotMatch(run, /filepath\.Join\(appDir,/);
+  assert.match(run, /resolveInstallPath\(installDir, "scripts", "runtime", "node", "node\.exe"\)/);
+  assert.match(run, /resolveInstallPath\(installDir, "scripts", "win-launcher\.js"\)/);
+  assert.match(run, /cmd\.Dir = scriptsDir/);
   const errorDialog = run.indexOf('startupFailureMessage(code)');
   const releaseBefore = run.lastIndexOf('release()', errorDialog);
   assert.ok(releaseBefore > 0, 'must release the launcher mutex before showing the error dialog');
@@ -336,6 +344,15 @@ test('Windows startup EPERM category and error dialog release the single-instanc
   assert.doesNotMatch(main, /defer syscall\.CloseHandle\(mutex\)/);
   assert.match(main, /runNodeLauncher\(appDir, profile, releaseMutex\)/);
   assert.match(main, /releaseMutex\(\)/);
+  assert.match(source, /--running-workbuddy-exe/);
+  assert.match(source, /--keep-awake/);
+  assert.match(source, /SetThreadExecutionState/);
+  const lib = read('scripts/lib.js');
+  const runningStart = lib.indexOf('function wdCompatRunningExe()');
+  const runningEnd = lib.indexOf('\nfunction wdCompatWindowsExeCandidates', runningStart);
+  const running = lib.slice(runningStart, runningEnd);
+  assert.ok(running.indexOf('--running-workbuddy-exe') > 0);
+  assert.ok(running.indexOf('--running-workbuddy-exe') < running.indexOf("execFileSync('powershell.exe'"));
 });
 
 test('native helper keeps WorkBuddy CN and AI process detection isolated', () => {
@@ -452,6 +469,50 @@ test('native startup retains portable and registered WorkBuddy discovery without
   assert.match(nativeFinder, /CurrentVersion\\\\Uninstall/);
   assert.match(nativeFinder, /Get-ChildItem[\s\S]*-Depth 5/);
   assert.doesNotMatch(nativeFinder, /Get-CimInstance/);
+  assert.ok(nativeFinder.indexOf('explicitMatch = validatePending()') > 0);
+  assert.ok(nativeFinder.indexOf('explicitMatch = validatePending()') < nativeFinder.indexOf('App Paths'));
+});
+
+test('native discovery validates explicit candidates before invoking PowerShell', () => {
+  const launcher = read('scripts/win-launcher.js');
+  const start = launcher.indexOf('function findWorkBuddyNative()');
+  const end = launcher.indexOf('\nfunction nativeDaemonStatusMatches', start);
+  const fn = launcher.slice(start, end);
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-discovery-'));
+  try {
+    const binary = path.join(root, 'WorkBuddy.exe');
+    const run = (withBinary) => {
+      if (withBinary) fs.writeFileSync(binary, 'fixture'); else { try { fs.unlinkSync(binary); } catch (_) {} }
+      const calls = [];
+      const context = {
+        fs, path, log: () => {},
+        process: { env: { LOCALAPPDATA: root, ProgramFiles: '', 'ProgramFiles(x86)': '', APPDATA: '' } },
+        PROFILE: { id: 'workbuddy-cn', kind: 'workbuddy', appPath: binary, customTarget: false, configuredTarget: false },
+        PROFILE_BINARY_NAMES: new Set(['workbuddy.exe']),
+        runNativeHelper: () => ({ status: 0, stdout: '[]' }),
+        sameWindowsPath: (a, b) => path.win32.resolve(a).toLowerCase() === path.win32.resolve(b).toLowerCase(),
+        isCodeBuddyBinary: () => true,
+        officialInstallRoot: () => '',
+        sameOfficialInstallRootPath: () => false,
+        powershellLiteral: value => "'" + String(value).replace(/'/g, "''") + "'",
+        bestEffortPowerShellLines: (command, label) => { calls.push(label); return []; },
+        nativeDiscoveryState: null,
+      };
+      vm.runInNewContext(fn + '\nthis.findWorkBuddyNative = findWorkBuddyNative;', context);
+      const found = context.findWorkBuddyNative();
+      return { found, calls, summary: context.nativeDiscoveryState };
+    };
+    const hit = run(true);
+    assert.ok(hit.found && hit.found.toLowerCase().endsWith('workbuddy.exe'));
+    assert.deepEqual(hit.calls, [], 'valid explicit candidate must skip PowerShell discovery');
+    assert.equal(hit.summary.selectedSource, 'explicit');
+    const miss = run(false);
+    assert.equal(miss.found, null);
+    assert.ok(miss.calls.includes('App Paths'));
+    assert.ok(miss.calls.includes('安装目录扫描'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('PowerShell discovery preserves non-ASCII installation paths', { skip: process.platform !== 'win32' }, () => {

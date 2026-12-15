@@ -1419,6 +1419,25 @@ function findWorkBuddyNative() {
     const key = source + 'CandidateCount';
     if (Object.hasOwn(summary, key)) summary[key] += 1;
   };
+  let validatedCount = 0;
+  const validatePending = () => {
+    while (validatedCount < candidates.length) {
+      const item = candidates[validatedCount++];
+      try {
+        if (!fs.statSync(item.path).isFile()) continue;
+        if (!PROFILE_BINARY_NAMES.has(path.win32.basename(item.path).toLowerCase())) continue;
+        if (PROFILE.kind === 'codebuddy' && !isCodeBuddyBinary(item.path,PROFILE.id)) continue;
+        if (PROFILE.configuredTarget &&
+            !(sameWindowsPath(path.win32.dirname(item.path), path.win32.dirname(PROFILE.appPath)) ||
+              (!PROFILE.customTarget && sameOfficialInstallRootPath(item.path, PROFILE.appPath)))) continue;
+        summary.validCandidateCount += 1;
+        summary.selectedSource = item.source;
+        summary.completed = true;
+        return fs.realpathSync.native(item.path);
+      } catch (_) {}
+    }
+    return null;
+  };
   try {
     const result = runNativeHelper(['--list-workbuddy', '--profile', PROFILE.id]);
     summary.nativeProcessQueryStatus = result.status;
@@ -1442,6 +1461,10 @@ function findWorkBuddyNative() {
   if (process.env.WBSWITCH_WORKBUDDY_DIR) {
     for (const name of expectedNames) add(path.join(process.env.WBSWITCH_WORKBUDDY_DIR, name), 'explicit');
   }
+  // Prefer an already verified explicit/local binary; skip PowerShell registry
+  // and disk discovery when the running or installed client is already known.
+  const explicitMatch = validatePending();
+  if (explicitMatch) return explicitMatch;
   const appPathNames = PROFILE.customTarget ? [] : (PROFILE.kind === 'codebuddy' ? ['CodeBuddy.exe'] : (PROFILE.id === 'workbuddy-ai' ? ['WorkBuddyAI.exe'] : ['WorkBuddy.exe']));
   const appPathKeys = [];
   for (const name of appPathNames) {
@@ -1452,6 +1475,8 @@ function findWorkBuddyNative() {
   for (const candidate of bestEffortPowerShellLines(appPathCommand, 'App Paths')) add(candidate, 'registered');
   const uninstallCommand = "$k=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'WorkBuddy|CodeBuddy' } | ForEach-Object { if($_.DisplayIcon){ ($_.DisplayIcon -replace ',.*$','').Trim() } elseif($_.InstallLocation){ Join-Path $_.InstallLocation " + powershellLiteral(expectedName) + " } }";
   for (const candidate of bestEffortPowerShellLines(uninstallCommand, '卸载注册表')) add(candidate, 'registered');
+  const registeredMatch = validatePending();
+  if (registeredMatch) return registeredMatch;
   if (PROFILE.kind === 'codebuddy') {
     for(const root of [path.join(local,'Programs'),programFiles,programFilesX86]) add(path.join(root,PROFILE.name,'CodeBuddy.exe'),'portable');
   } else if (PROFILE.id === 'workbuddy-ai') {
@@ -1466,11 +1491,15 @@ function findWorkBuddyNative() {
     add(path.join(programFiles, 'WorkBuddy', 'WorkBuddy.exe'), 'portable');
     add(path.join(programFilesX86, 'WorkBuddy', 'WorkBuddy.exe'), 'portable');
   }
+  const portableMatch = validatePending();
+  if (portableMatch) return portableMatch;
   const driveRoots = bestEffortPowerShellLines('(Get-PSDrive -PSProvider FileSystem).Root', '磁盘根目录');
   for (const root of driveRoots) {
     add(path.join(root, 'Software', PROFILE.id === 'workbuddy-ai' ? 'workbuddy-ai' : 'workbuddy', expectedName), 'portable');
     add(path.join(root, PROFILE.id === 'workbuddy-ai' ? 'WorkBuddyAI' : 'WorkBuddy', expectedName), 'portable');
   }
+  const driveMatch = validatePending();
+  if (driveMatch) return driveMatch;
   const scanDirs = PROFILE.kind === 'codebuddy'
     ? [path.join(local,'Programs',PROFILE.name),path.join(local,PROFILE.name),path.join(programFiles,PROFILE.name)]
     : PROFILE.id === 'workbuddy-ai'
@@ -1488,20 +1517,8 @@ function findWorkBuddyNative() {
     '}',
   ].join('; ');
   for (const candidate of bestEffortPowerShellLines(scanCommand, '安装目录扫描')) add(candidate, 'scanned');
-  for (const item of candidates) {
-    try {
-      if (!fs.statSync(item.path).isFile()) continue;
-      if (!PROFILE_BINARY_NAMES.has(path.win32.basename(item.path).toLowerCase())) continue;
-      if (PROFILE.kind === 'codebuddy' && !isCodeBuddyBinary(item.path,PROFILE.id)) continue;
-      if (PROFILE.configuredTarget &&
-          !(sameWindowsPath(path.win32.dirname(item.path), path.win32.dirname(PROFILE.appPath)) ||
-            (!PROFILE.customTarget && sameOfficialInstallRootPath(item.path, PROFILE.appPath)))) continue;
-      summary.validCandidateCount += 1;
-      summary.selectedSource = item.source;
-      summary.completed = true;
-      return fs.realpathSync.native(item.path);
-    } catch (_) {}
-  }
+  const scannedMatch = validatePending();
+  if (scannedMatch) return scannedMatch;
   summary.completed = true;
   return null;
 }

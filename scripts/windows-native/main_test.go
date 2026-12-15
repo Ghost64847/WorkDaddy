@@ -10,6 +10,43 @@ import (
 	"testing"
 )
 
+func TestResolveInstallPathRejectsEscapesAndMalformedRoots(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "WorkDaddy")
+	got, err := resolveInstallPath(root, "scripts", "win-launcher.js")
+	if err != nil || !strings.HasSuffix(got, filepath.Join("scripts", "win-launcher.js")) {
+		t.Fatalf("valid install path rejected: path=%q err=%v", got, err)
+	}
+	for _, bad := range []string{"..", filepath.Join("..", "Windows"), `C:\Windows\System32`} {
+		if _, err := resolveInstallPath(root, bad); err == nil {
+			t.Fatalf("escaping component %q was accepted", bad)
+		}
+	}
+	if _, err := resolveInstallPath("relative\\WorkDaddy", "scripts"); err == nil {
+		t.Fatal("relative install root was accepted")
+	}
+	if _, err := resolveInstallPath(`C:\`, "Windows"); err == nil {
+		t.Fatal("drive root was accepted as an install directory")
+	}
+}
+
+func TestPreferredRunningWorkBuddyExePrefersVersionedAppBinary(t *testing.T) {
+	got := preferredRunningWorkBuddyExe([]processRecord{
+		{PID: 1, Name: "explorer.exe", Path: `C:\Windows\explorer.exe`},
+		{PID: 2, Name: "WorkBuddyUpdateService.exe", Path: `C:\Users\Gray\AppData\Local\Programs\WorkBuddy\WorkBuddyUpdateService.exe`},
+		{PID: 3, Name: "WorkBuddy-app.exe", Path: `C:\Users\Gray\AppData\Local\Programs\WorkBuddy\versions\5.13.1\WorkBuddy-app.exe`},
+		{PID: 4, Name: "WorkBuddy.exe", Path: `C:\Users\Gray\AppData\Local\Programs\WorkBuddy\WorkBuddy.exe`},
+	})
+	if got != `C:\Users\Gray\AppData\Local\Programs\WorkBuddy\versions\5.13.1\WorkBuddy-app.exe` {
+		t.Fatalf("versioned app binary not preferred: %q", got)
+	}
+	if fallback := preferredRunningWorkBuddyExe([]processRecord{{PID: 5, Name: "WorkBuddyAI.exe", Path: `D:\WorkBuddyAI\WorkBuddyAI.exe`}}); fallback != `D:\WorkBuddyAI\WorkBuddyAI.exe` {
+		t.Fatalf("launcher fallback not returned: %q", fallback)
+	}
+	if empty := preferredRunningWorkBuddyExe([]processRecord{{PID: 6, Name: "node.exe", Path: `C:\node.exe`}}); empty != "" {
+		t.Fatalf("unrelated process returned: %q", empty)
+	}
+}
+
 func TestStartupFailureMessagesPreserveFailureCategory(t *testing.T) {
 	for _, item := range []struct {
 		code int

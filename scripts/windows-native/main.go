@@ -78,6 +78,7 @@ var (
 	procQueryFullProcessImageName = kernel32.NewProc("QueryFullProcessImageNameW")
 	procTerminateProcess          = kernel32.NewProc("TerminateProcess")
 	procWaitForSingleObject       = kernel32.NewProc("WaitForSingleObject")
+	procSetThreadExecutionState   = kernel32.NewProc("SetThreadExecutionState")
 	procMessageBoxW               = user32.NewProc("MessageBoxW")
 	procGetShellWindow            = user32.NewProc("GetShellWindow")
 	procGetWindowThreadProcessID  = user32.NewProc("GetWindowThreadProcessId")
@@ -471,6 +472,33 @@ func executableDir() (string, error) {
 	return filepath.Dir(exe), nil
 }
 
+func resolveInstallDir(appDir string) (string, error) {
+	if !filepath.IsAbs(appDir) {
+		return "", fmt.Errorf("安装目录不是绝对路径")
+	}
+	root := filepath.Clean(appDir)
+	if root == "" || root == string(filepath.Separator) || filepath.Dir(root) == root {
+		return "", fmt.Errorf("安装目录路径无效")
+	}
+	return root, nil
+}
+
+func resolveInstallPath(appDir string, parts ...string) (string, error) {
+	root, err := resolveInstallDir(appDir)
+	if err != nil {
+		return "", err
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("安装文件相对路径为空")
+	}
+	joined := filepath.Join(append([]string{root}, parts...)...)
+	rel, err := filepath.Rel(root, joined)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("安装文件路径越界")
+	}
+	return joined, nil
+}
+
 func normalizeProfile(profile string) string {
 	switch strings.ToLower(strings.TrimSpace(profile)) {
 	case profileAI:
@@ -791,6 +819,32 @@ func codeBuddyExplicitBinaryMatches(profile, binary string) bool {
 		return true
 	}
 	return codeBuddyBinaryMatches(profile, binary)
+}
+
+func preferredRunningWorkBuddyExe(records []processRecord) string {
+	first := ""
+	app := ""
+	for _, record := range records {
+		path := strings.TrimSpace(record.Path)
+		if path == "" {
+			continue
+		}
+		base := strings.ToLower(filepath.Base(path))
+		if !strings.HasPrefix(base, "workbuddy") || !strings.HasSuffix(base, ".exe") {
+			continue
+		}
+		if strings.HasSuffix(base, "-app.exe") {
+			if app == "" {
+				app = path
+			}
+		} else if first == "" {
+			first = path
+		}
+	}
+	if app != "" {
+		return app
+	}
+	return first
 }
 
 func workBuddyImage(profile string) string {
@@ -1572,18 +1626,40 @@ func runNodeLauncher(appDir, profile string, releaseMutex func()) int {
 			releaseMutex()
 		}
 	}
+	installDir, err := resolveInstallDir(appDir)
+	if err != nil {
+		release()
+		messageBox(productName(profile), "无法确定安装目录："+err.Error(), mbOK|mbIconError)
+		return exitFailure
+	}
 	dir, err := dataDir(profile)
 	if err != nil {
 		release()
 		messageBox(productName(profile), "无法确定 WorkDaddy 数据目录："+err.Error(), mbOK|mbIconError)
 		return exitFailure
 	}
-	logFile := appendLog(dir, "launch", "profile="+profile, "appDir="+appDir)
+	logFile := appendLog(dir, "launch", "profile="+profile, "appDir="+installDir)
 	if logFile != nil {
 		defer logFile.Close()
 	}
-	node := filepath.Join(appDir, "scripts", "runtime", "node", "node.exe")
-	launcher := filepath.Join(appDir, "scripts", "win-launcher.js")
+	node, err := resolveInstallPath(installDir, "scripts", "runtime", "node", "node.exe")
+	if err != nil {
+		release()
+		messageBox(productName(profile), "安装文件路径无效："+err.Error(), mbOK|mbIconError)
+		return exitFailure
+	}
+	launcher, err := resolveInstallPath(installDir, "scripts", "win-launcher.js")
+	if err != nil {
+		release()
+		messageBox(productName(profile), "安装文件路径无效："+err.Error(), mbOK|mbIconError)
+		return exitFailure
+	}
+	scriptsDir, err := resolveInstallPath(installDir, "scripts")
+	if err != nil {
+		release()
+		messageBox(productName(profile), "安装文件路径无效："+err.Error(), mbOK|mbIconError)
+		return exitFailure
+	}
 	if _, err := os.Stat(node); err != nil {
 		release()
 		messageBox(productName(profile), "安装文件不完整：找不到内置 Node.js。请重新安装。", mbOK|mbIconError)
@@ -1597,8 +1673,8 @@ func runNodeLauncher(appDir, profile string, releaseMutex func()) int {
 
 	for {
 		cmd := exec.Command(node, launcher)
-		cmd.Dir = filepath.Join(appDir, "scripts")
-		cmd.Env = append(os.Environ(), "WBSWITCH_NATIVE_LAUNCHER=1", "WBSWITCH_PROFILE="+profile, "WBSWITCH_APP_DIR="+appDir)
+		cmd.Dir = scriptsDir
+		cmd.Env = append(os.Environ(), "WBSWITCH_NATIVE_LAUNCHER=1", "WBSWITCH_PROFILE="+profile, "WBSWITCH_APP_DIR="+installDir)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		if logFile != nil {
 			cmd.Stdout = io.MultiWriter(logFile)
@@ -1630,6 +1706,16 @@ func runNodeLauncher(appDir, profile string, releaseMutex func()) int {
 }
 
 func helperMain(appDir, profile string) (bool, int) {
+	if hasArgument("--keep-awake") {
+		flags := uintptr(0x80000003) // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+		if hasArgument("--display-sleep") {
+			flags = 0x80000001 // ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+		}
+		for {
+			_, _, _ = procSetThreadExecutionState.Call(flags)
+			time.Sleep(90 * time.Second)
+		}
+	}
 	if hasArgument("--desktop-token-status") {
 		token, err := openDesktopToken(tokenQuery)
 		if err != nil {
@@ -1733,6 +1819,15 @@ func helperMain(appDir, profile string) (bool, int) {
 			return true, exitFailure
 		}
 		_ = json.NewEncoder(os.Stdout).Encode(matches)
+		return true, 0
+	}
+	if hasArgument("--running-workbuddy-exe") {
+		records, err := enumerateProcesses()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return true, exitFailure
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"path": preferredRunningWorkBuddyExe(records)})
 		return true, 0
 	}
 	if hasArgument("--terminate-workbuddy") {

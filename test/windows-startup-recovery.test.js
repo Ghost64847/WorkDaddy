@@ -99,10 +99,56 @@ test('native termination errors retain boundary exit codes; unrelated exceptions
   assert.equal(nativeStartupExitCode({ exitCode: 13 }), 13);
   assert.equal(nativeStartupExitCode({ exitCode: 14 }), 14);
   assert.equal(nativeStartupExitCode({ exitCode: 15 }), 15);
+  assert.equal(nativeStartupExitCode({ exitCode: 16 }), 16);
+  assert.equal(nativeStartupExitCode(Object.assign(new Error('spawn EPERM'), { code: 'EPERM' })), 16);
   assert.equal(nativeStartupExitCode({ exitCode: 0 }), 4);
   assert.equal(nativeStartupExitCode({ exitCode: 10 }), 4);
   assert.equal(nativeStartupExitCode(Error('unknown')), 4);
   assert.match(source, /process\.exit\(nativeStartupExitCode\(error\)\)/);
+});
+
+test('Windows startup avoids hidden encoded PowerShell and classifies watchdog spawn EPERM', async () => {
+  const fnStart = source.indexOf('function runHiddenPowerShell(script, options = {})');
+  const fnEnd = source.indexOf('\nfunction showWindowsMessageBox', fnStart);
+  assert.ok(fnStart >= 0 && fnEnd > fnStart);
+  const captured = [];
+  const context = {
+    process: { platform: 'win32', env: { SystemRoot: 'C:\\Windows' } },
+    path, Buffer, log() {},
+    spawnSync: (cmd, args, opts) => { captured.push({ cmd, args, opts }); return { status: 0 }; },
+    spawn: () => assert.fail('detached spawn not expected'),
+  };
+  vm.runInNewContext(source.slice(fnStart, fnEnd), context);
+  context.runHiddenPowerShell('Write-Output 1');
+  assert.equal(captured.length, 1);
+  assert.equal(captured[0].args.includes('-WindowStyle'), false, 'must not combine hidden window style with encoded command');
+  assert.ok(captured[0].args.includes('-EncodedCommand'));
+  assert.equal(captured[0].opts.windowsHide, true);
+
+  const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const restoreStart = daemon.indexOf('async function restoreWorkBuddyWindow(');
+  const restoreEnd = daemon.indexOf('\nfunction verifiedWindowsWorkBuddyProcesses', restoreStart);
+  assert.ok(restoreStart >= 0 && restoreEnd > restoreStart);
+  assert.doesNotMatch(daemon.slice(restoreStart, restoreEnd), /-WindowStyle['"],\s*['"]Hidden['"][\s\S]{0,200}-EncodedCommand/);
+
+  const waitStart = source.indexOf('const NATIVE_DAEMON_PROGRESS_INTERVALS_MS');
+  const waitEnd = source.indexOf('\nfunction stopNativeLifecycle', waitStart);
+  let statusReads = 0;
+  const waitContext = {
+    Date, sleep: async () => {}, nativeDaemonStatusMatches: () => false,
+    readStatus: async () => { statusReads++; return null; },
+  };
+  vm.runInNewContext(source.slice(waitStart, waitEnd), waitContext);
+  const spawnError = Object.assign(new Error('spawn EPERM'), { code: 'EPERM' });
+  await assert.rejects(() => waitContext.waitForNativeDaemon(240, null, () => spawnError), error => error === spawnError);
+  assert.equal(statusReads, 0);
+
+  const ensureStart = source.indexOf('async function ensureDaemonNative');
+  const ensureEnd = source.indexOf('\nasync function waitForWorkBuddyCdpNative', ensureStart);
+  const ensure = source.slice(ensureStart, ensureEnd);
+  assert.match(ensure, /try\s*\{\s*child = spawn\(nodeBin/);
+  assert.match(ensure, /fatal\.code = error\.code/);
+  assert.match(ensure, /watchdogSpawnError/);
 });
 
 test('installation sampling uses file metadata and waits for a continuous quiet period', async t => {

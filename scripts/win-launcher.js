@@ -198,8 +198,12 @@ function runHiddenPowerShell(script, options = {}) {
     // Resolve the system PowerShell explicitly. The managed Node runtime may
     // resolve a different shim when the shortcut is launched via wscript.
     const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    // Do not combine -WindowStyle Hidden with -EncodedCommand: security
+    // software (e.g. Kaspersky PDM) blocks that process creation with EPERM
+    // and can also block subsequent child processes of this Node process.
+    // windowsHide already prevents a visible console window.
     const args = [
-      '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+      '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
       '-EncodedCommand', encoded,
     ];
     if (options.detached) {
@@ -1521,12 +1525,20 @@ function nativeDaemonStatusMatches(status) {
 // 避免第一次等待失败后重复清理并制造第二个启动竞态。等待期间通过 detached
 // NotifyIcon 报告进度，通知本身不能阻塞这条启动链。
 const NATIVE_DAEMON_PROGRESS_INTERVALS_MS = [15 * 1000, 30 * 1000, 45 * 1000];
-async function waitForNativeDaemon(attempts = 240, onProgress = null) {
+async function waitForNativeDaemon(attempts = 240, onProgress = null, getSpawnError = null) {
   const startedAt = Date.now();
   const deadline = startedAt + attempts * 250;
   let nextProgressIndex = 0;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (getSpawnError) {
+      const spawnError = getSpawnError();
+      if (spawnError) throw spawnError;
+    }
     if (attempt > 0) await sleep(250);
+    if (getSpawnError) {
+      const spawnError = getSpawnError();
+      if (spawnError) throw spawnError;
+    }
     if (Date.now() >= deadline) break;
     const elapsed = Date.now() - startedAt;
     while (onProgress && nextProgressIndex < NATIVE_DAEMON_PROGRESS_INTERVALS_MS.length &&
@@ -1567,13 +1579,28 @@ async function ensureDaemonNative(nodeBin) {
     await sleep(800);
   }
 
+  let watchdogSpawnError = null;
   const startWatchdog = () => {
     log('通过内置 Node 启动无 CIM watchdog: ' + nodeBin);
     const attempt = { attempt: nativeWatchdogAttempts.length + 1, pid: null, errorCode: null, exitCode: null, signal: null };
     nativeWatchdogAttempts.push(attempt);
-    const child = spawn(nodeBin, [WATCHDOG_SCRIPT], { detached: true, stdio: 'ignore', windowsHide: true, env: process.env });
+    watchdogSpawnError = null;
+    let child;
+    try {
+      child = spawn(nodeBin, [WATCHDOG_SCRIPT], { detached: true, stdio: 'ignore', windowsHide: true, env: process.env });
+    } catch (error) {
+      attempt.errorCode = String(error && error.code || 'spawn-error').slice(0, 80);
+      const fatal = new Error('无法启动 WorkDaddy 后台服务：创建 watchdog 子进程失败（' + attempt.errorCode + '）');
+      if (error && error.code) fatal.code = error.code;
+      throw fatal;
+    }
     attempt.pid = Number.isSafeInteger(child.pid) ? child.pid : null;
-    child.once('error', (error) => { attempt.errorCode = String(error && error.code || 'spawn-error').slice(0, 80); });
+    child.once('error', (error) => {
+      attempt.errorCode = String(error && error.code || 'spawn-error').slice(0, 80);
+      const fatal = new Error('无法启动 WorkDaddy 后台服务：创建 watchdog 子进程失败（' + attempt.errorCode + '）');
+      if (error && error.code) fatal.code = error.code;
+      watchdogSpawnError = fatal;
+    });
     child.once('exit', (code, signal) => {
       attempt.exitCode = Number.isInteger(code) ? code : null;
       attempt.signal = signal ? String(signal).slice(0, 32) : null;
@@ -1583,7 +1610,7 @@ async function ensureDaemonNative(nodeBin) {
   const waitWithProgress = () => waitForNativeDaemon(240, (elapsedMs) => {
     const seconds = Math.max(1, Math.round(elapsedMs / 1000));
     showWindowsNotification(WBS_BRAND, `后台服务仍在启动（已等待约 ${seconds} 秒），请勿重复点击。`);
-  });
+  }, () => watchdogSpawnError);
   showWindowsNotification(WBS_BRAND, '正在启动 WorkDaddy 后台服务，请稍候……');
   startWatchdog();
   status = await waitWithProgress();
@@ -1694,7 +1721,9 @@ function nativeLaunchFailed(state) {
 }
 
 function nativeStartupExitCode(error) {
-  return error && [11, 12, 13, 14, 15].includes(error.exitCode) ? error.exitCode : 4;
+  if (error && [11, 12, 13, 14, 15, 16].includes(error.exitCode)) return error.exitCode;
+  if (error && error.code === 'EPERM') return 16;
+  return 4;
 }
 
 async function nativeStartupMain() {

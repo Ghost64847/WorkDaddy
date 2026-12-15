@@ -32,6 +32,7 @@ const (
 	exitAccessDenied      = 11
 	exitIdentityMismatch  = 12
 	exitPreserveLifecycle = 13
+	exitChildSpawnBlocked = 16
 	exitUsage             = 20
 
 	processTerminate               = 0x0001
@@ -1557,15 +1558,23 @@ func startupFailureMessage(code int) string {
 		detail = "WorkBuddy 启动进程异常退出。请等待官方更新完成后重试；具体退出码（含十六进制）见日志。"
 	case 15:
 		detail = "WorkBuddy 安装文件仍在变化或尚不完整。请等待官方更新完成后重试。"
+	case exitChildSpawnBlocked:
+		detail = "无法创建后台服务子进程（EPERM），可能被安全软件的行为分析/系统监控拦截。请先暂停或退出安全软件的保护后重试，或先手动启动后台服务（watchdog）再点击 WorkDaddy。"
 	default:
 		detail = "启动失败。请查看日志中的具体原因。"
 	}
 	return fmt.Sprintf("%s\n\n错误码：%d\n详细信息已写入 native-launcher.log。", detail, code)
 }
 
-func runNodeLauncher(appDir, profile string) int {
+func runNodeLauncher(appDir, profile string, releaseMutex func()) int {
+	release := func() {
+		if releaseMutex != nil {
+			releaseMutex()
+		}
+	}
 	dir, err := dataDir(profile)
 	if err != nil {
+		release()
 		messageBox(productName(profile), "无法确定 WorkDaddy 数据目录："+err.Error(), mbOK|mbIconError)
 		return exitFailure
 	}
@@ -1576,10 +1585,12 @@ func runNodeLauncher(appDir, profile string) int {
 	node := filepath.Join(appDir, "scripts", "runtime", "node", "node.exe")
 	launcher := filepath.Join(appDir, "scripts", "win-launcher.js")
 	if _, err := os.Stat(node); err != nil {
+		release()
 		messageBox(productName(profile), "安装文件不完整：找不到内置 Node.js。请重新安装。", mbOK|mbIconError)
 		return exitFailure
 	}
 	if _, err := os.Stat(launcher); err != nil {
+		release()
 		messageBox(productName(profile), "安装文件不完整：找不到启动脚本。请重新安装。", mbOK|mbIconError)
 		return exitFailure
 	}
@@ -1611,6 +1622,7 @@ func runNodeLauncher(appDir, profile string) int {
 			return 0
 		}
 		if code != 0 {
+			release()
 			messageBox(productName(profile), startupFailureMessage(code), mbOK|mbIconError)
 		}
 		return code
@@ -1812,9 +1824,19 @@ func main() {
 		messageBox(productName(profile), "无法创建启动锁："+err.Error(), mbOK|mbIconError)
 		os.Exit(exitFailure)
 	}
-	defer syscall.CloseHandle(mutex)
 	if alreadyRunning {
+		syscall.CloseHandle(mutex)
 		os.Exit(0)
 	}
-	os.Exit(runNodeLauncher(appDir, profile))
+	released := false
+	releaseMutex := func() {
+		if released {
+			return
+		}
+		released = true
+		syscall.CloseHandle(mutex)
+	}
+	code := runNodeLauncher(appDir, profile, releaseMutex)
+	releaseMutex()
+	os.Exit(code)
 }

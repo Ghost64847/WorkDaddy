@@ -320,6 +320,24 @@ test('macOS update still uses the existing apply-update shell script', () => {
   assert.match(branch, /spawn\('bash'/);
 });
 
+test('Windows startup EPERM category and error dialog release the single-instance mutex', () => {
+  const source = read('scripts/windows-native/main.go');
+  assert.match(source, /exitChildSpawnBlocked\s*=\s*16/);
+  assert.match(source, /case exitChildSpawnBlocked:[\s\S]*安全软件/);
+  const runStart = source.indexOf('func runNodeLauncher(');
+  const runEnd = source.indexOf('\nfunc helperMain(', runStart);
+  assert.ok(runStart >= 0 && runEnd > runStart);
+  const run = source.slice(runStart, runEnd);
+  assert.match(run, /func runNodeLauncher\(appDir, profile string, releaseMutex func\(\)\) int/);
+  const errorDialog = run.indexOf('startupFailureMessage(code)');
+  const releaseBefore = run.lastIndexOf('release()', errorDialog);
+  assert.ok(releaseBefore > 0, 'must release the launcher mutex before showing the error dialog');
+  const main = source.slice(source.indexOf('func main()'));
+  assert.doesNotMatch(main, /defer syscall\.CloseHandle\(mutex\)/);
+  assert.match(main, /runNodeLauncher\(appDir, profile, releaseMutex\)/);
+  assert.match(main, /releaseMutex\(\)/);
+});
+
 test('native helper keeps WorkBuddy CN and AI process detection isolated', () => {
   const source = read('scripts/windows-native/main.go');
   const launcher = read('scripts/win-launcher.js');

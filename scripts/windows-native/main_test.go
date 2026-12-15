@@ -16,7 +16,7 @@ func TestStartupFailureMessagesPreserveFailureCategory(t *testing.T) {
 		text string
 	}{
 		{3, "调试端口"}, {11, "权限"}, {12, "身份"}, {13, "保留"},
-		{14, "异常退出"}, {15, "更新"}, {4, "启动失败"},
+		{14, "异常退出"}, {15, "更新"}, {exitChildSpawnBlocked, "安全软件"}, {4, "启动失败"},
 	} {
 		message := startupFailureMessage(item.code)
 		if !strings.Contains(message, item.text) || !strings.Contains(message, "native-launcher.log") {

@@ -599,9 +599,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        进程匹配按安装根目录解析最新版本，避免升级后旧 target/进程名导致 CDP 起不来。
 // 1.7.0：新增自动化能力 account.activate（账号活跃激活），并将「派猫猫旅行」任务改为
 //        每轮先为每个账号静默激活今日活跃，再执行原有 Buddy 旅行逻辑，不切换账号。
+// 1.7.1：修复安全软件（卡巴斯基 PDM）拦截启动期「隐藏 + 编码」PowerShell 导致的
+//        spawn EPERM：移除 -WindowStyle Hidden 组合，EPERM 专用退出码 16，错误弹窗
+//        前释放单实例互斥量（issue #16）。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.0';
-const DAEMON_BUILD_ID = 'release-1.7.0-issue-15-buddy-activate';
+const DAEMON_VERSION = '1.7.1';
+const DAEMON_BUILD_ID = 'release-1.7.1-kaspersky-startup-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3438,7 +3441,9 @@ async function restoreWorkBuddyWindow(pid) {
   ].join('\n');
   const command = `Add-Type -TypeDefinition @'\n${source}\n'@; [WorkDaddyWindowBridge]::Restore(${Number(pid)})`;
   const encoded = Buffer.from(command, 'utf16le').toString('base64');
-  const result = await runCommand('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', encoded], { timeoutMs: 10000 });
+  // 不加 -WindowStyle Hidden：与 -EncodedCommand 同时出现会被安全软件 PDM 拦截并阻断后续子进程；
+  // runCommand 已用 windowsHide: true 避免弹出控制台窗口。
+  const result = await runCommand('powershell', ['-NoProfile', '-EncodedCommand', encoded], { timeoutMs: 10000 });
   if (result.error || result.code !== 0) {
     log('[relaunch] 恢复 WorkBuddy 窗口失败: ' + (result.error ? result.error.message : 'powershell exit ' + result.code));
     return false;

@@ -602,9 +602,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.7.1：修复安全软件（卡巴斯基 PDM）拦截启动期「隐藏 + 编码」PowerShell 导致的
 //        spawn EPERM：移除 -WindowStyle Hidden 组合，EPERM 专用退出码 16，错误弹窗
 //        前释放单实例互斥量（issue #16）。
+// 1.7.2：原生启动路径不再通过 PowerShell 发送启动/进度通知，并移除剩余 PowerShell
+//        调用中的 -WindowStyle Hidden，进一步降低被安全软件拦截的风险。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.1';
-const DAEMON_BUILD_ID = 'release-1.7.1-kaspersky-startup-fix';
+const DAEMON_VERSION = '1.7.2';
+const DAEMON_BUILD_ID = 'release-1.7.2-startup-powershell-hardening';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -14026,7 +14028,8 @@ function startCaffeinate(displaySleep) {
     // 0x80000000 ES_CONTINUOUS | 0x1 ES_SYSTEM_REQUIRED | 0x2 ES_DISPLAY_REQUIRED
     const flags = displaySleep ? '0x80000001' : '0x80000003';
     const ps = "Add-Type -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern uint SetThreadExecutionState(uint e);' -Name WSleep -Namespace WB -PassThru | Out-Null; while($true){ [WB.WSleep]::SetThreadExecutionState(" + flags + "); Start-Sleep -Seconds 90 }";
-    const child = spawn('powershell', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], { stdio: 'ignore', windowsHide: true });
+    // windowsHide 已隐藏控制台；不再叠加 -WindowStyle Hidden，避免被安全软件按隐藏 PowerShell 拦截。
+    const child = spawn('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore', windowsHide: true });
     child.on('error', (e) => { log('[sleep] 防休眠进程启动失败: ' + e.message); if (sleepPowershell === child) sleepPowershell = null; });
     child.on('exit', () => { if (sleepPowershell === child) sleepPowershell = null; });
     sleepPowershell = child;

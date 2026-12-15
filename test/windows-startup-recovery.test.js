@@ -149,6 +149,29 @@ test('Windows startup avoids hidden encoded PowerShell and classifies watchdog s
   assert.match(ensure, /try\s*\{\s*child = spawn\(nodeBin/);
   assert.match(ensure, /fatal\.code = error\.code/);
   assert.match(ensure, /watchdogSpawnError/);
+
+  assert.doesNotMatch(source, /'-WindowStyle'\s*,\s*'Hidden'/);
+  const sleepStart = daemon.indexOf("const child = spawn('powershell', ['-NoProfile'");
+  assert.ok(sleepStart >= 0);
+  assert.doesNotMatch(daemon.slice(sleepStart, sleepStart + 220), /-WindowStyle/);
+  const relaunchStart = source.indexOf('function relaunchWithDesktopShell(nodeBin)');
+  const relaunchEnd = source.indexOf('\nfunction runHiddenPowerShell', relaunchStart);
+  assert.ok(relaunchStart >= 0 && relaunchEnd > relaunchStart);
+  assert.doesNotMatch(source.slice(relaunchStart, relaunchEnd), /-WindowStyle/);
+
+  const notifyStart = source.indexOf('function showWindowsNotification(title, message)');
+  const notifyEnd = source.indexOf('\nfunction powershellQuote', notifyStart);
+  const logged = [];
+  let psCalls = 0;
+  const notifyContext = {
+    process: { env: { WBSWITCH_NATIVE_LAUNCHER: '1' } },
+    log: line => logged.push(line),
+    runHiddenPowerShell: () => { psCalls += 1; },
+  };
+  vm.runInNewContext(source.slice(notifyStart, notifyEnd), notifyContext);
+  notifyContext.showWindowsNotification('WorkDaddy', '正在启动 WorkDaddy 后台服务，请稍候……');
+  assert.equal(psCalls, 0, 'native startup notifications must not spawn PowerShell');
+  assert.ok(logged.some(line => line.includes('通知(WorkDaddy)')));
 });
 
 test('installation sampling uses file metadata and waits for a continuous quiet period', async t => {

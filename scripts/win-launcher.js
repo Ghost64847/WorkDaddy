@@ -181,7 +181,7 @@ function relaunchWithDesktopShell(nodeBin) {
     process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'
   );
   const result = spawnSync(powershell, [
-    '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
     '-File', helper, '-NodePath', nodeBin, '-LauncherPath', __filename,
   ], { encoding: 'utf8', windowsHide: true, timeout: 10000 });
   if (result.error) throw result.error;
@@ -231,6 +231,14 @@ function showWindowsMessageBox(title, message) {
 }
 
 function showWindowsNotification(title, message) {
+  // Native launcher entry (WorkDaddyLauncher.exe) must not spawn PowerShell on
+  // the startup path: security software can block hidden/encoded PowerShell and
+  // then also reject the following watchdog spawn. Log the notice instead;
+  // startup failures are shown by the Go launcher's native MessageBox.
+  if (process.env.WBSWITCH_NATIVE_LAUNCHER === '1') {
+    log('通知(' + title + '): ' + message);
+    return;
+  }
   const ps = `$ErrorActionPreference='SilentlyContinue'; Add-Type -AssemblyName System.Windows.Forms; ` +
     `Add-Type -AssemblyName System.Drawing; $n=New-Object System.Windows.Forms.NotifyIcon; ` +
     `$n.Icon=[System.Drawing.SystemIcons]::Information; $n.Visible=$true; ` +

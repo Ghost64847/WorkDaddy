@@ -628,9 +628,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        读取 cwd，修复带 cwd/workspace 的自动化 session.create 失败。
 // 1.9.0：Windows 自动更新改为后台静默替换，只重启 WorkDaddy 自身生命周期，不退出
 //        WorkBuddy/CodeBuddy；替换后复用正在运行客户端的 CDP 端口并重新注入面板。
+// 1.9.1：修复会话同步弹窗「确定」按钮残留加载/禁用状态导致一直转圈且无法点击，
+//        并隔离已关闭弹窗的过期异步响应，避免覆盖或破坏新打开的弹窗。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.9.0';
-const DAEMON_BUILD_ID = 'release-1.9.0-windows-quitless-update';
+const DAEMON_VERSION = '1.9.1';
+const DAEMON_BUILD_ID = 'release-1.9.1-session-modal-state';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

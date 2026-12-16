@@ -11862,10 +11862,16 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
       var body = sessionsPane.querySelector('#wbs-sess-modal-body');
       var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
       okBtn.textContent = '确定';
       okBtn.disabled = false;
+      okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      okBtn.onclick = null;
       titleEl.textContent = '同步 ' + ids.length + ' 个会话到…';
       api('/api/accounts').then(function (d) {
+        if (modalToken !== sessionsState.modalSeq) return;
         var accts = (d && d.accounts) || [];
         var curUid = (d && d.current && d.current.uid) || '';
         // 选中会话当前所属账号（复制到原账号无意义，排除）
@@ -11887,8 +11893,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         showSessModal(true);
         okBtn.onclick = function () {
+          if (modalToken !== sessionsState.modalSeq || okBtn.disabled) return;
           var sel = body.querySelector('#wbs-sess-target');
           if (!sel || !sel.value) { toast('请选择目标账号', true, root); return; }
+          okBtn.disabled = true;
+          okBtn.classList.add('is-loading');
+          okBtn.setAttribute('aria-busy', 'true');
           api('/api/sessions/copy', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
@@ -11908,14 +11918,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             toast(sessionCopySummaryText(result) +
               (crossWorkspace && (Number(result && result.copied) || 0) > 0
                 ? ' · 跨工作区会话请在对应项目窗口的历史中查看' : ''), false, root);
-            showSessModal(false);
+            if (modalToken === sessionsState.modalSeq) showSessModal(false);
             loadSessions();
           }).catch(function (e) {
+            if (modalToken === sessionsState.modalSeq) {
+              okBtn.disabled = false;
+              okBtn.classList.remove('is-loading');
+              okBtn.removeAttribute('aria-busy');
+            }
             toast('同步失败: ' + (e.message || e), true, root);
           });
         };
       }).catch(function (e) {
-        toast('加载账号失败: ' + (e.message || e), true, root);
+        if (modalToken === sessionsState.modalSeq) toast('加载账号失败: ' + (e.message || e), true, root);
       });
     }
     // 删除弹窗：确认框（真实删除，弹窗内警示不可恢复）
@@ -11929,6 +11944,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var confirmed = !allAccounts;
       var pending = false;
       var previewToken = null;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
       titleEl.textContent = allAccounts ? '删除所有账号的同源会话？' : '删除 ' + ids.length + ' 个会话？';
       okBtn.textContent = allAccounts ? '继续确认' : '确定';
       okBtn.disabled = true;
@@ -12038,10 +12054,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
       var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
       if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
       titleEl.textContent = '一键归档长期未用的会话';
       okBtn.textContent = '确认归档';
       okBtn.disabled = true;
       okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      okBtn.onclick = null;
       var days = 90;
       var previewCount = 0;
       var dayOptions = [30, 60, 90, 180];
@@ -12070,7 +12090,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(payloadFor(true)),
         }).then(function (d) {
-          if (serial !== sessionsState.archivePreviewSerial) return;
+          if (serial !== sessionsState.archivePreviewSerial || modalToken !== sessionsState.modalSeq) return;
           previewCount = Number(d && d.count) || 0;
           var bytes = d && typeof d.bytes === 'number' ? d.bytes : null;
           if (previewEl) previewEl.textContent = previewCount
@@ -12078,7 +12098,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             : '没有符合条件的会话';
           okBtn.disabled = !previewCount;
         }).catch(function (e) {
-          if (serial !== sessionsState.archivePreviewSerial) return;
+          if (serial !== sessionsState.archivePreviewSerial || modalToken !== sessionsState.modalSeq) return;
           if (previewEl) previewEl.textContent = '统计失败: ' + (e.message || e);
           okBtn.disabled = true;
         });
@@ -12091,11 +12111,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       });
       showSessModal(true);
-      refreshPreview();
       okBtn.onclick = function () {
-        if (!previewCount || okBtn.disabled) return;
+        if (modalToken !== sessionsState.modalSeq || !previewCount || okBtn.disabled) return;
         okBtn.disabled = true;
         okBtn.classList.add('is-loading');
+        okBtn.setAttribute('aria-busy', 'true');
         api('/api/sessions/archive-inactive', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -12103,22 +12123,33 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }).then(function (d) {
           var n = Number(d && d.archived) || 0;
           toast(n ? '已归档 ' + n + ' 个会话' : '没有符合条件的会话', false, root);
-          showSessModal(false);
+          if (modalToken === sessionsState.modalSeq) showSessModal(false);
           loadSessions();
         }).catch(function (e) {
-          okBtn.disabled = false;
-          okBtn.classList.remove('is-loading');
           toast('归档失败: ' + (e.message || e), true, root);
+          if (modalToken === sessionsState.modalSeq) {
+            okBtn.disabled = false;
+            okBtn.classList.remove('is-loading');
+            okBtn.removeAttribute('aria-busy');
+          }
         });
       };
+      refreshPreview();
       if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
     }
     function showSessModal(show) {
       var mask = sessionsPane.querySelector('#wbs-sess-modal');
       if (mask) mask.style.display = show ? '' : 'none';
       if (!show) {
+        sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
         var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
-        if (okBtn) okBtn.onclick = null;
+        if (okBtn) {
+          okBtn.onclick = null;
+          okBtn.disabled = false;
+          okBtn.classList.remove('is-loading');
+          okBtn.removeAttribute('aria-busy');
+          okBtn.textContent = '确定';
+        }
       }
     }
 

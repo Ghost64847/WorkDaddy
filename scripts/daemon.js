@@ -622,9 +622,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        把整周期额度计入可用积分导致余额虚高。
 // 1.8.0：会话页优化大列表加载与筛选性能，新增时间倒序视图、会话归档与一键归档；
 //        自动更新下载前测速优选 GitHub 直连 / GitHub 代理 / Gitee 镜像并自动回退。
+// 1.8.1：修复 Windows 上 WorkBuddy 以管理员身份运行时，普通权限 WorkDaddy 的进程
+//        CIM 查询失败并显示乱码错误的问题；改为明确提示手动退出并以普通权限重启。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.8.0';
-const DAEMON_BUILD_ID = 'release-1.8.0-session-archive-update-mirrors';
+const DAEMON_VERSION = '1.8.1';
+const DAEMON_BUILD_ID = 'release-1.8.1-windows-cim-identity-guidance';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3942,12 +3944,25 @@ function queryWindowsWorkBuddyProcesses() {
   const command = buildNativeProcessQuery(helper,
     `$names=@(${names}); Get-CimInstance Win32_Process -Filter (($names | ForEach-Object { "Name='$_'" }) -join ' OR ') -ErrorAction Stop | Where-Object { $names -contains $_.Name }`);
   const result = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-    encoding: 'utf8', timeout: 10000, windowsHide: true,
+    encoding: 'utf8', timeout: 20000, windowsHide: true,
   });
-  return parseCimProcessResult(result, {
-    requireCommandLine: true, requireCurrentOwner: true, requireNativeArguments: true,
-    allowTransientNotFound: true,
-  });
+  try {
+    return parseCimProcessResult(result, {
+      requireCommandLine: true, requireCurrentOwner: true, requireNativeArguments: true,
+      allowTransientNotFound: true,
+    });
+  } catch (error) {
+    if (error && error.code === 'PROCESS_IDENTITY_UNREADABLE') {
+      const wrapped = new Error(
+        `无法读取 WorkBuddy 进程 ${error.processName}（PID ${error.processId}）的路径或命令行，它可能以管理员身份运行或属于其他用户会话。请手动退出 WorkBuddy，并以普通权限重新启动后再试；登录信息未修改`
+      );
+      wrapped.code = error.code;
+      wrapped.processId = error.processId;
+      wrapped.processName = error.processName;
+      throw wrapped;
+    }
+    throw error;
+  }
 }
 
 function resolveWorkBuddyBinary() {

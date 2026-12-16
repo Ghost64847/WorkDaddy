@@ -51,6 +51,38 @@ test('CIM parsing rejects command failures and incomplete process identities', (
   );
 });
 
+test('unreadable system process records become an actionable error instead of raw PowerShell output', () => {
+  const sentinel = JSON.stringify({ ProcessId: 10404, Name: 'WorkBuddy-app.exe', IdentityUnreadable: true });
+  assert.throws(
+    () => boundary.parseCimProcessResult({ status: 0, stdout: sentinel }, { requireCommandLine: true }),
+    (error) => {
+      assert.equal(error.code, 'PROCESS_IDENTITY_UNREADABLE');
+      assert.equal(error.processId, 10404);
+      assert.equal(error.processName, 'WorkBuddy-app.exe');
+      assert.match(error.message, /10404/);
+      assert.match(error.message, /WorkBuddy-app\.exe/);
+      return true;
+    }
+  );
+  const stderr = '无法读取进程 10404 (WorkBuddy-app.exe) 的路径或命令行 [WORKDADDY_PROCESS_IDENTITY_UNREADABLE|10404|WorkBuddy-app.exe]';
+  assert.throws(
+    () => boundary.parseCimProcessResult({ status: 1, stderr }, { allowTransientNotFound: true }),
+    /WorkBuddy-app\.exe/
+  );
+  const helper = fs.readFileSync(path.join(scriptsDir, 'windows-process-boundary.ps1'), 'utf8');
+  assert.match(helper, /IdentityUnreadable = \$true/);
+  assert.match(helper, /WORKDADDY_PROCESS_IDENTITY_UNREADABLE\|/);
+  assert.match(daemonSource, /error\.code === 'PROCESS_IDENTITY_UNREADABLE'/);
+  assert.match(daemonSource, /无法读取 WorkBuddy 进程/);
+  const command = boundary.buildNativeProcessQuery(
+    'C:\\WorkDaddy\\scripts\\windows-process-boundary.ps1',
+    "Get-CimInstance Win32_Process"
+  );
+  assert.match(command, /\[Console\]::OutputEncoding/);
+  assert.ok(command.startsWith('$OutputEncoding = [Console]::OutputEncoding'));
+  assert.ok(command.indexOf('[Console]::OutputEncoding') < command.indexOf(". 'C:\\WorkDaddy"));
+});
+
 test('profile process selection rejects multiple roots and ignores other CodeBuddy installs', () => {
   const expected = 'C:\\Program Files\\WorkBuddyAI\\WorkBuddyAI.exe';
   const rows = [

@@ -155,6 +155,7 @@ test('runtime translation: typical concatenated sentences yield pure English (no
     // /api/switch 未触发 CDP reload 时的兜底 hint（codebuddy 原生切换即时生效，无需重启）
     '原生登录态已切换，无需重启客户端',
     '登录文件已切换，请刷新窗口使新账号生效',
+    '无法读取 WorkBuddy 进程 WorkBuddy-app.exe（PID 10404）的路径或命令行，它可能以管理员身份运行或属于其他用户会话。请手动退出 WorkBuddy，并以普通权限重新启动后再试；登录信息未修改',
   ];
   for (const input of cases) {
     const out = t(input, 'en');

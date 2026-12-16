@@ -65,6 +65,11 @@ function validateProcessRecord(row, options = {}) {
   if (!row || typeof row !== 'object' || Array.isArray(row)) {
     throw new Error('CIM process query returned an invalid process record');
   }
+  if (row.IdentityUnreadable === true) {
+    const processId = Number.isSafeInteger(row.ProcessId) && row.ProcessId > 0 ? row.ProcessId : 0;
+    const processName = typeof row.Name === 'string' && row.Name.trim() ? row.Name.trim() : 'unknown';
+    throw unreadableProcessIdentityError(processId, processName);
+  }
   const pid = row.ProcessId;
   if (!Number.isSafeInteger(pid) || pid <= 0) throw new Error('CIM process record has an invalid PID');
   const name = typeof row.Name === 'string' ? row.Name.trim() : '';
@@ -103,12 +108,26 @@ function validateProcessRecord(row, options = {}) {
   };
 }
 
+function unreadableProcessIdentityError(processId, processName) {
+  const error = new Error(
+    `无法读取进程 ${processName}（PID ${processId}）的路径或命令行，它可能以管理员身份运行或属于其他用户会话。请以与 WorkDaddy 相同的权限重新启动该程序后重试`
+  );
+  error.code = 'PROCESS_IDENTITY_UNREADABLE';
+  error.processId = processId;
+  error.processName = processName;
+  return error;
+}
+
 function parseCimProcessResult(result, options = {}) {
   if (!result || result.error) {
     throw (result && result.error) || new Error('CIM process query did not return a result');
   }
   if (result.status !== 0) {
     const detail = String(result.stderr || '').trim();
+    const unreadable = detail.match(/WORKDADDY_PROCESS_IDENTITY_UNREADABLE\|(\d+)\|([^\s|\]]+)/);
+    if (unreadable) {
+      throw unreadableProcessIdentityError(Number(unreadable[1]), unreadable[2]);
+    }
     if (options.allowTransientNotFound && /(0x80041002|ObjectNotFound|not found)/i.test(detail)) return [];
     throw new Error(`CIM process query exited with status ${result.status}${detail ? ': ' + detail : ''}`);
   }
@@ -155,7 +174,7 @@ function buildNativeProcessQuery(helperPath, processSource) {
     throw new Error('Native process query requires a trusted absolute helper and source');
   }
   const quotedHelper = helper.replace(/'/g, "''");
-  return `. '${quotedHelper}'; ${source} | ForEach-Object { ConvertTo-WorkDaddyProcessRecordIfPresent -Process $_ } | Where-Object { $null -ne $_ } | ConvertTo-Json -Compress -Depth 4`;
+  return `$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); . '${quotedHelper}'; ${source} | ForEach-Object { ConvertTo-WorkDaddyProcessRecordIfPresent -Process $_ } | Where-Object { $null -ne $_ } | ConvertTo-Json -Compress -Depth 4`;
 }
 
 function sameWindowsFilePath(a, b) {

@@ -102,10 +102,13 @@ function Test-StrictCommandTokenPath {
 function ConvertTo-WorkDaddyProcessRecord {
   param([Parameter(Mandatory = $true)]$Process)
   $processId = 0
+  $processName = ([string]$Process.Name).Trim()
   if (-not [int]::TryParse([string]$Process.ProcessId, [ref]$processId) -or $processId -le 0 -or
-      [string]::IsNullOrWhiteSpace([string]$Process.Name) -or
-      [string]::IsNullOrWhiteSpace([string]$Process.ExecutablePath) -or
-      [string]::IsNullOrWhiteSpace([string]$Process.CommandLine)) { throw 'CIM 进程身份字段不完整' }
+      [string]::IsNullOrWhiteSpace($processName)) { throw 'CIM 进程身份字段不完整' }
+  if ([string]::IsNullOrWhiteSpace([string]$Process.ExecutablePath) -or
+      [string]::IsNullOrWhiteSpace([string]$Process.CommandLine)) {
+    throw "无法读取进程 $processId ($processName) 的路径或命令行，可能以管理员身份运行或属于其他用户会话 [WORKDADDY_PROCESS_IDENTITY_UNREADABLE|$processId|$processName]"
+  }
   try {
     $ownerResult = Invoke-CimMethod -InputObject $Process -MethodName GetOwner -ErrorAction Stop
   } catch {
@@ -144,6 +147,17 @@ function Test-CimProcessDisappearedError {
 
 function ConvertTo-WorkDaddyProcessRecordIfPresent {
   param([Parameter(Mandatory = $true)]$Process)
+  $processId = 0
+  $processName = ([string]$Process.Name).Trim()
+  if ($processName -and [int]::TryParse([string]$Process.ProcessId, [ref]$processId) -and $processId -gt 0 -and
+      ([string]::IsNullOrWhiteSpace([string]$Process.ExecutablePath) -or
+       [string]::IsNullOrWhiteSpace([string]$Process.CommandLine))) {
+    return [pscustomobject]@{
+      ProcessId = $processId
+      Name = $processName
+      IdentityUnreadable = $true
+    }
+  }
   try { return ConvertTo-WorkDaddyProcessRecord -Process $Process }
   catch {
     if (Test-CimProcessDisappearedError $_) { return $null }

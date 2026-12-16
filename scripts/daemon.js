@@ -624,9 +624,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        自动更新下载前测速优选 GitHub 直连 / GitHub 代理 / Gitee 镜像并自动回退。
 // 1.8.1：修复 Windows 上 WorkBuddy 以管理员身份运行时，普通权限 WorkDaddy 的进程
 //        CIM 查询失败并显示乱码错误的问题；改为明确提示手动退出并以普通权限重启。
+// 1.8.2：适配新版 WorkBuddy 侧栏工作区分组结构，从 row.subfolder.spaceMeta 等新路径
+//        读取 cwd，修复带 cwd/workspace 的自动化 session.create 失败。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.8.1';
-const DAEMON_BUILD_ID = 'release-1.8.1-windows-cim-identity-guidance';
+const DAEMON_VERSION = '1.8.2';
+const DAEMON_BUILD_ID = 'release-1.8.2-automation-sidebar-space-meta';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

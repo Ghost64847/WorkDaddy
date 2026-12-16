@@ -157,7 +157,7 @@ const {
   setAccountNote,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
-const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
+const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
 const { buildCreditResourceBody } = require('./credit-resource-queries.js');
 const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usage.js');
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
@@ -618,9 +618,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.7.5：不再强制覆盖 WorkBuddy 自定义缓存目录（issue #17），切号前冲刷会话变更并
 //        补扫 WorkBuddy 转录中的模型限制记录，修复模型限制面板重叠与截断，更新包
 //        校验改为分块读取 SHA-256。
+// 1.7.6：积分查询按官方 resolveResourceCapacity 口径处理按日切片资源，修复新账号
+//        把整周期额度计入可用积分导致余额虚高。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.5';
-const DAEMON_BUILD_ID = 'release-1.7.5-sync-limits-cache-dir';
+const DAEMON_VERSION = '1.7.6';
+const DAEMON_BUILD_ID = 'release-1.7.6-credit-slice-balance';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -11170,16 +11172,10 @@ async function fetchResource(accessToken, body, source) {
     [];
   let credits = 0;
   for (const a of accounts) {
-    // 剩余字段优先「周期剩余」(CycleCapacityRemainPrecise)：月度包用完时 CapacityRemainPrecise
-    // 仍是满额(如 500)，但 CycleCapacityRemainPrecise 已为 0，必须用周期剩余才算对。
-    const cands = [a.CycleCapacityRemainPrecise, a.CycleCapacityRemain, a.CapacityRemainPrecise, a.CapacityRemain];
-    let v = NaN;
-    for (const c of cands) {
-      if (c === undefined || c === null || c === '') continue;
-      const n = parseFloat(c);
-      if (!Number.isNaN(n)) { v = n; break; }
-    }
-    if (!Number.isNaN(v)) credits += v;
+    // 按官方 resolveResourceCapacity 口径：按日切片资源（CapacityType=4）只取当前
+    // SlicePeriodUsageDetails[0] 的剩余，整周期字段会把 15000 当可用余额多算。
+    const v = resolveAccountCreditRemaining(a);
+    if (v !== null && v > 0) credits += v;
   }
   return {
     credits: parseFloat(credits.toFixed(2)),

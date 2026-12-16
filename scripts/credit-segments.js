@@ -51,6 +51,33 @@ const LABEL_FIELDS = [
   'RuleName',
   'Description',
 ];
+// Official WorkBuddy resolves CapacityType === 4 resources from the current
+// slice only; the package-level CycleCapacityRemainPrecise carries the whole
+// cycle total (for example 15,000) and overstates an account with 2,100 left.
+const SLICE_CAPACITY_TYPE = 4;
+const SLICE_REMAINING_FIELDS = ['SlicePeriodCapacityRemainPrecise', 'SlicePeriodCapacityRemain'];
+
+function isSliceCapacityResource(account) {
+  return Number(account && account.CapacityType) === SLICE_CAPACITY_TYPE;
+}
+
+function currentSliceDetail(account) {
+  if (!isSliceCapacityResource(account)) return null;
+  const details = Array.isArray(account.SlicePeriodUsageDetails) ? account.SlicePeriodUsageDetails : [];
+  return details.length && details[0] && typeof details[0] === 'object' ? details[0] : null;
+}
+
+function resolveAccountCreditRemaining(account) {
+  if (!account || typeof account !== 'object') return null;
+  if (isSliceCapacityResource(account)) {
+    const detail = currentSliceDetail(account);
+    if (detail) {
+      const remaining = firstNumber(detail, SLICE_REMAINING_FIELDS);
+      return remaining === null ? 0 : remaining;
+    }
+  }
+  return firstNumber(account, REMAINING_FIELDS);
+}
 
 function firstNumber(value, fields) {
   for (const field of fields) {
@@ -109,11 +136,15 @@ function firstText(value, fields) {
 function extractCreditSegments(accounts, source) {
   return (Array.isArray(accounts) ? accounts : [])
     .flatMap((account) => {
+      const slice = isSliceCapacityResource(account);
       const details = Array.isArray(account && account.SlicePeriodUsageDetails) && account.SlicePeriodUsageDetails.length
-        ? account.SlicePeriodUsageDetails.map((detail) => Object.assign({}, account, detail))
-        : [account];
-      return details.map((item) => {
-        const remaining = firstNumber(item, REMAINING_FIELDS);
+        ? (slice ? account.SlicePeriodUsageDetails.slice(0, 1) : account.SlicePeriodUsageDetails)
+        : [null];
+      return details.map((detail) => {
+        const item = detail && typeof detail === 'object' ? Object.assign({}, account, detail) : account;
+        const remaining = slice && detail && typeof detail === 'object'
+          ? firstNumber(detail, SLICE_REMAINING_FIELDS)
+          : firstNumber(item, REMAINING_FIELDS);
         if (remaining === null || remaining <= 0) return null;
         const total = firstNumber(item, TOTAL_FIELDS);
         return {
@@ -213,4 +244,4 @@ function parseEnterpriseUsage(payload, source) {
   };
 }
 
-module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS };
+module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS };

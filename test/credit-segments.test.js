@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, ENTERPRISE_EDITIONS } = require('../scripts/credit-segments.js');
+const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('../scripts/credit-segments.js');
 const { buildCreditResourceBody } = require('../scripts/credit-resource-queries.js');
 
 test('extracts each expiring account as an independent credit segment', () => {
@@ -91,6 +91,41 @@ test('merges repeated 500-credit records into one 5000-credit grant segment', ()
   assert.equal(merged[0].total, 5000);
 });
 
+test('slice resources use the current day slice instead of the whole-cycle remaining', () => {
+  const slice = {
+    CapacityType: 4,
+    CycleCapacityRemainPrecise: '15000',
+    CycleCapacitySizePrecise: '15000',
+    SlicePeriodUsageDetails: [
+      { SlicePeriodCapacityRemainPrecise: '500', SlicePeriodCapacitySizePrecise: '500', SlicePeriodEndTime: '2026-12-16 23:59:59' },
+      { SlicePeriodCapacityRemainPrecise: '500', SlicePeriodCapacitySizePrecise: '500', SlicePeriodEndTime: '2026-12-17 23:59:59' },
+    ],
+  };
+  assert.equal(resolveAccountCreditRemaining(slice), 500);
+  const segments = extractCreditSegments([slice], '每日积分');
+  assert.equal(segments.length, 1);
+  assert.equal(segments[0].remaining, 500);
+  assert.equal(segments[0].expiresAt, new Date('2026-12-16T23:59:59').getTime());
+
+  const exhausted = {
+    CapacityType: 4,
+    CycleCapacityRemainPrecise: '15000',
+    SlicePeriodUsageDetails: [{ SlicePeriodCapacityRemainPrecise: '0', SlicePeriodCapacitySizePrecise: '500' }],
+  };
+  assert.equal(resolveAccountCreditRemaining(exhausted), 0);
+  assert.deepEqual(extractCreditSegments([exhausted], '每日积分'), []);
+});
+
+test('new account credits do not let a slice package inflate the real balance', () => {
+  const accounts = [
+    { CapacityType: 2, CycleCapacityRemainPrecise: '500', CycleCapacitySizePrecise: '500', DeductionEndTime: '2026-12-31 23:59:59' },
+    { CapacityType: 4, CycleCapacityRemainPrecise: '15000', SlicePeriodUsageDetails: [{ SlicePeriodCapacityRemainPrecise: '0', SlicePeriodCapacitySizePrecise: '500' }] },
+    { CapacityType: 4, CycleCapacityRemainPrecise: '1600', SlicePeriodUsageDetails: [{ SlicePeriodCapacityRemainPrecise: '1600', SlicePeriodCapacitySizePrecise: '1600' }] },
+  ];
+  const total = accounts.reduce((sum, account) => sum + resolveAccountCreditRemaining(account), 0);
+  assert.equal(total, 2100);
+});
+
 test('builds a v2 all-resource query without a PackageCode allowlist', () => {
   const body = buildCreditResourceBody(new Date(2026, 7, 24, 12, 34, 56));
   assert.equal(body.PageNumber, 1);
@@ -100,12 +135,15 @@ test('builds a v2 all-resource query without a PackageCode allowlist', () => {
   assert.equal(Object.prototype.hasOwnProperty.call(body, 'PackageCodes'), false);
   assert.equal(body.PackageEndTimeRangeBegin, '2026-08-24 12:34:56');
   assert.equal(body.PackageEndTimeRangeEnd, '2127-08-24 12:34:56');
+  assert.equal(body.SlicePeriodStartTime, '2026-08-24 00:00:00');
+  assert.equal(body.SlicePeriodEndTime, '2026-08-24 23:59:59');
 });
 
-test('daemon calls the v2 all-resource billing endpoint', () => {
+test('daemon calls the v2 all-resource billing endpoint and uses slice-aware remaining', () => {
   const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
   assert.match(daemon, /\/v2\/billing\/meter\/get-user-resource/);
   assert.doesNotMatch(daemon, /fetch\(`\$\{apiHost\}\/billing\/meter\/get-user-resource/);
+  assert.match(daemon, /resolveAccountCreditRemaining\(a\)/);
 });
 
 test('parses enterprise usage: remaining = limitNum - credit, cycleResetTime carried', () => {

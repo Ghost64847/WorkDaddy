@@ -73,3 +73,57 @@ test('the scanner attributes recent limits to the current CodeBuddy account only
   assert.equal(saved[0].reasonCode, 6004);
   assert.equal(saved[0].source, 'codebuddy-transcript');
 });
+
+test('a WorkBuddy 6004 transcript error backfills its model and reset time', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbuddy-limit-'));
+  const reset = new Date(Date.now() + 3600000);
+  const pad = value => String(value).padStart(2, '0');
+  const utc8 = new Date(reset.getTime() + 8 * 3600000);
+  const label = `${utc8.getUTCFullYear()}-${pad(utc8.getUTCMonth() + 1)}-${pad(utc8.getUTCDate())} ${pad(utc8.getUTCHours())}:${pad(utc8.getUTCMinutes())}:${pad(utc8.getUTCSeconds())} UTC+8`;
+  const file = writeTranscript(root, [
+    { type: 'function_call', timestamp: Date.now() - 1000, providerData: { model: 'deepseek-v4.1-flash', requestModelId: 'deepseek-v4.1-flash', requestModelName: 'DeepSeek-V4.1-Flash', conversationRequestId: 'req-1' } },
+    { type: 'message', role: 'assistant', timestamp: Date.now(), providerData: { conversationRequestId: 'req-1', error: { code: 6004, message: `429 您的使用量已超出频率限制，将在 ${label} 重置，您也可以切换其他模型继续使用。` } } },
+    { type: 'message', role: 'assistant', timestamp: Date.now(), providerData: { conversationRequestId: 'req-2', error: { code: 14018, message: '429 额度已用尽' } } },
+  ]);
+  const context = { fs, Date, Map, Buffer, Set };
+  vm.runInNewContext(loadScanner(), context);
+  const errors = JSON.parse(JSON.stringify(context.readWorkBuddyRateLimitTail(file)));
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].model, 'deepseek-v4.1-flash');
+  assert.equal(errors[0].modelName, 'DeepSeek-V4.1-Flash');
+  assert.equal(errors[0].reasonCode, 6004);
+  assert.equal(new Date(errors[0].resetAt).toISOString(), new Date(Math.floor(reset.getTime() / 1000) * 1000).toISOString());
+  assert.deepEqual(JSON.parse(JSON.stringify(context.readWorkBuddyRateLimitTail(file))), [], 'an unchanged transcript is not rescanned');
+  assert.equal(new Date(context.parseCodeBuddyResetAt('Reset at 2026-10-16 17:21:48 (UTC+8)')).toISOString(), '2026-10-16T09:21:48.000Z');
+});
+
+test('the WorkBuddy transcript scanner backfills recent limits for the current account', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbuddy-limit-scan-'));
+  const reset = new Date(Date.now() + 1800000);
+  const pad = value => String(value).padStart(2, '0');
+  const utc8 = new Date(reset.getTime() + 8 * 3600000);
+  const label = `${utc8.getUTCFullYear()}-${pad(utc8.getUTCMonth() + 1)}-${pad(utc8.getUTCDate())} ${pad(utc8.getUTCHours())}:${pad(utc8.getUTCMinutes())}:${pad(utc8.getUTCSeconds())} UTC+8`;
+  const file = writeTranscript(root, [
+    { type: 'function_call', timestamp: Date.now() - 500, providerData: { model: 'hy4flash-free', conversationRequestId: 'req-9' } },
+    { type: 'message', role: 'assistant', timestamp: Date.now(), providerData: { conversationRequestId: 'req-9', error: { code: 6004, message: `将在 ${label} 重置` } } },
+  ]);
+  const saved = [];
+  const context = {
+    fs, path, Date, Map, Buffer, Set, log: () => {},
+    PROFILE: { kind: 'workbuddy', dataRoot: root },
+    currentAccount: () => ({ uid: 'user-a' }),
+    sqliteQuery: async () => [{ id: 'session-1', model: 'hy4flash-free' }],
+    findNativeTranscripts: () => [file],
+    CREDIT_USAGE_STORE: {
+      hasModelRateLimitElsewhere: async () => false,
+      saveModelRateLimit: async value => { saved.push(value); },
+    },
+  };
+  vm.runInNewContext(loadScanner(), context);
+  await context.scanWorkBuddyModelLimits({ force: true });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].uid, 'user-a');
+  assert.equal(saved[0].modelId, 'hy4flash-free');
+  assert.equal(saved[0].reasonCode, 6004);
+  assert.equal(saved[0].source, 'workbuddy-transcript');
+});

@@ -422,3 +422,23 @@ test('synced-member eligibility survives later renderer events and dirty-index r
   assert.deepEqual(index.get('one', 'a'), { at: 101, event: 'sessionSynced' });
   assert.equal(index.clear('one', 'a', 100), false, 'older acknowledgements cannot erase a newer event');
 });
+
+
+test('dirty tracker flush returns the pending send promise for pre-switch flushing', async () => {
+  const sent = [];
+  let release;
+  const tracker = inject.createSessionDirtyTracker((payload) => {
+    sent.push(payload);
+    return new Promise(resolve => { release = resolve; });
+  }, { delay: 60000 });
+  tracker.baseline([{ id: 'session-a', title: 'A', updatedAt: 10 }]);
+  assert.equal(tracker.observe({ id: 'session-a', title: 'A', updatedAt: 11, event: 'sessionUpdated' }), true);
+  const pending = tracker.flush();
+  assert.ok(pending && typeof pending.then === 'function');
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], [{ id: 'session-a', event: 'sessionUpdated' }]);
+  release();
+  await pending;
+  assert.equal(tracker.flush(), null, 'an empty flush has nothing to wait for');
+  tracker.destroy();
+});

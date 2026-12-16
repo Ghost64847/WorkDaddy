@@ -1423,6 +1423,12 @@ function createModelRateLimitObserver(options) {
         if (!normalized || (normalized.code !== 6004 && normalized.code !== 6000)) return;
         var modelId = normalized.requestModelId || String(state.model || state.modelId || '');
         if (!modelId) return;
+        var modelName = modelId;
+        var available = Array.isArray(state.availableModels) ? state.availableModels : [];
+        for (var ai = 0; ai < available.length; ai++) {
+          var item = available[ai];
+          if (item && String(item.id || '') === modelId && item.name) { modelName = String(item.name); break; }
+        }
         binding.latest = {
           conversationId: String(controller.conversationId || ''),
           assistantId: String(error.requestId || ''),
@@ -1430,7 +1436,7 @@ function createModelRateLimitObserver(options) {
           limitType: normalized.code === 6000 ? 'usage' : 'frequency',
           errorCode: normalized.code,
           errorRequestModelId: modelId,
-          errorModelName: modelId,
+          errorModelName: modelName.slice(0, 256),
           errorResetAt: normalized.resetAt,
         };
       });
@@ -1918,10 +1924,11 @@ function createSessionDirtyTracker(send, options) {
     ]);
   }
   function flush() {
-    timer = null;
+    if (timer != null) { clearTimeout(timer); timer = null; }
     var batch = Object.keys(pending).map(function (id) { return pending[id]; });
     pending = Object.create(null);
-    if (batch.length && typeof send === 'function') send(batch);
+    if (batch.length && typeof send === 'function') return send(batch);
+    return null;
   }
   function queue(update) {
     var id = String(update && update.id || '').trim();
@@ -14093,11 +14100,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                   }
                   var switchingEl = statusEl();
                   if (switchingEl) switchingEl.textContent = '授权成功，正在切换到「' + (p.result.nickname || uid) + '」…';
-                  api('/api/switch', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ uid: uid, reload: true }),
-                  })
+                  requestAccountSwitch({ uid: uid, reload: true })
                     .then(function (switched) {
                       if (cancelled) return;
                       closeLoginModal(mask);
@@ -14893,10 +14896,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       sessionDirtyUid = String(current && current.uid || '').trim();
     }).catch(function () {});
     function sendSessionDirtyEvents(payload) {
-      if (sessionDirtyDisposed) return;
+      if (sessionDirtyDisposed) return null;
       var body = payload && Array.isArray(payload) ? { events: payload } : (payload || {});
       if (sessionDirtyUid) body.uid = sessionDirtyUid;
-      api('/api/sessions/dirty', {
+      return api('/api/sessions/dirty', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
@@ -14908,6 +14911,32 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var sessionDirtySidebarTracker = createSessionDirtyTracker(sendSessionDirtyEvents);
     var sessionDirtySidebarSeen = Object.create(null);
     var sessionDirtySidebarPrimed = false;
+    function flushSessionDirtyTrackers() {
+      var pending = [];
+      [sessionDirtyTracker, sessionDirtySidebarTracker].forEach(function (tracker) {
+        try {
+          var result = tracker && typeof tracker.flush === 'function' ? tracker.flush() : null;
+          if (result && typeof result.then === 'function') pending.push(result);
+        } catch (_) {}
+      });
+      if (!pending.length) return Promise.resolve();
+      // Wait briefly for the dirty batch to reach the daemon before /api/switch
+      // swaps the account and reloads this renderer. The daemon still probes
+      // persisted row revisions if this request is lost.
+      return Promise.race([
+        Promise.all(pending.map(function (item) { return item.catch(function () {}); })),
+        new Promise(function (resolve) { setTimeout(resolve, 800); }),
+      ]);
+    }
+    function requestAccountSwitch(body) {
+      return flushSessionDirtyTrackers().catch(function () {}).then(function () {
+        return api('/api/switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      });
+    }
     function pollSessionDirtySidebar() {
       if (sessionDirtyDisposed || !WBS_COMPAT || typeof WBS_COMPAT.findConversationListRecords !== 'function') return;
       var records;
@@ -15588,11 +15617,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var signature = [snapshot.conversationId, snapshot.assistantId, modelId, code, snapshot.errorResetAt || ''].join('|');
       if (acRateLimitRecorded[signature]) return;
       acRateLimitRecorded[signature] = 'pending';
-      if (!acCurrentUidPromise) acCurrentUidPromise = api('/api/current').then(function (current) {
-        var uid = String(current && current.uid || '').trim();
-        if (!uid) throw new Error('Current account is not ready');
-        return uid;
-      }).catch(function (error) { acCurrentUidPromise = null; throw error; });
+      if (!acCurrentUidPromise) {
+        var currentUidRequest = api('/api/current').then(function (current) {
+          var uid = String(current && current.uid || '').trim();
+          if (!uid) throw new Error('Current account is not ready');
+          return uid;
+        });
+        // Concurrent reports share one lookup, but a later report after a
+        // seamless account switch must not keep attributing limits to the
+        // previous account.
+        var pendingCurrentUid = currentUidRequest.then(function (uid) {
+          if (acCurrentUidPromise === pendingCurrentUid) acCurrentUidPromise = null;
+          return uid;
+        }, function (error) {
+          if (acCurrentUidPromise === pendingCurrentUid) acCurrentUidPromise = null;
+          throw error;
+        });
+        acCurrentUidPromise = pendingCurrentUid;
+      }
       acCurrentUidPromise.then(function (uid) {
         return api('/api/model-rate-limit', {
           method: 'POST',
@@ -17670,8 +17712,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var resetText = reset && isFinite(reset) ? fmtDateTimeSeconds(reset) : wbsTranslateString('时间未知', WBS_LANGUAGE);
         var remaining = reset && isFinite(reset) ? '（' + wbsTranslateString(fmtCreditExpiry(reset), WBS_LANGUAGE) + '）' : '';
         return '<div class="wbs-daily-detail wbs-model-rate-limit-detail"><i class="rate-limit"></i>' +
-          '<span>' + modelLimitKind(record) + '</span><b class="wbs-model-rate-limit-model">' + esc(name) + '</b>' +
-          '<span>' + modelLimitResetLabel(record, !reset) + '</span><b class="wbs-model-rate-limit-reset">' + esc(reset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
+          '<span class="wbs-model-rate-limit-kind">' + modelLimitKind(record) + '</span><b class="wbs-model-rate-limit-model">' + esc(name) + '</b>' +
+          '<span class="wbs-model-rate-limit-reset-label">' + modelLimitResetLabel(record, false) + '</span><b class="wbs-model-rate-limit-reset">' + esc(reset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
       }).join('');
       return '<div class="wbs-daily-popover-head"><strong>' + wbsTranslateString('模型限制', WBS_LANGUAGE) + '</strong><span>' + wbsTranslateString('账号状态', WBS_LANGUAGE) + '</span></div>' +
         (rows || '<div class="wbs-daily-popover-empty">' + wbsTranslateString('当前没有有效的模型限制记录', WBS_LANGUAGE) + '</div>');
@@ -17691,7 +17733,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var hasReset = !!reset && isFinite(reset);
           var resetText = reset && isFinite(reset) ? fmtDateTimeSeconds(reset) : wbsTranslateString('时间未知', WBS_LANGUAGE);
           var remaining = reset && isFinite(reset) ? '（' + wbsTranslateString(fmtCreditExpiry(reset), WBS_LANGUAGE) + '）' : '';
-          return '<div class="wbs-model-rate-limit-summary-row"><b class="wbs-model-rate-limit-model">' + esc(name) + '</b><span>' + modelLimitKind(record) + '</span><span class="wbs-model-rate-limit-reset-label">' + modelLimitResetLabel(record, false) + '</span><b class="wbs-model-rate-limit-reset">' + esc(hasReset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
+          return '<div class="wbs-model-rate-limit-summary-row"><b class="wbs-model-rate-limit-model">' + esc(name) + '</b><span class="wbs-model-rate-limit-kind">' + modelLimitKind(record) + '</span><span class="wbs-model-rate-limit-reset-label">' + modelLimitResetLabel(record, false) + '</span><b class="wbs-model-rate-limit-reset">' + esc(hasReset ? resetText + remaining : wbsTranslateString('时间未知', WBS_LANGUAGE)) + '</b></div>';
         }).join('');
         groups.push('<section class="wbs-model-rate-limit-account-group"><div class="wbs-model-rate-limit-account-head"><strong>' + esc(accountName) + '</strong><span>' + records.length + wbsTranslateString(' 个模型', WBS_LANGUAGE) + '</span></div>' + rows + '</section>');
       });
@@ -18818,14 +18860,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           btn.disabled = true;
           var prevTitle = switchTitle;
           btn.setAttribute('title', '切换中…');
-          api('/api/switch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uid: btn.dataset.uid,
-              reload: true,
-              currentConversationId: acSwitchConversationId(),
-            }),
+          requestAccountSwitch({
+            uid: btn.dataset.uid,
+            reload: true,
+            currentConversationId: acSwitchConversationId(),
           })
             .then(function (r) {
               var autoCopy = r && r.autoCopy;
@@ -19141,7 +19179,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         button.textContent = '切换中…';
         var currentConversationId = state.rotationNotice && state.rotationNotice.conversationId;
         if (!currentConversationId) currentConversationId = acSwitchConversationId();
-        api('/api/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: candidate.uid, reload: true, currentConversationId: currentConversationId || '' }) })
+        requestAccountSwitch({ uid: candidate.uid, reload: true, currentConversationId: currentConversationId || '' })
           .then(function (result) {
             closeRotationNotice();
             toast('已切换为「' + (result.nickname || candidate.nickname || candidate.uid) + '」', false, root);
@@ -20058,7 +20096,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-root .wbs-daily-rings:focus-visible{outline:2px solid var(--wb-icon-secondary,#666);outline-offset:2px}',
     '.wbs-checkin-tag.fail{background:rgba(239,68,68,.1);color:#dc2626}',
     '.wbs-model-rate-limit-slot{display:inline-flex;align-items:center;min-width:0}.wbs-model-rate-limit{appearance:none;-webkit-appearance:none;font:inherit;cursor:pointer;transition:background-color .15s,box-shadow .15s,color .15s}.wbs-model-rate-limit:hover,.wbs-model-rate-limit[aria-expanded="true"]{background:color-mix(in srgb,var(--wbs-badge-bg) 84%,white);box-shadow:0 2px 8px rgba(0,0,0,.14)}.wbs-model-rate-limit:focus-visible{outline:2px solid color-mix(in srgb,var(--wbs-badge-bg) 45%,transparent);outline-offset:2px}',
-    '.wbs-status-popover.is-rate-limit{width:500px;max-width:calc(100vw - 16px);overflow-x:auto}.wbs-status-popover.is-rate-limit-summary{width:360px;max-width:calc(100vw - 16px);overflow-x:auto}.wbs-model-rate-limit-detail{grid-template-columns:8px auto minmax(0,1fr) auto auto;gap:7px}.wbs-model-rate-limit-detail b{white-space:nowrap;overflow-wrap:normal}.wbs-model-rate-limit-detail .wbs-model-rate-limit-model{text-align:left}.wbs-model-rate-limit-detail i.rate-limit{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-model-rate-limit-account-group{padding:7px 0 2px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.1))}.wbs-model-rate-limit-account-group:first-of-type{padding-top:0;border-top:0}.wbs-model-rate-limit-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 2px}.wbs-model-rate-limit-account-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.wbs-model-rate-limit-account-head span{flex:0 0 auto;color:var(--wb-icon-tertiary,#7c818b);font-size:10px;white-space:nowrap}.wbs-model-rate-limit-summary-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto minmax(0,auto);align-items:center;gap:7px;min-height:28px;margin-top:4px;padding:0 8px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#f6f7f8) 72%,transparent)}.wbs-model-rate-limit-summary-row>span{color:var(--wb-color-text-secondary,#5f6368);white-space:nowrap}.wbs-model-rate-limit-summary-row>b{min-width:0;font-size:11px;font-weight:650;white-space:nowrap;overflow-wrap:normal}.wbs-model-rate-limit-summary-row .wbs-model-rate-limit-model{text-align:left}.wbs-model-rate-limit-summary-row .wbs-model-rate-limit-reset{text-align:right}',
+    '.wbs-status-popover.is-rate-limit{width:500px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin}.wbs-status-popover.is-rate-limit-summary{width:360px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin}.wbs-model-rate-limit-detail{grid-template-columns:8px auto minmax(0,1fr);grid-template-areas:"dot kind model" "dot label reset";align-items:center;gap:3px 8px;min-height:31px;padding:6px 9px}.wbs-model-rate-limit-detail>i{grid-area:dot;align-self:start;margin-top:5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-kind{grid-area:kind;white-space:nowrap;font-size:10.5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-model{grid-area:model;min-width:0;text-align:left;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-reset-label{grid-area:label;white-space:nowrap;font-size:10.5px}.wbs-model-rate-limit-detail>.wbs-model-rate-limit-reset{grid-area:reset;min-width:0;text-align:right;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-detail i.rate-limit{color:var(--wb-color-text-primary,#1f1f1f)}.wbs-model-rate-limit-account-group{padding:7px 0 2px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.1))}.wbs-model-rate-limit-account-group:first-of-type{padding-top:0;border-top:0}.wbs-model-rate-limit-account-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 2px 2px}.wbs-model-rate-limit-account-head strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.wbs-model-rate-limit-account-head span{flex:0 0 auto;color:var(--wb-icon-tertiary,#7c818b);font-size:10px;white-space:nowrap}.wbs-model-rate-limit-summary-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"model model kind" "label reset reset";align-items:center;gap:3px 8px;min-height:0;margin-top:4px;padding:7px 9px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));border-radius:8px;background:color-mix(in srgb,var(--wb-bg-secondary,#f6f7f8) 72%,transparent)}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-model{grid-area:model;min-width:0;text-align:left;font-size:11.5px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-kind{grid-area:kind;justify-self:end;white-space:nowrap;color:var(--wb-color-text-secondary,#5f6368);font-size:10.5px}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-reset-label{grid-area:label;white-space:nowrap;color:var(--wb-color-text-secondary,#5f6368);font-size:10.5px}.wbs-model-rate-limit-summary-row>.wbs-model-rate-limit-reset{grid-area:reset;justify-self:end;min-width:0;text-align:right;font-size:11px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i]) .wbs-model-rate-limit:hover,:is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i]) .wbs-model-rate-limit[aria-expanded="true"]{background:rgba(255,255,255,.14);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 3px 10px rgba(0,0,0,.12)}',
     '.wbs-ck.pending{color:var(--wb-icon-tertiary,#999)}',
     '.wbs-ck.fail{color:#f53f3f}',

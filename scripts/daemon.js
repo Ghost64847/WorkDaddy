@@ -615,9 +615,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.7.4：适配 WorkBuddy 5.13+ 镜像登录态：假退出同时清理旧目录与镜像并写退出标记，
 //        切号清理两侧标记，无感登录保存完整账号快照与登录位信息；自动更新增加超时、
 //        失败状态恢复、安装器退出回收与前端轮询兜底；Windows 启动前解析版本化主程序。
+// 1.7.5：不再强制覆盖 WorkBuddy 自定义缓存目录（issue #17），切号前冲刷会话变更并
+//        补扫 WorkBuddy 转录中的模型限制记录，修复模型限制面板重叠与截断，更新包
+//        校验改为分块读取 SHA-256。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.4';
-const DAEMON_BUILD_ID = 'release-1.7.4-auth-mirror-update-reliability';
+const DAEMON_VERSION = '1.7.5';
+const DAEMON_BUILD_ID = 'release-1.7.5-sync-limits-cache-dir';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -819,6 +822,7 @@ const UPDATE_API = UPDATE_SOURCES[0].api; // 首选源（日志/调试兼容保�
 const UPDATE_CHECK_INTERVAL = 6 * 3600 * 1000; // 每 6 小时检查一次（GitHub 未认证限流 60 次/h）
 const UPDATE_REQ_TIMEOUT = 10000; // 网络超时，超时静默失败不阻塞面板
 const UPDATE_DOWNLOAD_TIMEOUT_MS = 30000; // 下载/校验期间 30 秒无任何进展即失败，避免永久卡在下载中
+const UPDATE_FORCE_CHECK_MIN_MS = 5000; // 面板短时间重复打开时复用刚完成的检查，避免刷爆更新源
 const UPDATE_DOWNLOAD_MAX_REDIRECTS = 5;
 const UPDATE_DOWNLOAD_ATTEMPTS = 2;
 const UPDATE_ATTEMPT_RECOVERY_MS = 24 * 3600 * 1000;
@@ -1101,6 +1105,11 @@ function checkUpdate(force) {
     if (Date.now() - updateState.checkedAt < UPDATE_CHECK_INTERVAL && updateState.latest) {
       return Promise.resolve(updateState);
     }
+  }
+  if (force && updateState.latest && !updateState.error && updateState.checkedAt &&
+      Date.now() - updateState.checkedAt < UPDATE_FORCE_CHECK_MIN_MS) {
+    updateDebug('check-skip-recent', { ageMs: Date.now() - updateState.checkedAt });
+    return Promise.resolve(updateState);
   }
   updateState.status = 'checking';
   updateState.message = '正在检查更新…';
@@ -1429,7 +1438,19 @@ function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
 
 // 计算文件 SHA-256
 function sha256File(file) {
-  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const hash = crypto.createHash('sha256');
+  const buffer = Buffer.allocUnsafe(1024 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try {
+    for (;;) {
+      const bytes = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (!bytes) break;
+      hash.update(buffer.subarray(0, bytes));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 function inspectPackagedApp(appDir) {
@@ -6859,6 +6880,22 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     clearSessionDirty(source, row.id, marker.at);
     return true;
   };
+  // Batch mapping refreshes into one meta.json write. A single switch can
+  // acknowledge hundreds of activation-only or equal-payload revisions; one
+  // file rewrite per row would make the metadata fast path slower than copying.
+  const pendingMappingWrites = [];
+  const stageMappingWrite = (lineageId, mapping) => {
+    pendingMappingWrites.push({ lineageId, targetUid: target, mapping });
+  };
+  const flushMappingWrites = () => {
+    if (!pendingMappingWrites.length) return;
+    const entries = pendingMappingWrites.splice(0, pendingMappingWrites.length);
+    if (typeof setAutoCopyMappings === 'function') {
+      setAutoCopyMappings(DATA_DIR, entries);
+    } else {
+      for (const entry of entries) setAutoCopyMapping(DATA_DIR, entry.lineageId, entry.targetUid, entry.mapping);
+    }
+  };
   const refreshStableMappedPayload = async (row, mapping, targetRow, lineageId) => {
     if (mappingSourceTitleChanged(mapping, source, row) || sessionTitlePair(row) !== sessionTitlePair(targetRow)) return false;
     if (!mapping || !mapping.targetId || !targetRow || !lineageId ||
@@ -6873,7 +6910,7 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
       const sourceSnapshot = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, row.id, aliases, cache);
       const targetSnapshot = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, targetRow.id, aliases, cache);
       if (sessionSync.compareSnapshots(sourceSnapshot, targetSnapshot).kind !== 'equal') return false;
-      setAutoCopyMapping(DATA_DIR, lineageId, target,
+      stageMappingWrite(lineageId,
         Object.assign({}, mapping, mappingWithSourceRevision(mapping, source, row), {
           targetRevision: sessionCopyRowRevision(targetRow),
           targetStateRevision: sessionCopyStableStateRevision(targetRow),
@@ -6884,6 +6921,16 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     } catch (_) {
       return false;
     }
+  };
+  // WorkBuddy advances updated_at alone when a conversation is restored or
+  // activated. Once a target is already stable, acknowledging that lifecycle
+  // drift updates the mapping revision so the same row does not re-enter the
+  // drift path on every later account switch.
+  const refreshLifecycleMappedSource = (row, mapping, targetRow, lineageId) => {
+    if (!mapping || mapping.fingerprintVersion !== 3 || !mapping.targetId || !targetRow || !lineageId) return false;
+    if (sessionTitlePair(row) !== sessionTitlePair(targetRow)) return false;
+    stageMappingWrite(lineageId, Object.assign({}, mapping, mappingWithSourceRevision(mapping, source, row)));
+    return true;
   };
   // A requested active session still needs its target id for post-switch
   // navigation, but it must not force a full snapshot when the renderer did
@@ -6964,15 +7011,20 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
         continue;
       }
       if (mappingSourceLifecycleRevisionMatches(mapping, row) && stableTargetExists(mapping)) {
+        refreshLifecycleMappedSource(row, mapping, targetById.get(String(mapping.targetId)), lineageId);
         clearStableDirtyMarker(row, mapping, true);
         continue;
       }
       if (!mappingSourceRevisionMatches(mapping, source, row) && stableTargetExists(mapping)) {
-        const refreshed = await refreshStableMappedPayload(
-          row, mapping, targetById.get(String(mapping.targetId)), lineageId
-        );
-        if (initializedClean(row) || refreshed) {
-          clearStableDirtyMarker(row, mapping, refreshed);
+        const targetRow = targetById.get(String(mapping.targetId));
+        const refreshed = await refreshStableMappedPayload(row, mapping, targetRow, lineageId);
+        if (refreshed) {
+          clearStableDirtyMarker(row, mapping, true);
+          continue;
+        }
+        if (mappingSourceLifecycleRevisionMatches(mapping, row) &&
+            refreshLifecycleMappedSource(row, mapping, targetRow, lineageId)) {
+          clearStableDirtyMarker(row, mapping, true);
           continue;
         }
       }
@@ -6988,6 +7040,7 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     if (dirtyIndex.shouldSync(source, row.id)) {
       if (clearStableDirtyMarker(row, mapping)) continue;
       if (mappingSourceLifecycleRevisionMatches(mapping, row) && targetById && stableTargetExists(mapping)) {
+        refreshLifecycleMappedSource(row, mapping, targetById.get(String(mapping.targetId)), lineageId);
         clearStableDirtyMarker(row, mapping, true);
         continue;
       }
@@ -6996,12 +7049,26 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     }
     if (!mapping || mapping.fingerprintVersion !== 3 || !mapping.targetId) { dirtyRows.push(row); continue; }
     if (mappingSourceRevisionMatches(mapping, source, row)) continue;
-    // Once the renderer has supplied a baseline, a persisted revision drift
-    // without a dirty event is historical lineage churn, not a content edit.
-    // Keep missing target rows on the worker path so first-time recovery still
-    // creates the physical copy.
-    if (!(initializedClean(row) && stableTargetExists(mapping))) dirtyRows.push(row);
+    const targetRow = targetById && targetById.get(String(mapping.targetId));
+    if (!targetRow) { dirtyRows.push(row); continue; }
+    if (mappingTargetRevisionMatches(mapping, targetRow) || mappingTargetLifecycleRevisionMatches(mapping, targetRow)) {
+      if (mappingSourceLifecycleRevisionMatches(mapping, row)) {
+        refreshLifecycleMappedSource(row, mapping, targetRow, lineageId);
+        clearStableDirtyMarker(row, mapping, true);
+        continue;
+      }
+      // The renderer lifecycle feed is only an indexing hint: a debounced
+      // event can be lost on a quick switch, reload, or crash. Prove the
+      // drifted payload equal before skipping; otherwise let the worker sync
+      // the missed edit instead of dropping it silently.
+      if (await refreshStableMappedPayload(row, mapping, targetRow, lineageId)) {
+        clearStableDirtyMarker(row, mapping, true);
+        continue;
+      }
+    }
+    dirtyRows.push(row);
   }
+  flushMappingWrites();
   if (!dirtyRows.length) return [];
 
   // Only dirty/new source rows need target state to resolve an existing copy,
@@ -7029,6 +7096,7 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
   // Filter the hot path in one batch. The persisted mapping and the target
   // session row already carry the same revisions used by copySessionRecord;
   // unchanged sessions do not need to enter the worker pool at all.
+  flushMappingWrites();
   return lineageRows.filter((row) => {
     const mapping = row.lineageId ? mappings.get(String(row.lineageId)) : null;
     if (!mapping || mapping.fingerprintVersion !== 3 || !mapping.targetId) return true;
@@ -8646,7 +8714,7 @@ let codeBuddyLimitLastScanAt = 0;
 let codeBuddyLimitScanning = false;
 
 function parseCodeBuddyResetAt(message) {
-  const match = /(?:将在|will reset at|resets at)\s*(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s*UTC([+-])(\d{1,2})(?::?(\d{2}))?/i.exec(String(message || ''));
+  const match = /(?:将在|will reset at|resets at|reset at)\s*(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\s*\(?UTC([+-])(\d{1,2})(?::?(\d{2}))?\)?/i.exec(String(message || ''));
   if (!match) return null;
   const utc = Date.UTC(+match[1], +match[2] - 1, +match[3], +match[4], +match[5], +match[6]);
   const offsetMinutes = (match[7] === '-' ? -1 : 1) * ((+match[8]) * 60 + Number(match[9] || 0));
@@ -8732,6 +8800,145 @@ async function scanCodeBuddyModelLimits(options = {}) {
   } catch (_) {
   } finally {
     codeBuddyLimitScanning = false;
+  }
+}
+
+// WorkBuddy 5.13+ also persists providerData.error.code 6004/6000 in session
+// transcripts. The renderer observer only sees mounted conversations, so a
+// limit hit in a background/subagent/closed session (or missed while the panel
+// was not active) used to leave the model-limit panel empty. Scan a bounded
+// tail of the current account's recent sessions as a backfill.
+const WORKBUDDY_LIMIT_RECENT_MS = 24 * 3600 * 1000;
+const WORKBUDDY_LIMIT_TAIL_BYTES = 1024 * 1024;
+const WORKBUDDY_LIMIT_MAX_SESSIONS = 12;
+const workBuddyLimitFileCache = new Map();
+const workBuddyLimitSavedSignatures = new Set();
+let workBuddyLimitLastScanAt = 0;
+let workBuddyLimitScanning = false;
+
+function readWorkBuddyRateLimitTail(file, fallbackModel) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return []; }
+  if (!stat.isFile() || stat.size <= 0) return [];
+  const cached = workBuddyLimitFileCache.get(file);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return [];
+  const start = Math.max(0, stat.size - WORKBUDDY_LIMIT_TAIL_BYTES);
+  let text;
+  try {
+    const fd = fs.openSync(file, 'r');
+    try {
+      const buffer = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      text = buffer.toString('utf8');
+    } finally { fs.closeSync(fd); }
+  } catch (_) { return []; }
+  const lines = text.split('\n');
+  if (start > 0) lines.shift();
+  const models = new Map();
+  let lastModel = fallbackModel ? { id: String(fallbackModel).slice(0, 160), name: String(fallbackModel).slice(0, 256) } : null;
+  const errors = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let record;
+    try { record = JSON.parse(line); } catch (_) { continue; }
+    const provider = record && record.providerData;
+    if (!provider || typeof provider !== 'object') continue;
+    const requestId = String(provider.conversationRequestId || '');
+    const modelId = String(provider.requestModelId || provider.model || '').trim().slice(0, 160);
+    const modelName = String(provider.requestModelName || provider.model || modelId).trim().slice(0, 256);
+    const model = modelId ? { id: modelId, name: modelName || modelId } : null;
+    if (model && requestId) models.set(requestId, model);
+    if (model) lastModel = model;
+    const error = provider.error;
+    if (!error || typeof error !== 'object') continue;
+    const code = Number(error.code);
+    if (code !== 6004 && code !== 6000) continue;
+    const observedAt = Number(record.timestamp) || 0;
+    if (!observedAt) continue;
+    const selected = (requestId && models.get(requestId)) ||
+      models.get(String(error.requestID || '')) || lastModel || { id: 'unknown-model', name: 'unknown-model' };
+    const resetAt = code === 6004 ? parseCodeBuddyResetAt(error.message) : null;
+    errors.push({ model: selected.id, modelName: selected.name, resetAt, observedAt, reasonCode: code });
+  }
+  workBuddyLimitFileCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs });
+  if (workBuddyLimitFileCache.size > 200) {
+    for (const key of workBuddyLimitFileCache.keys()) {
+      workBuddyLimitFileCache.delete(key);
+      if (workBuddyLimitFileCache.size <= 160) break;
+    }
+  }
+  return errors;
+}
+
+function workBuddyLimitTranscriptFiles(sessionId) {
+  const files = findNativeTranscripts(PROFILE.dataRoot, sessionId);
+  const extra = [];
+  for (const file of files) {
+    try {
+      const dir = path.join(path.dirname(file), sessionId, 'subagents');
+      for (const name of fs.readdirSync(dir).sort()) {
+        if (!name.endsWith('.jsonl') || name.startsWith('.')) continue;
+        const child = path.join(dir, name);
+        try {
+          const stat = fs.lstatSync(child);
+          if (stat.isFile() && !stat.isSymbolicLink()) extra.push(child);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+  return files.concat(extra);
+}
+
+async function scanWorkBuddyModelLimits(options = {}) {
+  if (PROFILE.kind !== 'workbuddy') return;
+  if (workBuddyLimitScanning) return;
+  const now = Date.now();
+  if (!options.force && now - workBuddyLimitLastScanAt < 30000) return;
+  const account = currentAccount();
+  const uid = String(account && account.uid || '').trim();
+  if (!uid) return;
+  workBuddyLimitScanning = true;
+  workBuddyLimitLastScanAt = now;
+  try {
+    let rows = [];
+    try {
+      rows = await sqliteQuery(
+        'SELECT id, model FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 AND user_id = ? AND COALESCE(last_activity_at, updated_at, created_at, 0) >= ? ORDER BY COALESCE(last_activity_at, updated_at, created_at, 0) DESC LIMIT ' + WORKBUDDY_LIMIT_MAX_SESSIONS + ';',
+        [uid, now - WORKBUDDY_LIMIT_RECENT_MS]
+      );
+    } catch (_) { rows = []; }
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const id = String(row && row.id || '').trim();
+      if (!id || id.length > 200 || /[\\/\x00]/.test(id) || id === '.' || id === '..') continue;
+      for (const file of workBuddyLimitTranscriptFiles(id)) {
+        for (const item of readWorkBuddyRateLimitTail(file, row && row.model)) {
+          if (item.observedAt < now - WORKBUDDY_LIMIT_RECENT_MS) continue;
+          if (item.resetAt && item.resetAt <= now) continue;
+          const signature = [uid, item.model, item.resetAt || '', item.reasonCode].join('|');
+          if (workBuddyLimitSavedSignatures.has(signature)) continue;
+          try {
+            if (item.resetAt && await CREDIT_USAGE_STORE.hasModelRateLimitElsewhere({
+              uid, modelId: item.model, resetAt: item.resetAt, reasonCode: item.reasonCode, now,
+            })) continue;
+            await CREDIT_USAGE_STORE.saveModelRateLimit({
+              uid, modelId: item.model, modelName: item.modelName || item.model,
+              resetAt: item.resetAt, observedAt: item.observedAt,
+              source: 'workbuddy-transcript', reasonCode: item.reasonCode,
+            });
+            workBuddyLimitSavedSignatures.add(signature);
+            if (workBuddyLimitSavedSignatures.size > 300) {
+              for (const key of workBuddyLimitSavedSignatures) {
+                workBuddyLimitSavedSignatures.delete(key);
+                if (workBuddyLimitSavedSignatures.size <= 200) break;
+              }
+            }
+            log('[model-rate-limit] 已从 WorkBuddy 会话记录识别到模型限制: ' + item.model);
+          } catch (_) {}
+        }
+      }
+    }
+  } finally {
+    workBuddyLimitScanning = false;
   }
 }
 
@@ -14684,12 +14891,14 @@ runAutomationSchedules();
 const automationScheduleTimer = setInterval(runAutomationSchedules, 1000);
 automationScheduleTimer.unref && automationScheduleTimer.unref();
 // CodeDaddy 的聊天界面在 webview iframe 内，渲染进程观察不到限流错误；
-// 定时读取当前账号最近会话的原生转录尾部，把 6004 频率限制补进模型限制面板。
-if (PROFILE.kind === 'codebuddy') {
-  const codeBuddyLimitTimer = setInterval(() => { scanCodeBuddyModelLimits().catch(() => {}); }, 60000);
-  if (codeBuddyLimitTimer.unref) codeBuddyLimitTimer.unref();
-  const codeBuddyLimitInitial = setTimeout(() => { scanCodeBuddyModelLimits({ force: true }).catch(() => {}); }, 6000);
-  if (codeBuddyLimitInitial.unref) codeBuddyLimitInitial.unref();
+// WorkBuddy 5.13+ 的后台/子代理/已关闭会话错误也可能未被渲染层观察到。
+// 定时读取当前账号最近会话的原生转录尾部，把 6004/6000 限制补进模型限制面板。
+if (PROFILE.kind === 'codebuddy' || PROFILE.kind === 'workbuddy') {
+  const scanModelLimits = PROFILE.kind === 'codebuddy' ? scanCodeBuddyModelLimits : scanWorkBuddyModelLimits;
+  const limitTimer = setInterval(() => { scanModelLimits().catch(() => {}); }, 60000);
+  if (limitTimer.unref) limitTimer.unref();
+  const limitInitial = setTimeout(() => { scanModelLimits({ force: true }).catch(() => {}); }, 6000);
+  if (limitInitial.unref) limitInitial.unref();
 }
 // 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次
 if (!IS_PORTABLE_WIN) {

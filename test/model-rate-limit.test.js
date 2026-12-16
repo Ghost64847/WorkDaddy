@@ -268,3 +268,42 @@ test('renderer cap cleanup calls the native timer API with a valid receiver', ()
   options.clearInterval(123);
   assert.notEqual(timerReceiver, options, 'native clearInterval rejects the observer options as its receiver');
 });
+
+
+test('model limit observer resolves the display name from available models', () => {
+  const listeners = new Set();
+  const records = [];
+  const state = {
+    model: 'm-1',
+    availableModels: [{ id: 'm-1', name: 'DeepSeek V4.1 Flash' }],
+    error: { code: 6004, requestModelId: 'm-1', terminal: { bizCode: 6004, details: 'Reset at 2026-10-16 17:21:48 (UTC+8)' } },
+  };
+  const observer = inject.createModelRateLimitObserver({
+    discover: () => [{ conversationId: 'limit-session', sessionStore: {
+      getState: () => state, subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
+    } }],
+    record: value => records.push(value), setInterval: () => 1, clearInterval() {},
+  });
+  assert.equal(records.length, 1);
+  assert.equal(records[0].errorRequestModelId, 'm-1');
+  assert.equal(records[0].errorModelName, 'DeepSeek V4.1 Flash');
+  observer.destroy();
+});
+
+test('model limit reporter refreshes the current account after a seamless switch', async () => {
+  let current = 'user-a';
+  const posts = [];
+  const context = reporterContext(async (route, options) => {
+    if (route === '/api/current') return { uid: current };
+    posts.push(JSON.parse(options.body));
+    return { ok: true };
+  });
+  context.acRecordModelRateLimit({ conversationId: 'c1', assistantId: 'a1', rateLimited: true,
+    errorCode: 6004, errorRequestModelId: 'model-x', errorResetAt: 1792142508000 });
+  await flush();
+  current = 'user-b';
+  context.acRecordModelRateLimit({ conversationId: 'c2', assistantId: 'a2', rateLimited: true,
+    errorCode: 6004, errorRequestModelId: 'model-y', errorResetAt: 1792142508000 });
+  await flush();
+  assert.deepEqual(posts.map(post => [post.uid, post.modelId]), [['user-a', 'model-x'], ['user-b', 'model-y']]);
+});

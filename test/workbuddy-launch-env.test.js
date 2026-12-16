@@ -94,9 +94,11 @@ for (const [id, endpoint] of [
     fs.mkdirSync(path.join(dataRoot, 'cache'), { recursive: true });
     const remembered = JSON.stringify({ endpoint: siblingEndpoint });
     fs.writeFileSync(path.join(dataRoot, 'cache/update-endpoint.json'), remembered);
+    const siblingRoot = path.join(dir, id === 'workbuddy-cn' ? '.workbuddy-ai' : '.workbuddy');
+    const siblingFolder = id === 'workbuddy-cn' ? '.workbuddy-ai' : '.workbuddy';
     const env = Object.freeze({ TEMP: sharedTemp, TMP: sharedTemp, WORKBUDDY_UPDATE_URL: siblingEndpoint,
-      WORKBUDDY_CONFIG_DIR: path.join(dir, 'sibling'), CODEBUDDY_CONFIG_DIR: path.join(dir, 'sibling'),
-      WORKBUDDY_DATA_FOLDER_NAME: '.wrong-client', UNRELATED: 'keep' });
+      WORKBUDDY_CONFIG_DIR: siblingRoot, CODEBUDDY_CONFIG_DIR: siblingRoot,
+      WORKBUDDY_DATA_FOLDER_NAME: siblingFolder, UNRELATED: 'keep' });
     const launches = [];
     const ctx = launchContext({ id, dataRoot, cdp: { mode: 'environment' } }, dir, env,
       (_command, args, options) => launches.push({ args, env: options.env }));
@@ -113,9 +115,10 @@ for (const [id, endpoint] of [
       assert.notEqual(launch.env.TEMP, sharedTemp);
       assert.equal(launch.env.TEMP, launch.env.TMP);
       assert.ok(fs.statSync(launch.env.TEMP).isDirectory());
-      assert.equal(launch.env.WORKBUDDY_CONFIG_DIR, dataRoot);
-      assert.equal(launch.env.CODEBUDDY_CONFIG_DIR, dataRoot);
-      assert.equal(launch.env.WORKBUDDY_DATA_FOLDER_NAME, path.basename(dataRoot));
+      for (const key of ['WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_DATA_FOLDER_NAME']) {
+        assert.equal(Object.keys(launch.env).some(name => name.toUpperCase() === key), false,
+          'the launch must not pin the cache directory or leak the sibling directory');
+      }
       assert.equal(launch.env.UNRELATED, 'keep');
       if (launch.args.length === 0) assert.equal(launch.env.WORKBUDDY_REMOTE_DEBUGGING_PORT, '9223');
       else assert.deepEqual(launch.args, ['--remote-debugging-port=9223']);
@@ -161,14 +164,46 @@ test('CN and AI have independent persistent caches even with the same WorkDaddy 
 test('Windows case variants cannot shadow the profile overrides', t => {
   const dir = fixture(t);
   const profile = { id: 'workbuddy-cn', dataRoot: path.join(dir, '.workbuddy') };
+  const siblingRoot = path.join(dir, '.workbuddy-ai');
   const inherited = Object.freeze({ temp: 'wrong', Tmp: 'wrong', TeMp: 'wrong', workbuddy_update_url: 'wrong',
-    WorkBuddy_Config_Dir: 'wrong', codebuddy_config_dir: 'wrong', workbuddy_data_folder_name: '.wrong', Path: 'keep' });
+    WorkBuddy_Config_Dir: siblingRoot, codebuddy_config_dir: siblingRoot, workbuddy_data_folder_name: '.workbuddy-ai', Path: 'keep' });
   const env = getWorkBuddyLaunchEnv(profile, dir, 'win32', inherited);
-  for (const key of ['TEMP', 'TMP', 'WORKBUDDY_UPDATE_URL', 'WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_DATA_FOLDER_NAME']) {
+  for (const key of ['TEMP', 'TMP', 'WORKBUDDY_UPDATE_URL']) {
     assert.deepEqual(Object.keys(env).filter(name => name.toUpperCase() === key), [key]);
+  }
+  for (const key of ['WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_DATA_FOLDER_NAME']) {
+    assert.deepEqual(Object.keys(env).filter(name => name.toUpperCase() === key), [], 'sibling cache directory values must be dropped');
   }
   assert.equal(env.WORKBUDDY_UPDATE_URL, 'https://www.workbuddy.cn');
   assert.equal(env.Path, 'keep');
+});
+
+test('#17 a user configured cache directory is preserved instead of forced back to the default', t => {
+  const dir = fixture(t);
+  for (const [id, customRoot, customFolder] of [
+    ['workbuddy-cn', path.join(dir, 'D-drive', 'WorkBuddyData'), 'WorkBuddyData'],
+    ['workbuddy-ai', path.join(dir, 'D-drive', 'WorkBuddyAIData'), 'WorkBuddyAIData'],
+  ]) {
+    const profile = { id, dataRoot: path.join(dir, id === 'workbuddy-cn' ? '.workbuddy' : '.workbuddy-ai') };
+    const env = getWorkBuddyLaunchEnv(profile, dir, 'win32', {
+      WORKBUDDY_CONFIG_DIR: customRoot, CODEBUDDY_CONFIG_DIR: customRoot, WORKBUDDY_DATA_FOLDER_NAME: customFolder,
+    });
+    assert.equal(env.WORKBUDDY_CONFIG_DIR, customRoot);
+    assert.equal(env.CODEBUDDY_CONFIG_DIR, customRoot);
+    assert.equal(env.WORKBUDDY_DATA_FOLDER_NAME, customFolder);
+    const empty = getWorkBuddyLaunchEnv(profile, dir, 'win32', {});
+    assert.equal('WORKBUDDY_CONFIG_DIR' in empty, false, 'without an override WorkBuddy resolves its own cache directory');
+    assert.equal('CODEBUDDY_CONFIG_DIR' in empty, false);
+    assert.equal('WORKBUDDY_DATA_FOLDER_NAME' in empty, false);
+    const stale = getWorkBuddyLaunchEnv(profile, dir, 'win32', {
+      WORKBUDDY_CONFIG_DIR: path.join(dir, '.codebuddy'),
+      CODEBUDDY_CONFIG_DIR: path.join(dir, '.codebuddy'),
+      WORKBUDDY_DATA_FOLDER_NAME: '.codebuddy',
+    });
+    for (const key of ['WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_DATA_FOLDER_NAME']) {
+      assert.equal(key in stale, false, 'stale CodeBuddy directories must not redirect WorkBuddy');
+    }
+  }
 });
 
 test('other platforms, CodeBuddy and enterprise targets preserve their launch environments without creating directories', t => {

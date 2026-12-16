@@ -3,7 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { PROFILES, getProfile, profileDataDir, listInstalledModelSources } = require('../scripts/profiles.js');
+const fs = require('node:fs');
+const os = require('node:os');
+const { PROFILES, getProfile, profileDataDir, listInstalledModelSources, resolveWorkBuddyDataRoot } = require('../scripts/profiles.js');
 
 test('模型导入始终列出其他三个客户端，未安装的来源保留为不可用选项', (t) => {
   t.mock.method(require('node:fs'), 'existsSync', () => false);
@@ -51,4 +53,53 @@ test('默认 WorkBuddy 数据目录保持兼容，其他 profile 隔离到子目
   const aiDataDir = profileDataDir(ai);
   assert.equal(path.basename(cnDataDir), 'WorkDaddy');
   assert.equal(path.relative(cnDataDir, aiDataDir), path.join('profiles', 'workbuddy-ai'));
+});
+
+
+test('#17 WorkBuddy profile follows a verified custom cache directory and ignores stale CodeBuddy variables', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-custom-root-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const custom = path.join(dir, 'WorkBuddyData');
+  fs.mkdirSync(custom);
+  fs.writeFileSync(path.join(custom, 'workbuddy.db'), '');
+  const profile = getProfile('workbuddy-cn', {
+    dataDir: path.join(dir, 'data'),
+    env: { WORKBUDDY_CONFIG_DIR: custom, CODEBUDDY_CONFIG_DIR: custom },
+  });
+  assert.equal(profile.dataRoot, custom);
+  assert.equal(profile.sessionDb, path.join(custom, 'workbuddy.db'));
+  assert.equal(profile.modelsFile, path.join(custom, 'models.json'));
+
+  const stale = path.join(dir, '.codebuddy');
+  fs.mkdirSync(stale);
+  fs.writeFileSync(path.join(stale, 'workbuddy.db'), '');
+  const fallback = resolveWorkBuddyDataRoot(
+    { id: 'workbuddy-cn', kind: 'workbuddy', dataRoot: path.join(dir, '.workbuddy'), appPath: path.join(dir, 'missing.exe') },
+    { env: { WORKBUDDY_CONFIG_DIR: stale }, home: dir }
+  );
+  assert.equal(fallback, path.join(dir, '.workbuddy'));
+
+  const sibling = path.join(dir, '.workbuddy-ai');
+  fs.mkdirSync(sibling);
+  fs.writeFileSync(path.join(sibling, 'workbuddy.db'), '');
+  assert.equal(resolveWorkBuddyDataRoot(
+    { id: 'workbuddy-cn', kind: 'workbuddy', dataRoot: path.join(dir, '.workbuddy'), appPath: path.join(dir, 'missing.exe') },
+    { env: { WORKBUDDY_CONFIG_DIR: sibling }, home: dir }
+  ), path.join(dir, '.workbuddy'));
+});
+
+test('#17 WorkBuddy bundled product config customUserDataDir is mirrored', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-product-root-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const appDir = path.join(dir, 'App');
+  const cliDir = path.join(appDir, 'resources', 'app.asar.unpacked', 'cli');
+  fs.mkdirSync(cliDir, { recursive: true });
+  fs.writeFileSync(path.join(cliDir, 'product.json'), JSON.stringify({
+    productName: 'WorkBuddy', dataFolderName: '.workbuddy', config: { customUserDataDir: '.workbuddy-custom' },
+  }));
+  const resolved = resolveWorkBuddyDataRoot(
+    { id: 'workbuddy-cn', kind: 'workbuddy', dataRoot: path.join(dir, '.workbuddy'), appPath: path.join(appDir, 'WorkBuddy.exe') },
+    { env: {}, home: dir }
+  );
+  assert.equal(resolved, path.join(dir, '.workbuddy-custom'));
 });

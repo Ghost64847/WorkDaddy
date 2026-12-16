@@ -371,7 +371,7 @@ test('automatic copy planning drops revision-stable mappings before workers', as
   assert.equal((await ctx.buildAutoCopyPlan('one', 'two', ['a'])).length, 1, 'active legacy copies must be repaired before opening');
 });
 
-test('initialized clean mappings ignore legacy source revision drift', async t => {
+test('initialized clean mappings probe drifted payloads and refresh an equal mapping', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-plan-clean-revision-drift-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, 'session-dirty.json'), JSON.stringify({
@@ -391,14 +391,57 @@ test('initialized clean mappings ignore legacy source revision drift', async t =
     sourceRevision: revision({ ...sourceRow, updated_at: 7, last_activity_at: 7 }),
     targetRevision: revision(targetRow),
   });
-  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, createDirtyIndex,
+  let probes = 0;
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, PROFILE: { dataRoot: root, kind: 'workbuddy' }, createDirtyIndex,
     SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
     sessionCopyRowRevision: revision,
+    sessionSync: {
+      readSnapshotAsync: async () => { probes++; return { totalBytes: 12 }; },
+      compareSnapshots: () => ({ kind: 'equal' }),
+    },
     sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...targetRow }],
   };
   const start = source.indexOf('function sessionCopyContentRevision(');
   vm.runInNewContext(source.slice(start, source.indexOf('const autoCopyJobs', start)), ctx);
-  assert.equal((await ctx.buildAutoCopyPlan('one', 'two')).length, 0, 'clean initialized mappings should not enter the worker for historical revision drift');
+  assert.equal((await ctx.buildAutoCopyPlan('one', 'two')).length, 0, 'proven equal drifted payloads stay off the worker path');
+  assert.ok(probes >= 2, 'drifted payloads are proven with source and target snapshots');
+  assert.equal(lib.getAutoCopyMapping(root, lineage, 'two').sourceRevision, revision(sourceRow), 'equal probe refreshes the mapping revision');
+});
+
+test('initialized clean mappings sync a revision drift whose renderer dirty event was missed', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-plan-missed-dirty-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'session-dirty.json'), JSON.stringify({
+    version: 1, accounts: { one: { initialized: true, sessions: {} } },
+  }));
+  lib.setAutoCopyAllSessions(root, true);
+  const lineage = lib.ensureAutoCopySession(root, 'one', 'a');
+  lib.addAutoCopySessionMember(root, lineage, 'two', 'b');
+  const sourceRow = { id: 'a', user_id: 'one', cwd: '/fixture', title: 'fixture', custom_title: '', status: 'completed', updated_at: 8, last_activity_at: 8 };
+  const targetRow = { ...sourceRow, id: 'b', user_id: 'two', updated_at: 7, last_activity_at: 7 };
+  const revision = row => JSON.stringify([
+    String(row.id), String(row.user_id), Number(row.updated_at || 0), Number(row.last_activity_at || 0),
+    String(row.status || ''), String(row.title || ''), String(row.custom_title || ''),
+  ]);
+  lib.setAutoCopyMapping(root, lineage, 'two', {
+    targetId: 'b', fingerprintVersion: 3,
+    sourceRevision: revision({ ...sourceRow, updated_at: 7, last_activity_at: 7 }),
+    targetRevision: revision(targetRow),
+  });
+  const ctx = { codeBuddyFiles: null, assertSessionAccountIdentity, sanitizeSessionCopyError, isEmptyPendingDraftRow: require('../scripts/session-db.js').isEmptyPendingDraftRow, ...lib, fs, path, DATA_DIR: root, PROFILE: { dataRoot: root, kind: 'workbuddy' }, createDirtyIndex,
+    SESSION_COPY_COLUMNS: ['id', 'user_id', 'cwd', 'title', 'custom_title', 'status', 'updated_at', 'last_activity_at'],
+    sessionCopyRowRevision: revision,
+    sessionSync: {
+      readSnapshotAsync: async () => ({ totalBytes: 12 }),
+      compareSnapshots: () => ({ kind: 'left-extends' }),
+    },
+    sqliteQuery: async (_, params) => [String(params[0]) === 'one' ? { ...sourceRow } : { ...targetRow }],
+  };
+  const start = source.indexOf('function sessionCopyContentRevision(');
+  vm.runInNewContext(source.slice(start, source.indexOf('const autoCopyJobs', start)), ctx);
+  const plan = await ctx.buildAutoCopyPlan('one', 'two');
+  assert.equal(plan.length, 1, 'a real edit without a dirty event must not be silently skipped');
+  assert.equal(plan[0].id, 'a');
 });
 
 test('automatic copy planning reuses a stable cross-account mapping without a worker', async t => {

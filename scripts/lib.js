@@ -1738,6 +1738,24 @@ function setAutoCopyMapping(dataDir, lineageOrUid, targetUid, mappingOrSessionId
   return config.copies[key];
 }
 
+function setAutoCopyMappings(dataDir, entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return [];
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  const written = [];
+  for (const entry of list) {
+    if (!entry) continue;
+    const lineageId = resolveMappingLineage(config, entry.lineageId);
+    if (!lineageId) continue;
+    const key = autoCopyRuleKey(lineageId, entry.targetUid);
+    config.copies[key] = Object.assign({}, entry.mapping, { updatedAt: Date.now() });
+    written.push(config.copies[key]);
+  }
+  if (written.length) writeMeta(dataDir, meta);
+  return written;
+}
+
 function deleteAutoCopyMapping(dataDir, lineageOrUid, targetUid, maybeSessionId) {
   const meta = readMeta(dataDir);
   const config = ensureAutoCopyMeta(meta);
@@ -2472,6 +2490,7 @@ module.exports = {
   getAutoCopyMappings,
   migrateAutoCopyTargetRevisions,
   setAutoCopyMapping,
+  setAutoCopyMappings,
   deleteAutoCopyMapping,
   backupCurrent,
   listAccounts,

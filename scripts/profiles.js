@@ -118,6 +118,81 @@ const PROFILES = {
   },
 };
 
+function isForeignWorkBuddyConfigName(value, isAi) {
+  const raw = String(value || '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+  const base = raw.slice(raw.lastIndexOf('/') + 1).toLowerCase();
+  if (!base) return true;
+  if (base === '.codebuddy' || base === 'codebuddy' || base === '.codebuddy-cn' || base === 'codebuddy-cn') return true;
+  if (isAi) return base === '.workbuddy' || base === 'workbuddy';
+  return base === '.workbuddy-ai' || base === 'workbuddy-ai' || base === 'workbuddyai';
+}
+
+function readBundledWorkBuddyProductConfig(profile) {
+  const appPath = String(profile && profile.appPath || '');
+  if (!appPath) return null;
+  const dir = path.dirname(appPath);
+  const candidates = /[\\/]Contents[\\/]MacOS[\\/][^\\/]+$/i.test(appPath) || /\.app$/i.test(appPath)
+    ? [path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked', 'cli', 'product.json'),
+       path.join(appPath, 'Contents', 'Resources', 'app.asar', 'cli', 'product.json')]
+    : [path.join(dir, 'resources', 'app.asar.unpacked', 'cli', 'product.json'),
+       path.join(dir, '..', 'resources', 'app.asar.unpacked', 'cli', 'product.json'),
+       path.join(dir, '..', '..', 'resources', 'app.asar.unpacked', 'cli', 'product.json')];
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (_) {}
+  }
+  return null;
+}
+
+// WorkBuddy resolves its cache/data root from WORKBUDDY_CONFIG_DIR or from the
+// bundled product config (config.customUserDataDir / dataFolderName). Mirror
+// that choice so WorkDaddy and WorkBuddy keep reading the same directory, while
+// ignoring stale variables inherited from CodeBuddy/sibling terminals (#17).
+function resolveWorkBuddyDataRoot(base, options = {}) {
+  if (!base || base.kind !== 'workbuddy') return base && base.dataRoot;
+  const env = options.env || process.env;
+  const homeDir = options.home || os.homedir();
+  const isAi = base.id === 'workbuddy-ai';
+  const accept = (value, { requireDatabase = false } = {}) => {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const expanded = raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\') ? path.join(homeDir, raw.slice(1)) : raw;
+    if (!path.isAbsolute(expanded)) return '';
+    const resolved = path.resolve(expanded);
+    if (isForeignWorkBuddyConfigName(path.basename(resolved), isAi)) return '';
+    if (requireDatabase) {
+      try { if (!fs.statSync(path.join(resolved, 'workbuddy.db')).isFile()) return ''; } catch (_) { return ''; }
+    }
+    return resolved;
+  };
+  for (const key of ['WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR']) {
+    const resolved = accept(env[key], { requireDatabase: true });
+    if (resolved) return resolved;
+  }
+  const folder = String(env.WORKBUDDY_DATA_FOLDER_NAME || '').trim();
+  if (folder && !/[\\/]/.test(folder) && folder !== '.' && folder !== '..' && !isForeignWorkBuddyConfigName(folder, isAi)) {
+    const candidate = path.resolve(homeDir, folder);
+    try { if (fs.statSync(path.join(candidate, 'workbuddy.db')).isFile()) return candidate; } catch (_) {}
+  }
+  const product = readBundledWorkBuddyProductConfig(base);
+  if (product) {
+    const custom = product.config && typeof product.config.customUserDataDir === 'string'
+      ? product.config.customUserDataDir.trim() : '';
+    if (custom) {
+      const resolved = path.isAbsolute(custom) ? accept(custom) : accept(path.join(homeDir, custom));
+      if (resolved) return resolved;
+    }
+    const folderName = typeof product.dataFolderName === 'string' ? product.dataFolderName.trim() : '';
+    if (folderName && !/[\\/]/.test(folderName) && folderName !== '.' && folderName !== '..' &&
+        !isForeignWorkBuddyConfigName(folderName, isAi)) {
+      return path.resolve(homeDir, folderName);
+    }
+  }
+  return base.dataRoot;
+}
+
 function applyWorkBuddyTarget(profile, target) {
   if (!target || !target.configured || !target.binary) return profile;
   if (target.clientType === 'official') {
@@ -154,11 +229,20 @@ function applyWorkBuddyTarget(profile, target) {
 function getProfile(id = process.env.WBSWITCH_PROFILE || 'workbuddy-cn', options = {}) {
   const key = String(id || '').trim().toLowerCase();
   if (PROFILES[key]) {
-    const base = PROFILES[key];
+    let base = PROFILES[key];
     if (base.kind !== 'workbuddy') return base;
     const platform = options.platform || process.platform;
     const env = options.env || process.env;
     const dataDir = options.dataDir || env.WBSWITCH_DATA_DIR || profileDataDir(base);
+    const dataRoot = resolveWorkBuddyDataRoot(base, { ...options, env });
+    if (dataRoot && dataRoot !== base.dataRoot) {
+      base = {
+        ...base,
+        dataRoot,
+        sessionDb: path.join(dataRoot, 'workbuddy.db'),
+        modelsFile: path.join(dataRoot, 'models.json'),
+      };
+    }
     const target = readWorkBuddyTarget({ dataDir, profileId: key, env, platform });
     return applyWorkBuddyTarget(base, target);
   }
@@ -196,4 +280,4 @@ function profileDataDir(profile, configured) {
   return path.join(sharedDataDir(), 'profiles', profile.id);
 }
 
-module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, sharedDataDir };
+module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, sharedDataDir, resolveWorkBuddyDataRoot };

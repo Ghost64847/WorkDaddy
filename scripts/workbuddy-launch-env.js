@@ -9,6 +9,23 @@ const UPDATE_ORIGINS = Object.freeze({
   'workbuddy-ai': 'https://www.workbuddy.ai',
 });
 
+const CONFIG_DIR_KEYS = ['WORKBUDDY_CONFIG_DIR', 'CODEBUDDY_CONFIG_DIR', 'WORKBUDDY_DATA_FOLDER_NAME'];
+
+// WorkBuddy resolves its own cache/data directory from its product config or a
+// user-provided WORKBUDDY_CONFIG_DIR. Only strip inherited values that clearly
+// belong to the sibling client (for example a terminal opened from the other
+// WorkBuddy), never a user's custom directory.
+function isForeignConfigValue(value, profileId) {
+  const raw = String(value || '').trim();
+  if (!raw) return false;
+  const normalized = raw.replace(/\\/g, '/').replace(/\/+$/, '');
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1).toLowerCase();
+  if (!base) return false;
+  if (base === '.codebuddy' || base === 'codebuddy' || base === '.codebuddy-cn' || base === 'codebuddy-cn') return true;
+  if (profileId === 'workbuddy-ai') return base === '.workbuddy' || base === 'workbuddy';
+  return base === '.workbuddy-ai' || base === 'workbuddy-ai' || base === 'workbuddyai';
+}
+
 function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, env = process.env) {
   const childEnv = { ...env };
   if (platform !== 'win32' || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return childEnv;
@@ -28,9 +45,6 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
   }
   const overrides = {
     WORKBUDDY_UPDATE_URL: UPDATE_ORIGINS[profile.id],
-    WORKBUDDY_CONFIG_DIR: profile.dataRoot,
-    CODEBUDDY_CONFIG_DIR: profile.dataRoot,
-    WORKBUDDY_DATA_FOLDER_NAME: path.basename(profile.dataRoot),
     TEMP: tempDir,
     TMP: tempDir,
   };
@@ -39,7 +53,15 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
   for (const key of Object.keys(childEnv)) {
     if (Object.hasOwn(overrides, key.toUpperCase())) delete childEnv[key];
   }
+  // #17: never force WORKBUDDY_CONFIG_DIR/CODEBUDDY_CONFIG_DIR back to the
+  // default folder. WorkBuddy applies its own configured cache directory when
+  // these variables are absent; only drop stale sibling-profile values.
+  for (const key of Object.keys(childEnv)) {
+    const upper = key.toUpperCase();
+    if (!CONFIG_DIR_KEYS.includes(upper)) continue;
+    if (isForeignConfigValue(childEnv[key], profile.id)) delete childEnv[key];
+  }
   return Object.assign(childEnv, overrides);
 }
 
-module.exports = { getWorkBuddyLaunchEnv };
+module.exports = { getWorkBuddyLaunchEnv, isForeignConfigValue };

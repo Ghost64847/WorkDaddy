@@ -395,7 +395,7 @@ test('seamless login refreshes the running WorkBuddy session', () => {
   assert.notEqual(end, -1);
   const seamless = script.slice(start, end);
   assert.match(seamless, /扫码确认后会自动切换到新账号\.\.\./);
-  assert.match(seamless, /api\('\/api\/switch'/);
+  assert.match(seamless, /requestAccountSwitch\(\{ uid: uid, reload: true \}\)/);
   assert.match(seamless, /reload: true/);
   assert.doesNotMatch(seamless, /没弹出来\?|点此打开授权页/);
 });
@@ -1064,7 +1064,10 @@ test('account cards keep the compact three-row layout', () => {
   assert.match(script, /showStatusPopover\(summaryButton, modelRateLimitSummaryPopoverHtml\(state\.accounts\)/);
   assert.match(script, /placement === 'below'/);
   assert.match(script, /\.wbs-model-rate-limit-summary-row/);
-  assert.match(script, /\.wbs-model-rate-limit-detail b\{white-space:nowrap/);
+  assert.match(script, /\.wbs-status-popover\.is-rate-limit\{width:500px[^}]*max-height:calc\(100vh - 16px\)/);
+  assert.match(script, /\.wbs-status-popover\.is-rate-limit-summary\{width:360px[^}]*max-height:calc\(100vh - 16px\)/);
+  assert.match(script, /\.wbs-model-rate-limit-detail>\.wbs-model-rate-limit-model\{[^}]*white-space:normal;overflow-wrap:anywhere/);
+  assert.match(script, /\.wbs-model-rate-limit-summary-row>\.wbs-model-rate-limit-reset\{[^}]*white-space:normal;overflow-wrap:anywhere/);
   assert.match(script, /wbs-model-rate-limit-model/);
   assert.match(script, /wbs-model-rate-limit-reset/);
   assert.doesNotMatch(script, /限流期间可切换其他模型/);
@@ -1758,4 +1761,27 @@ test('failed update attempt persisted before rollback surfaces as an error on th
     fromVersion: '1.7.4', targetVersion: '1.8.0', startedAt: '2020-01-01T00:00:00.000Z',
   });
   assert.equal(stale.state.status, 'idle');
+});
+
+
+test('account switching flushes pending dirty session batches before /api/switch', () => {
+  const script = read('inject.js');
+  const start = script.indexOf('function requestAccountSwitch(body)');
+  const end = script.indexOf('\n    }', start) + 6;
+  assert.ok(start >= 0 && end > start);
+  const helper = script.slice(start, end);
+  assert.match(helper, /flushSessionDirtyTrackers\(\)/);
+  assert.ok(helper.indexOf('flushSessionDirtyTrackers()') < helper.indexOf("api('/api/switch'"));
+  assert.ok((script.match(/requestAccountSwitch\(/g) || []).length >= 4, 'account switch entry points use the flushing helper');
+  assert.doesNotMatch(script, /api\('\/api\/switch'[\s\S]{0,200}reload: true[\s\S]{0,200}currentConversationId/);
+});
+
+test('update installer hashing reads the artifact in bounded chunks', () => {
+  const daemon = read('daemon.js');
+  const start = daemon.indexOf('function sha256File(file)');
+  const end = daemon.indexOf('\n}', start) + 2;
+  const fn = daemon.slice(start, end);
+  assert.match(fn, /fs\.readSync/);
+  assert.match(fn, /1024 \* 1024/);
+  assert.doesNotMatch(fn, /readFileSync/);
 });

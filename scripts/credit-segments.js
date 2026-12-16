@@ -244,4 +244,38 @@ function parseEnterpriseUsage(payload, source) {
   };
 }
 
-module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS };
+
+// 官方个人中心当前套餐用量同源接口：POST /billing/meter/get-user-resource-summary。
+// 官方 billing()/getCurrentPlan() 用这里返回的 Packages CycleRemainCapacity 汇总可用积分，
+// 因此对“体验版资源点包”等仅资源明细里出现、官方不计入可用余额的权益，以该汇总为准。
+function parseCreditResourceSummary(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  let data = payload;
+  if (payload.data && typeof payload.data === 'object') {
+    data = payload.data.data && typeof payload.data.data === 'object' && !Array.isArray(payload.data.data)
+      ? payload.data.data
+      : payload.data;
+  }
+  const packages = Array.isArray(data.Packages) ? data.Packages
+    : (Array.isArray(data.packages) ? data.packages : null);
+  if (!packages) return null;
+  let credits = 0;
+  const packageCodes = new Set();
+  for (const pkg of packages) {
+    if (!pkg || typeof pkg !== 'object') continue;
+    const code = String(pkg.PackageCode ?? pkg.packageCode ?? '').trim();
+    if (code) packageCodes.add(code);
+    const remaining = Number(pkg.CycleRemainCapacity ?? pkg.cycleRemainCapacity ?? pkg.cycleRemain ?? 0);
+    if (Number.isFinite(remaining) && remaining > 0) credits += remaining;
+  }
+  return {
+    credits: parseFloat(credits.toFixed(2)),
+    packageCodes: Array.from(packageCodes),
+    packageCount: packages.length,
+    subscriptionPackageCode: String(data.SubscriptionPackageCode ?? data.subscriptionPackageCode ?? ''),
+    subscriptionPackageName: String(data.SubscriptionPackageName ?? data.subscriptionPackageName ?? ''),
+    isPaidUser: data.IsPaidUser === true || data.isPaidUser === true,
+  };
+}
+
+module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS };

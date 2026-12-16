@@ -153,3 +153,38 @@ test('session account selector follows the account page credit-expiry order', ()
   ], { mode: 'expiry' });
   assert.deepEqual(Array.from(ordered, account => account.uid), ['first', 'middle', 'later', 'spent']);
 });
+
+test('time-descending view sorts globally newest first and paginates large session lists', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.sortMode = 'time';
+  ctx.sessionsState.list = Array.from({ length: 120 }, (_, index) => ({
+    id: 'session-' + index, cwd: '/repo', title: 'session-' + index,
+    totalBytes: 1, last_activity_at: 1000 + index,
+  })).reverse();
+  ctx.renderSessions();
+  const list = control('#wbs-sess-list');
+  const firstRows = list.innerHTML.match(/class="wbs-sess-row/g) || [];
+  assert.equal(firstRows.length, 100, 'flat view renders the first page only');
+  assert.ok(list.innerHTML.indexOf('session-119') < list.innerHTML.indexOf('session-118'));
+  assert.match(list.innerHTML, /data-action="more-flat"/);
+  list.onclick({ target: { closest: selector => selector === '.wbs-sess-more' ? {
+    getAttribute: name => name === 'data-action' ? 'more-flat' : null,
+  } : null } });
+  assert.equal((list.innerHTML.match(/class="wbs-sess-row/g) || []).length, 120);
+});
+
+test('archived view marks rows, hides sync controls and reports archived totals', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.archivedView = true;
+  ctx.sessionsState.totalBytes = 2048;
+  ctx.sessionsState.list = [{ id: 'old', title: 'Old session', totalBytes: 2048, last_activity_at: 1, archivedAt: 2, cwd: '/repo' }];
+  ctx.renderSessions();
+  const list = control('#wbs-sess-list');
+  assert.match(list.innerHTML, /wbs-sess-archived-badge">已归档/);
+  assert.doesNotMatch(list.innerHTML, /wbs-sess-sync|wbs-sess-auto/);
+  const summary = control('#wbs-sess-count').innerHTML;
+  assert.match(summary, /已归档 <strong>1<\/strong> 个会话/);
+  assert.match(summary, /总大小 <strong>2\.0 KB<\/strong>/);
+});

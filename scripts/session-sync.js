@@ -70,13 +70,42 @@ async function safePathAsync(root, relative) {
 
 // List views need byte counts, not message parsing or payload buffers. Limit
 // concurrent scans, never the size/file count of a session itself.
-async function readSessionSizes(root, ids) {
+//
+// The list is queried frequently (5s silent refresh, filter changes). Walking
+// every project directory for every session id makes large libraries take
+// tens of seconds, so directory listings are indexed once per scan and callers
+// can opt into a short-lived cache for repeated requests.
+const sessionSizeCache = new Map();
+async function readSessionSizes(root, ids, options = {}) {
+  const cacheMs = Math.max(0, Number(options && options.cacheMs) || 0);
+  const requestedIds = Array.isArray(ids) ? Array.from(new Set(ids)) : [];
   try { root = await fs.promises.realpath(path.resolve(root)); }
   catch (error) {
-    if (error && error.code === 'ENOENT') return new Map((ids || []).map(id => [id, null]));
+    if (error && error.code === 'ENOENT') return new Map(requestedIds.map(id => [id, null]));
     throw error;
   }
-  const sizes = new Map();
+  const now = Date.now();
+  let cache = null;
+  if (cacheMs > 0) {
+    cache = sessionSizeCache.get(root);
+    if (!cache) { cache = new Map(); sessionSizeCache.set(root, cache); }
+    for (const [id, item] of cache) {
+      if (!item || item.expiresAt <= now) cache.delete(id);
+    }
+  }
+  const values = new Map();
+  const pending = [];
+  for (const id of requestedIds) {
+    if (typeof id !== 'string' || !id || /[/\\\x00]/.test(id) || id === '.' || id === '..') {
+      values.set(id, null);
+      continue;
+    }
+    const cached = cache && cache.get(id);
+    if (cached && cached.expiresAt > now) { values.set(id, cached.size); continue; }
+    pending.push(id);
+  }
+  if (!pending.length) return new Map(requestedIds.map(id => [id, values.get(id)]));
+
   const sharedStats = new Map();
   async function stat(file) {
     try {
@@ -104,33 +133,93 @@ async function readSessionSizes(root, ids) {
     for (const entry of await fs.promises.readdir(file)) total += await visit(path.join(file, entry), relative + '/' + entry);
     return total;
   }
-  let projects;
+
+  const wanted = new Set(pending);
+  const indexed = new Map();
+  const addIndexedPath = (id, relative) => {
+    if (!wanted.has(id)) return;
+    let list = indexed.get(id);
+    if (!list) { list = []; indexed.set(id, list); }
+    list.push(relative);
+  };
+  let invalidBase = false;
   try {
-    const info = await base('projects');
-    projects = info ? (await fs.promises.readdir(path.join(root, 'projects'), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name) : [];
-  } catch (_) { return new Map(ids.map(id => [id, null])); }
-  const queue = Array.from(new Set(ids));
+    let projects = [];
+    const projectsInfo = await base('projects');
+    if (projectsInfo) {
+      projects = (await fs.promises.readdir(path.join(root, 'projects'), { withFileTypes: true }))
+        .filter(entry => entry.isDirectory() && !entry.isSymbolicLink())
+        .map(entry => entry.name);
+    }
+    for (const project of projects) {
+      const projectRelative = 'projects/' + project;
+      const projectInfo = await base(projectRelative);
+      if (!projectInfo) continue;
+      if (!projectInfo.isDirectory()) throw Error('invalid directory');
+      let entries;
+      try { entries = await fs.promises.readdir(path.join(root, projectRelative), { withFileTypes: true }); }
+      catch (_) { continue; }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        const name = entry.name;
+        if (wanted.has(name)) addIndexedPath(name, projectRelative + '/' + name);
+        if (name.length > 6 && name.endsWith('.jsonl')) {
+          const id = name.slice(0, -6);
+          if (wanted.has(id)) addIndexedPath(id, projectRelative + '/' + name);
+        }
+      }
+    }
+    const fixed = [
+      { dir: 'workspace/sessions', suffix: '', relative: id => 'workspace/sessions/' + id },
+      { dir: 'tasks', suffix: '', relative: id => 'tasks/' + id },
+      { dir: 'file-history', suffix: '', relative: id => 'file-history/' + id },
+      { dir: 'artifact-index', suffix: '.json', relative: id => 'artifact-index/' + id + '.json' },
+    ];
+    for (const spec of fixed) {
+      const parent = await base(spec.dir);
+      if (!parent) continue;
+      if (!parent.isDirectory()) throw Error('invalid directory');
+      let entries;
+      try { entries = await fs.promises.readdir(path.join(root, spec.dir), { withFileTypes: true }); }
+      catch (_) { continue; }
+      for (const entry of entries) {
+        if (entry.isSymbolicLink()) continue;
+        let id = entry.name;
+        if (spec.suffix) {
+          if (!id.endsWith(spec.suffix)) continue;
+          id = id.slice(0, -spec.suffix.length);
+        }
+        if (id && wanted.has(id)) addIndexedPath(id, spec.relative(id));
+      }
+    }
+  } catch (_) {
+    invalidBase = true;
+  }
+  if (invalidBase) {
+    for (const id of pending) values.set(id, null);
+    return new Map(requestedIds.map(id => [id, values.get(id)]));
+  }
+
   let next = 0;
-  await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+  const queue = pending;
+  await Promise.all(Array.from({ length: Math.min(8, queue.length) }, async () => {
     while (next < queue.length) {
       const id = queue[next++];
       try {
-        if (typeof id !== 'string' || !id || /[/\\\x00]/.test(id) || id === '.' || id === '..') throw Error('invalid id');
         let total = 0;
-        const paths = projects.flatMap(project => ['projects/' + project + '/' + id + '.jsonl', 'projects/' + project + '/' + id]);
-        paths.push('workspace/sessions/' + id, 'tasks/' + id, 'file-history/' + id, 'artifact-index/' + id + '.json');
-        for (const relative of paths) {
+        for (const relative of indexed.get(id) || []) {
           const parent = await base(path.dirname(relative));
           if (parent) {
             if (!parent.isDirectory()) throw Error('invalid directory');
             total += await visit(path.join(root, relative), relative);
           }
         }
-        sizes.set(id, total);
-      } catch (_) { sizes.set(id, null); }
+        values.set(id, total);
+        if (cache) cache.set(id, { size: total, expiresAt: Date.now() + cacheMs });
+      } catch (_) { values.set(id, null); }
     }
   }));
-  return sizes;
+  return new Map(requestedIds.map(id => [id, values.get(id)]));
 }
 
 function aliasesEqual(left, right) {

@@ -157,7 +157,7 @@ const {
   setAccountNote,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
-const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
+const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
 const { buildCreditResourceBody } = require('./credit-resource-queries.js');
 const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usage.js');
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
@@ -620,9 +620,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //        校验改为分块读取 SHA-256。
 // 1.7.6：积分查询按官方 resolveResourceCapacity 口径处理按日切片资源，修复新账号
 //        把整周期额度计入可用积分导致余额虚高。
+// 1.8.0：会话页优化大列表加载与筛选性能，新增时间倒序视图、会话归档与一键归档；
+//        自动更新下载前测速优选 GitHub 直连 / GitHub 代理 / Gitee 镜像并自动回退。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.7.6';
-const DAEMON_BUILD_ID = 'release-1.7.6-credit-slice-balance';
+const DAEMON_VERSION = '1.8.0';
+const DAEMON_BUILD_ID = 'release-1.8.0-session-archive-update-mirrors';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -827,6 +829,21 @@ const UPDATE_DOWNLOAD_TIMEOUT_MS = 30000; // 下载/校验期间 30 秒无任何
 const UPDATE_FORCE_CHECK_MIN_MS = 5000; // 面板短时间重复打开时复用刚完成的检查，避免刷爆更新源
 const UPDATE_DOWNLOAD_MAX_REDIRECTS = 5;
 const UPDATE_DOWNLOAD_ATTEMPTS = 2;
+const UPDATE_MIRROR_PROBE_TIMEOUT_MS = 4500; // 测速单个线路最多等待 4.5 秒，避免拖慢更新
+const UPDATE_MIRROR_PROBE_BYTES = 64 * 1024; // 测速只读取前 64 KB，不消耗大量流量
+function normalizeUpdateMirrorRoot(value) {
+  const raw = String(value || '').trim();
+  if (!/^https?:\/\//i.test(raw)) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (parsed.username || parsed.password) return '';
+    return raw.replace(/\/+$/, '');
+  } catch (_) { return ''; }
+}
+// GitHub 代理与 Gitee 镜像都是同版本安装包的备用下载线路，最终以 SHA-256 校验为准。
+const UPDATE_GITHUB_PROXY_ROOTS = String(process.env.WBSWITCH_UPDATE_PROXIES || 'https://gh-proxy.com,https://gh-proxy.org,https://ghfast.top')
+  .split(',').map((value) => normalizeUpdateMirrorRoot(value)).filter(Boolean);
 const UPDATE_ATTEMPT_RECOVERY_MS = 24 * 3600 * 1000;
 const UPDATE_INSTALLER_OPEN_TTL_MS = 10 * 60 * 1000;
 const UPDATE_DIR = path.join(DATA_DIR, 'update'); // 下载/解包目录
@@ -852,6 +869,10 @@ const updateState = {
   attemptId: null,
   installerOpenedAt: 0,
   source: null, // 本次/上次检查成功的更新源（github | gitee），用于粘性优先与面板展示
+  mirrors: [], // 本次更新可用的下载线路（GitHub 直连 / GitHub 代理 / Gitee 镜像）
+  mirror: null, // 当前/上次使用的下载线路 id
+  mirrorLabel: null, // 面板展示用的线路名称
+  tagName: null, // Release 原始 tag（构造备用线路 URL 用）
 };
 let updateTimer = null;
 let updateDownloadPromise = null;
@@ -1085,6 +1106,184 @@ function makeUpdateCandidate(source, rel, order) {
   };
 }
 
+// 构造同一安装包的候选下载线路：Gitee 镜像、GitHub 直连、GitHub 代理。
+// 只从发布信息派生 URL；所有线路最终都必须通过同一 SHA-256 校验。
+function buildUpdateMirrors(candidate, candidates) {
+  if (!candidate) return [];
+  const latest = String(candidate.latest || '');
+  const assetName = candidate.asset && candidate.asset.name ? String(candidate.asset.name) : '';
+  const tag = String((candidate.rel && candidate.rel.tag_name) || updateState.tagName || '');
+  const list = (Array.isArray(candidates) ? candidates : []).filter(Boolean);
+  const same = list.filter((item) =>
+    item.asset && item.asset.name === assetName && semverCompare(item.latest, latest) === 0);
+  const github = same.find((item) => item.source && item.source.id === 'github');
+  const gitee = same.find((item) => item.source && item.source.id === 'gitee');
+  const githubRoot = (UPDATE_SOURCES.find((source) => source.id === 'github') || {}).downloadRoot || '';
+  const giteeRoot = (UPDATE_SOURCES.find((source) => source.id === 'gitee') || {}).downloadRoot || '';
+  const derivedPath = tag && assetName ? '/' + encodeURIComponent(tag) + '/' + encodeURIComponent(assetName) : '';
+  const githubUrl = github ? github.dmgUrl : (candidate.source && candidate.source.id === 'github' ? candidate.dmgUrl : (githubRoot && derivedPath ? githubRoot + derivedPath : ''));
+  const giteeUrl = gitee ? gitee.dmgUrl : (candidate.source && candidate.source.id === 'gitee' ? candidate.dmgUrl : (giteeRoot && derivedPath ? giteeRoot + derivedPath : ''));
+  const mirrors = [];
+  const seen = new Set();
+  const push = (id, label, url) => {
+    if (typeof url !== 'string' || !url || seen.has(url)) return;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return;
+    } catch (_) { return; }
+    seen.add(url);
+    mirrors.push({ id, label, url });
+  };
+  push('gitee', 'Gitee 镜像', giteeUrl);
+  push('github', 'GitHub 直连', githubUrl);
+  for (const root of UPDATE_GITHUB_PROXY_ROOTS) {
+    if (!githubUrl) break;
+    let host = 'proxy';
+    try { host = new URL(root).host; } catch (_) {}
+    push('github-proxy:' + host, 'GitHub 代理', root + '/' + githubUrl);
+  }
+  if (!mirrors.length && candidate.dmgUrl) push(updateState.source || 'direct', '默认线路', candidate.dmgUrl);
+  if (candidate.dmgUrl && !seen.has(candidate.dmgUrl)) push(updateState.source || 'direct', '默认线路', candidate.dmgUrl);
+  return mirrors;
+}
+
+function resolveUpdateMirrors() {
+  const stored = (Array.isArray(updateState.mirrors) ? updateState.mirrors : [])
+    .filter((mirror) => mirror && typeof mirror.url === 'string' && /^https?:\/\//i.test(mirror.url))
+    .map((mirror) => ({ id: String(mirror.id || 'mirror'), label: String(mirror.label || mirror.id || '线路'), url: mirror.url }));
+  if (stored.length) return stored;
+  if (!updateState.dmgUrl) return [];
+  const sourceId = UPDATE_SOURCES.some((source) => source.id === updateState.source) ? updateState.source : 'github';
+  const pseudo = {
+    source: { id: sourceId },
+    latest: updateState.latest,
+    asset: updateState.assetName ? { name: updateState.assetName } : null,
+    rel: { tag_name: updateState.tagName || ('v' + String(updateState.latest || '')) },
+    dmgUrl: updateState.dmgUrl,
+  };
+  return buildUpdateMirrors(pseudo, [pseudo]);
+}
+
+// 单线路测速：跟随重定向读取少量数据，返回近似吞吐与首包延迟。
+function probeUpdateMirror(mirror) {
+  return new Promise((resolve, reject) => {
+    const startedAt = Date.now();
+    let settled = false;
+    let req = null;
+    let res = null;
+    let received = 0;
+    let firstByteAt = 0;
+    const finish = (error, result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { if (res) res.destroy(); } catch (_) {}
+      try { if (req) req.destroy(); } catch (_) {}
+      if (error) reject(error instanceof Error ? error : new Error(String(error)));
+      else resolve(result);
+    };
+    const timer = setTimeout(() => finish(new Error('测速超时')), UPDATE_MIRROR_PROBE_TIMEOUT_MS);
+    if (timer.unref) timer.unref();
+    const succeed = () => {
+      if (settled) return;
+      const elapsed = Math.max(1, Date.now() - startedAt);
+      const speed = Math.round(received * 1000 / elapsed);
+      finish(null, {
+        ok: true,
+        speed,
+        latencyMs: firstByteAt ? firstByteAt - startedAt : elapsed,
+        bytes: received,
+      });
+    };
+    const request = (url, depth) => {
+      let parsed;
+      try { parsed = new URL(url); } catch (_) { finish(new Error('测速地址无效')); return; }
+      const mod = parsed.protocol === 'https:' ? require('https') : require('http');
+      req = mod.get(parsed, {
+        headers: {
+          'User-Agent': 'WorkDaddy/' + DAEMON_VERSION,
+          Accept: '*/*',
+          Range: 'bytes=0-' + (UPDATE_MIRROR_PROBE_BYTES - 1),
+        },
+      }, (response) => {
+        res = response;
+        const status = response.statusCode || 0;
+        if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+          if (depth >= UPDATE_DOWNLOAD_MAX_REDIRECTS) {
+            response.resume();
+            finish(new Error('测速重定向次数过多'));
+            return;
+          }
+          let nextUrl;
+          try { nextUrl = new URL(response.headers.location, url).href; }
+          catch (_) { response.resume(); finish(new Error('测速重定向地址无效')); return; }
+          if (!/^https?:\/\//i.test(nextUrl)) { response.resume(); finish(new Error('测速重定向仅支持 http(s) 地址')); return; }
+          response.resume();
+          request(nextUrl, depth + 1);
+          return;
+        }
+        if (status >= 400) {
+          response.resume();
+          finish(new Error('HTTP ' + status));
+          return;
+        }
+        const contentType = String(response.headers['content-type'] || '').toLowerCase();
+        if (/text\/html/.test(contentType)) {
+          response.resume();
+          finish(new Error('测速响应不是安装包'));
+          return;
+        }
+        response.on('data', (chunk) => {
+          if (settled) return;
+          if (!firstByteAt) firstByteAt = Date.now();
+          received += Math.min(chunk.length, Math.max(0, UPDATE_MIRROR_PROBE_BYTES - received));
+          if (received >= UPDATE_MIRROR_PROBE_BYTES) succeed();
+        });
+        response.on('end', () => {
+          if (settled) return;
+          if (received > 0) succeed();
+          else finish(new Error('测速响应为空'));
+        });
+        response.on('aborted', () => finish(new Error('测速连接中断')));
+        response.on('error', (error) => finish(error));
+      });
+      req.on('error', (error) => finish(error));
+      req.setTimeout(UPDATE_MIRROR_PROBE_TIMEOUT_MS, () => finish(new Error('测速超时')));
+    };
+    request(mirror.url, 0);
+  });
+}
+
+// 并发测速并按吞吐排序；测速失败的线路放到最后保留为兜底。
+async function orderUpdateMirrors(mirrors) {
+  if (!Array.isArray(mirrors) || mirrors.length <= 1) return Array.isArray(mirrors) ? mirrors.slice() : [];
+  updateState.message = '正在测速优选下载线路…';
+  updateDebug('mirror-probe-start', { mirrors: mirrors.map((mirror) => ({ id: mirror.id, url: mirror.url })) });
+  const results = await Promise.all(mirrors.map(async (mirror) => {
+    try {
+      const probe = await probeUpdateMirror(mirror);
+      return { mirror, ok: true, speed: probe.speed, latencyMs: probe.latencyMs };
+    } catch (error) {
+      return { mirror, ok: false, speed: 0, latencyMs: null, error: error && error.message ? error.message : String(error) };
+    }
+  }));
+  updateDebug('mirror-probe-result', {
+    results: results.map((item) => ({
+      id: item.mirror.id,
+      url: item.mirror.url,
+      ok: !!item.ok,
+      speed: item.speed || 0,
+      latencyMs: item.latencyMs,
+      error: item.error || null,
+    })),
+  });
+  const healthy = results.filter((item) => item.ok)
+    .sort((a, b) => (b.speed - a.speed) || ((a.latencyMs || 0) - (b.latencyMs || 0)));
+  const failed = results.filter((item) => !item.ok).map((item) => item.mirror);
+  if (!healthy.length) return mirrors.slice();
+  return healthy.map((item) => item.mirror).concat(failed);
+}
+
 // 检查更新：同时请求所有更新源，选择最高版本（同版本优先有包），结果写缓存。
 function checkUpdate(force) {
   // Linux 暂不提供自动更新。直接返回「无更新」，避免误下载 macOS 的 dmg。
@@ -1129,11 +1328,36 @@ function checkUpdate(force) {
   }));
   return Promise.all(attempts)
     .then((candidates) => {
-      const latestCandidate = selectBestUpdateCandidate(candidates);
+      let latestCandidate = selectBestUpdateCandidate(candidates);
       if (!latestCandidate) throw new Error('所有更新源均不可用');
-      const packageCandidate = selectBestUpdateCandidate(candidates.filter((candidate) =>
+      let packageCandidate = selectBestUpdateCandidate(candidates.filter((candidate) =>
         candidate && candidate.asset && semverCompare(candidate.latest, latestCandidate.latest) === 0
       ));
+      // 参考 cc-switch 的镜像/官方源回退经验：某个源抽风时，另一个镜像可能还是旧版本，
+      // 不能用旧镜像的“最新版”覆盖上次成功检查到的更高版本缓存。
+      try {
+        const cached = candidates.some((candidate) => !candidate) ? JSON.parse(fs.readFileSync(UPDATE_CHECK_CACHE, 'utf8')) : null;
+        const cachedLatest = String((cached && cached.latest) || '').replace(/^v/, '');
+        if (cachedLatest && semverCompare(cachedLatest, latestCandidate.latest) > 0) {
+          const cachedSource = UPDATE_SOURCES.find((source) => source.id === cached.source) || UPDATE_SOURCES[0];
+          const cachedAsset = cached.assetName && cached.dmgUrl
+            ? { name: String(cached.assetName), browser_download_url: String(cached.dmgUrl) } : null;
+          const cachedCandidate = {
+            source: cachedSource,
+            order: 0,
+            rel: { tag_name: cached.tagName || ('v' + cachedLatest) },
+            latest: cachedLatest,
+            notes: String(cached.notes || ''),
+            asset: cachedAsset,
+            dmgUrl: cached.dmgUrl || null,
+            dmgSize: Number(cached.dmgSize) || 0,
+            dmgSha256: normalizeAssetSha256(cached.dmgSha256) || parseSha256Map(cached.notes)[cached.assetName] || parseSha256(cached.notes),
+          };
+          updateDebug('check-cached-newer', { cachedLatest, fetchedLatest: latestCandidate.latest });
+          latestCandidate = cachedCandidate;
+          packageCandidate = cachedCandidate.asset ? cachedCandidate : null;
+        }
+      } catch (_) {}
       const selectedCandidate = packageCandidate || latestCandidate;
       updateState.latest = latestCandidate.latest;
       updateState.hasUpdate = semverCompare(latestCandidate.latest, DAEMON_VERSION) > 0;
@@ -1146,16 +1370,20 @@ function checkUpdate(force) {
       updateState.dmgSize = packageCandidate ? packageCandidate.dmgSize : 0;
       updateState.dmgSha256 = packageCandidate ? packageCandidate.dmgSha256 : null;
       updateState.assetName = packageCandidate && packageCandidate.asset ? packageCandidate.asset.name : null;
+      updateState.tagName = selectedCandidate.rel && selectedCandidate.rel.tag_name ? String(selectedCandidate.rel.tag_name) : null;
+      updateState.mirrors = packageCandidate ? buildUpdateMirrors(packageCandidate, candidates) : [];
+      updateState.mirror = null;
+      updateState.mirrorLabel = null;
       updateState.checkedAt = Date.now();
       updateState.error = null;
       if (updateState.status === 'checking') {
         updateState.status = 'idle';
         updateState.message = updateState.hasUpdate ? '发现新版本 v' + latestCandidate.latest : '已是最新版本';
       }
-      // 缓存发布信息（含成功的更新源），不缓存依赖当前运行版本的判断结果。
-      try { fs.writeFileSync(UPDATE_CHECK_CACHE, JSON.stringify({ latest: latestCandidate.latest, source: updateState.source, dmgUrl: updateState.dmgUrl, dmgSize: updateState.dmgSize, dmgSha256: updateState.dmgSha256, assetName: updateState.assetName, notes: updateState.notes, checkedAt: updateState.checkedAt })); } catch (_) {}
-      log(`[update] 检查完成: source=${updateState.source} latest=${latestCandidate.latest} hasUpdate=${updateState.hasUpdate} (current=${DAEMON_VERSION})`);
-      updateDebug('check-result', { source: updateState.source, current: DAEMON_VERSION, latest: latestCandidate.latest, hasUpdate: updateState.hasUpdate, assetName: updateState.assetName, assetSize: updateState.dmgSize, assetSha256: updateState.dmgSha256 });
+      // 缓存发布信息（含成功的更新源与候选线路），不缓存依赖当前运行版本的判断结果。
+      try { fs.writeFileSync(UPDATE_CHECK_CACHE, JSON.stringify({ latest: latestCandidate.latest, source: updateState.source, dmgUrl: updateState.dmgUrl, dmgSize: updateState.dmgSize, dmgSha256: updateState.dmgSha256, assetName: updateState.assetName, tagName: updateState.tagName, mirrors: updateState.mirrors, notes: updateState.notes, checkedAt: updateState.checkedAt })); } catch (_) {}
+      log(`[update] 检查完成: source=${updateState.source} latest=${latestCandidate.latest} hasUpdate=${updateState.hasUpdate} (current=${DAEMON_VERSION}) mirrors=${updateState.mirrors.length}`);
+      updateDebug('check-result', { source: updateState.source, current: DAEMON_VERSION, latest: latestCandidate.latest, hasUpdate: updateState.hasUpdate, assetName: updateState.assetName, assetSize: updateState.dmgSize, assetSha256: updateState.dmgSha256, mirrors: updateState.mirrors.map((mirror) => mirror.id) });
       return updateState;
     })
     .catch((e) => {
@@ -1175,10 +1403,17 @@ function checkUpdate(force) {
         updateState.dmgUrl = c.dmgUrl;
         updateState.dmgSize = Number(c.dmgSize) || 0;
         updateState.assetName = c.assetName || null;
+        updateState.tagName = c.tagName ? String(c.tagName) : null;
         updateState.dmgSha256 = normalizeAssetSha256(c.dmgSha256) || parseSha256Map(c.notes)[c.assetName] || parseSha256(c.notes);
         updateState.notes = c.notes;
         updateState.checkedAt = c.checkedAt || Date.now();
         if (UPDATE_SOURCES.some((s) => s.id === c.source)) updateState.source = c.source;
+        if (Array.isArray(c.mirrors) && c.mirrors.length) {
+          updateState.mirrors = c.mirrors.filter((mirror) => mirror && typeof mirror.url === 'string' && /^https?:\/\//i.test(mirror.url));
+        } else {
+          updateState.mirrors = [];
+          updateState.mirrors = resolveUpdateMirrors();
+        }
         if (updateState.status !== 'error' && updateState.status !== 'downloading' && updateState.status !== 'verifying' && updateState.status !== 'installing' && updateState.status !== 'installer-opened') {
           updateState.message = updateState.hasUpdate ? '发现新版本 v' + cachedLatest : '已是最新版本';
         }
@@ -1189,33 +1424,125 @@ function checkUpdate(force) {
 
 // 下载安装包（macOS .dmg / Windows Setup.exe 或旧 ZIP），流式写文件更新 progress，带 SHA-256 校验
 // 同一 daemon 内只允许一个下载流程，避免并发请求互相删除/覆盖固定目标文件。
+// 下载前对可用线路测速优选；某条线路失败时自动回退到下一条（GitHub 代理 / Gitee 镜像）。
+function updateDownloadTargetPath() {
+  const ext = IS_WIN ? (/\.exe$/i.test(updateState.assetName || '') ? '.exe' : '.zip') : '.dmg';
+  const updatePrefix = (PROFILE.packageName || (PROFILE.id === 'workbuddy-ai' ? 'WorkDaddy-AI' : 'WorkDaddy')) + '-';
+  return path.join(UPDATE_DIR, updatePrefix + updateState.latest + ext);
+}
+function findReadyUpdateArtifact(expectSha) {
+  const target = updateDownloadTargetPath();
+  if (!fs.existsSync(target)) return null;
+  let checked;
+  try { checked = validateUpdateArtifact(target, expectSha); }
+  catch (error) { checked = { ok: false, reason: error && error.message ? error.message : String(error) }; }
+  if (checked.ok) return { target, size: fs.statSync(target).size };
+  log(`[update] 丢弃缓存安装包 ${path.basename(target)}: ${checked.reason}`);
+  try { fs.unlinkSync(target); } catch (_) {}
+  return null;
+}
 function downloadUpdate() {
   if (IS_PORTABLE_WIN) return Promise.reject(new Error('便携版请从发布页手动下载新版 ZIP'));
   if (updateDownloadPromise) return updateDownloadPromise;
   const run = async () => {
+    let mirrors = resolveUpdateMirrors();
+    if (!updateState.dmgUrl && !mirrors.length) {
+      const error = new Error('无可用安装包');
+      updateDebug('download-error', { stage: 'preflight', error: error.message, latest: updateState.latest, assetName: updateState.assetName });
+      setUpdateError(error, '无可用安装包');
+      throw error;
+    }
+    const expectSha = expectedUpdateSha256();
+    if (!expectSha) {
+      // Gitee 资产没有 asset.digest，哈希来自 Release notes 里的逐文件 SHA-256。
+      const error = new Error('发布未提供可信的 SHA-256，已停止更新');
+      error.global = true;
+      updateState.status = 'error';
+      updateState.error = error.message;
+      updateState.message = '安装包缺少完整性校验，已停止更新';
+      updateDebug('download-error', { stage: 'preflight', error: error.message, target: path.basename(updateDownloadTargetPath()) });
+      throw error;
+    }
+    const cached = findReadyUpdateArtifact(expectSha);
+    if (cached) {
+      updateState.downloaded = true;
+      updateState.progress = 100;
+      updateState.downloadedBytes = cached.size;
+      updateState.totalBytes = cached.size;
+      updateState.downloadRate = 0;
+      updateState.etaSeconds = 0;
+      updateState.status = 'idle';
+      updateState.message = '安装包已就绪';
+      updateState.error = null;
+      updateState.mirror = null;
+      updateState.mirrorLabel = null;
+      updateDebug('download-cache-hit', { target: path.basename(cached.target), size: cached.size });
+      return cached.target;
+    }
+    if (!mirrors.length) {
+      const error = new Error('无可用安装包');
+      updateDebug('download-error', { stage: 'preflight', error: error.message, latest: updateState.latest, assetName: updateState.assetName });
+      setUpdateError(error, '无可用安装包');
+      throw error;
+    }
+    updateState.status = 'downloading';
+    updateState.downloaded = false;
+    updateState.progress = 0;
+    updateState.downloadedBytes = 0;
+    updateState.totalBytes = Number(updateState.dmgSize) || 0;
+    updateState.downloadRate = 0;
+    updateState.etaSeconds = null;
+    updateState.error = null;
+    updateState.message = mirrors.length > 1 ? '正在测速优选下载线路…' : '正在下载安装包…';
+    const ordered = await orderUpdateMirrors(mirrors);
+    const attempts = Math.max(ordered.length, UPDATE_DOWNLOAD_ATTEMPTS);
     let lastError = null;
-    for (let attempt = 1; attempt <= UPDATE_DOWNLOAD_ATTEMPTS; attempt++) {
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      const mirror = ordered[(attempt - 1) % ordered.length];
+      if (!mirror) continue;
+      updateState.status = 'downloading';
+      updateState.error = null;
+      updateState.progress = 0;
+      updateState.downloadedBytes = 0;
+      updateState.downloadRate = 0;
+      updateState.etaSeconds = null;
+      updateState.message = '正在下载安装包…';
+      updateState.mirror = mirror.id;
+      updateState.mirrorLabel = mirror.label || mirror.id;
+      updateDebug('download-mirror', { attempt, mirror: mirror.id, label: mirror.label || null, url: mirror.url });
       try {
-        return await downloadUpdateInternal();
+        return await downloadUpdateInternal(0, mirror.url);
       } catch (error) {
         lastError = error;
+        if (error && error.global) break;
         const retryable = error && error.retryable === true;
-        if (attempt < UPDATE_DOWNLOAD_ATTEMPTS && retryable) {
-          updateState.status = 'downloading';
-          updateState.message = '下载中断，正在重试…';
-          updateState.error = null;
-          updateState.downloadRate = 0;
-          updateDebug('download-retry', { attempt, nextAttempt: attempt + 1, error: error.message });
-          await new Promise((resolve) => setTimeout(resolve, 800 * attempt));
-          continue;
-        }
-        break;
+        const hasNextMirror = ordered.length > 1 && attempt < attempts;
+        const retrySame = ordered.length === 1 && attempt < attempts && retryable;
+        if (!hasNextMirror && !retrySame) break;
+        const nextMirror = ordered[attempt % ordered.length];
+        updateState.status = 'downloading';
+        updateState.error = null;
+        updateState.downloadRate = 0;
+        updateState.message = hasNextMirror && nextMirror && nextMirror !== mirror
+          ? '正在切换下载线路…'
+          : '下载中断，正在重试…';
+        updateDebug('download-retry', {
+          attempt,
+          nextAttempt: attempt + 1,
+          from: mirror.id,
+          next: hasNextMirror && nextMirror ? nextMirror.id : mirror.id,
+          error: error && error.message ? error.message : String(error),
+        });
+        await new Promise((resolve) => setTimeout(resolve, 700 * Math.min(attempt, 2)));
       }
     }
     if (lastError) {
       if (updateState.status !== 'error') setUpdateError(lastError, '下载安装包失败');
       throw lastError;
     }
+    const error = new Error('所有下载线路均不可用');
+    setUpdateError(error, '下载安装包失败');
+    throw error;
   };
   updateDownloadPromise = run().finally(() => { updateDownloadPromise = null; });
   return updateDownloadPromise;
@@ -1225,6 +1552,7 @@ function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
   const sourceUrl = downloadUrl || updateState.dmgUrl;
   if (!sourceUrl) {
     const error = new Error('无可用安装包');
+    error.global = true;
     updateDebug('download-error', { stage: 'preflight', error: error.message, latest: updateState.latest, assetName: updateState.assetName });
     setUpdateError(error, '无可用安装包');
     return Promise.reject(error);
@@ -1252,6 +1580,7 @@ function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
   if (!expectSha) {
     // Gitee 资产没有 asset.digest，哈希来自 Release notes 里的逐文件 SHA-256。
     const error = new Error('发布未提供可信的 SHA-256，已停止更新');
+    error.global = true;
     error.retryable = false;
     updateState.status = 'error';
     updateState.error = error.message;
@@ -1280,7 +1609,7 @@ function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
   updateState.progress = 0;
   updateState.message = '正在下载安装包…';
   return new Promise((resolve, reject) => {
-    const mod = require('https');
+    const mod = String(sourceUrl).startsWith('http:') ? require('http') : require('https');
     const cleanupTemp = () => { try { fs.unlinkSync(tempTarget); } catch (_) {} };
     let settled = false;
     let req = null;
@@ -1409,7 +1738,9 @@ function downloadUpdateInternal(redirectDepth = 0, downloadUrl = null) {
           updateState.error = checked.reason;
           updateState.message = '安装包校验失败，已删除损坏包';
           log(`[update] 下载失败 stage=verify target=${path.basename(target)} temp=${path.basename(tempTarget)}: ${checked.reason}`);
-          return reject(new Error(checked.reason));
+          const verifyError = new Error(checked.reason);
+          verifyError.retryable = true;
+          return reject(verifyError);
         }
         try {
           fs.renameSync(tempTarget, target);
@@ -5682,6 +6013,59 @@ function sessionRangeMs(range) {
   return 0;
 }
 
+// 会话归档：WorkDaddy 自身维护的隐藏标记，不修改官方会话状态/文件，可随时还原。
+// 默认列表隐藏已归档会话；「已归档」视图仍可查看、导出、删除或还原。
+const SESSION_ARCHIVE_FILE = path.join(DATA_DIR, 'session-archive.json');
+const SESSION_ARCHIVE_DAYS_MAX = 3650;
+function readSessionArchiveMap() {
+  const map = Object.create(null);
+  try {
+    const parsed = JSON.parse(fs.readFileSync(SESSION_ARCHIVE_FILE, 'utf8'));
+    const source = parsed && parsed.sessions && typeof parsed.sessions === 'object' ? parsed.sessions : {};
+    for (const id of Object.keys(source)) {
+      if (!isValidSessionId(id)) continue;
+      const entry = source[id];
+      if (!entry || typeof entry !== 'object') continue;
+      map[id] = {
+        uid: typeof entry.uid === 'string' ? entry.uid : '',
+        archivedAt: Number(entry.archivedAt) || 0,
+      };
+    }
+  } catch (_) {}
+  return map;
+}
+function writeSessionArchiveMap(map) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const sessions = {};
+  for (const id of Object.keys(map || {}).sort()) sessions[id] = map[id];
+  replaceFileWithRetry(SESSION_ARCHIVE_FILE, JSON.stringify({ version: 1, sessions }, null, 2) + '\n', 0o600);
+}
+function archiveSessionRows(rows) {
+  const map = readSessionArchiveMap();
+  const now = Date.now();
+  let archived = 0;
+  for (const row of rows || []) {
+    const id = String(row && row.id || '');
+    if (!isValidSessionId(id) || map[id]) continue;
+    map[id] = { uid: String(row && row.user_id || ''), archivedAt: now };
+    archived++;
+  }
+  if (archived) writeSessionArchiveMap(map);
+  return archived;
+}
+function unarchiveSessionIds(ids) {
+  const map = readSessionArchiveMap();
+  let restored = 0;
+  for (const id of ids || []) {
+    const key = String(id || '');
+    if (!map[key]) continue;
+    delete map[key];
+    restored++;
+  }
+  if (restored) writeSessionArchiveMap(map);
+  return restored;
+}
+
 // 复制会话的消息文件：projects/<项目>/<id>.jsonl + <id>/、workspace/sessions/<id>/、
 // tasks/<id>/、file-history/<id>/、artifact-index/<id>.json（全部以新 id 命名复制）
 // 异步实现：切号复制大批会话时，同步 cpSync 会阻塞主线程几十秒，把注入定时器、
@@ -6851,9 +7235,11 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
     [source]
   );
   const workspaceSet = new Set(rules.workspaces.map(canonicalWorkspace));
-  // 空草稿没有可同步内容；除非用户显式点名，否则不进复制计划。
+  const archivedMap = typeof readSessionArchiveMap === 'function' ? readSessionArchiveMap() : {};
+  // 空草稿没有可同步内容；已归档会话默认不再参与自动同步。
   const selectedRows = rows.filter((row) => requested.has(String(row.id || '')) || isAutoCopySessionSelected(rules, row))
-    .filter((row) => requested.has(String(row.id || '')) || !isEmptyPendingDraftRow(row));
+    .filter((row) => requested.has(String(row.id || '')) || !isEmptyPendingDraftRow(row))
+    .filter((row) => requested.has(String(row.id || '')) || !archivedMap[String(row.id || '')]);
   const mappings = getAutoCopyMappings(
     DATA_DIR,
     selectedRows.map((row) => {
@@ -11126,26 +11512,75 @@ async function sendStashToComposer(record) {
 }
 
 /**
+ * 查询官方个人中心同源的积分汇总（/billing/meter/get-user-resource-summary）。
+ * 失败返回 null，由调用方回退到资源明细汇总；401 沿用登录身份过期归类。
+ */
+async function fetchResourceSummary(accessToken) {
+  const apiHost = PROFILE.apiHost || 'https://www.workbuddy.cn';
+  const summaryUrl = apiHost + '/billing/meter/get-user-resource-summary';
+  try {
+    const r = await fetch(summaryUrl, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/plain, */*',
+        'content-type': 'application/json',
+        'x-client-platform': 'web',
+        origin: apiHost,
+        referer: `${apiHost}/profile/plans-usage`,
+        authorization: `Bearer ${accessToken}`,
+        'accept-language': PROFILE.region === 'intl' ? 'en' : 'zh',
+        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+      },
+      body: '{}',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (r.status === 401) {
+      const err = new Error('登录身份过期');
+      err.expired = true;
+      err.code = 'AUTH_EXPIRED';
+      throw err;
+    }
+    if (!r.ok) return null;
+    const text = await r.text();
+    let o;
+    try { o = JSON.parse(text); } catch (_) { return null; }
+    if (o.code !== 0 && o.code !== undefined) return null;
+    return parseCreditResourceSummary(o);
+  } catch (e) {
+    if (e && e.expired) throw e;
+    return null;
+  }
+}
+
+/**
  * 查询剩余积分余额。
- * WorkBuddy v2 接口返回所有有效资源 Account，避免按 PackageCode 白名单漏掉赠送或付费额度。
+ * WorkBuddy v2 接口返回所有有效资源 Account；官方个人中心同源汇总接口可用时，
+ * 以其 Packages 汇总作为可用余额，并按汇总包含的 PackageCode 过滤资源明细，
+ * 避免把官方不计入可用余额的体验版资源点包显示为积分。
  */
 async function fetchResource(accessToken, body, source) {
   // 积分查询与签到同源：按 profile 归属域名请求（国际版为 www.workbuddy.ai）
   const apiHost = PROFILE.apiHost || 'https://www.workbuddy.cn';
-  const r = await fetch(`${apiHost}/v2/billing/meter/get-user-resource`, {
-    method: 'POST',
-    headers: {
-      accept: 'application/json, text/plain, */*',
-      'content-type': 'application/json',
-      'x-client-platform': 'web',
-      origin: apiHost,
-      referer: `${apiHost}/profile/plans-usage`,
-      authorization: `Bearer ${accessToken}`,
-      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
-    },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(12000),
-  });
+  const [r, summary] = await Promise.all([
+    fetch(`${apiHost}/v2/billing/meter/get-user-resource`, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json, text/plain, */*',
+        'content-type': 'application/json',
+        'x-client-platform': 'web',
+        origin: apiHost,
+        referer: `${apiHost}/profile/plans-usage`,
+        authorization: `Bearer ${accessToken}`,
+        'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
+    }),
+    fetchResourceSummary(accessToken).catch((error) => {
+      if (error && error.expired) throw error;
+      return null;
+    }),
+  ]);
   const text = await r.text();
   // 401 = token 已失效：认证网关常直接返回 HTML 登录页。必须先于 JSON 解析归类，
   // 否则会显示成「解析积分响应失败」；前端据此展示「登录身份过期」，不伪造积分。
@@ -11171,17 +11606,25 @@ async function fetchResource(accessToken, body, source) {
     (o.data && o.data.data && Array.isArray(o.data.data.accounts) ? o.data.data.accounts : null) ||
     [];
   let credits = 0;
-  for (const a of accounts) {
-    // 按官方 resolveResourceCapacity 口径：按日切片资源（CapacityType=4）只取当前
-    // SlicePeriodUsageDetails[0] 的剩余，整周期字段会把 15000 当可用余额多算。
-    const v = resolveAccountCreditRemaining(a);
-    if (v !== null && v > 0) credits += v;
+  let segmentAccounts = accounts;
+  if (summary && Array.isArray(summary.packageCodes)) {
+    // 官方个人中心同源汇总：只统计官方列入套餐用量的包，并按包代码过滤资源明细。
+    credits = summary.credits;
+    const allowed = new Set(summary.packageCodes);
+    segmentAccounts = accounts.filter((a) => allowed.has(String(a && a.PackageCode || '').trim()));
+  } else {
+    for (const a of accounts) {
+      // 按官方 resolveResourceCapacity 口径：按日切片资源（CapacityType=4）只取当前
+      // SlicePeriodUsageDetails[0] 的剩余，整周期字段会把 15000 当可用余额多算。
+      const v = resolveAccountCreditRemaining(a);
+      if (v !== null && v > 0) credits += v;
+    }
   }
   return {
     credits: parseFloat(credits.toFixed(2)),
     count: accounts.length,
     totalDosage: data && data.TotalDosage,
-    segments: mergeCreditSegments(extractCreditSegments(accounts, source)),
+    segments: mergeCreditSegments(extractCreditSegments(segmentAccounts, source)),
   };
 }
 
@@ -13186,11 +13629,13 @@ function handleApi(req, res) {
   }
 
   // 会话列表：GET /api/sessions?uid=<账号uid>&range=today|7d|30d|all（uid 缺省=当前账号；uid=空=全部账号）
+  // archived=1 返回已归档会话；默认隐藏已归档会话，账号总额同样排除已归档。
   if (req.method === 'GET' && p === '/api/sessions') {
     normalizeAutoCopyLineages(DATA_DIR);
     const uidParam = url.searchParams.get('uid');
     const uid = uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim();
     const range = url.searchParams.get('range') || '7d';
+    const archivedView = url.searchParams.get('archived') === '1';
     const rangeMs = sessionRangeMs(range);
     const clauses = ["deleted_at IS NULL", "COALESCE(is_background_automation, 0) = 0"];
     const params = [];
@@ -13208,6 +13653,7 @@ function handleApi(req, res) {
         });
         const lineagesByUid = {}, branchesByUid = {};
         Object.keys(rulesByUid).forEach((owner) => { lineagesByUid[owner] = rulesByUid[owner].lineages; branchesByUid[owner] = rulesByUid[owner].branches; });
+        const archiveMap = typeof readSessionArchiveMap === 'function' ? readSessionArchiveMap() : {};
         const allSessions = dedupeAutoCopySessionRows(rows, lineagesByUid, branchesByUid).map((row) => {
           const rules = rulesByUid[String(row.user_id || '').trim()] || { sessions: new Set(), workspaces: new Set() };
           return Object.assign({}, row, {
@@ -13215,14 +13661,25 @@ function handleApi(req, res) {
             autoCopyWorkspace: rules.workspaces.has(canonicalWorkspace(row.cwd)),
           });
         });
-        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, allSessions.map(row => String(row.id)));
+        const archivedSessions = allSessions.filter(row => !!archiveMap[String(row.id)]);
+        const activeSessions = allSessions.filter(row => !archiveMap[String(row.id)]);
+        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, allSessions.map(row => String(row.id)), { cacheMs: 300000 });
         allSessions.forEach(row => { row.totalBytes = sizes.get(String(row.id)); });
+        const sumSessionBytes = (list) => list.every(row => typeof row.totalBytes === 'number' && Number.isFinite(row.totalBytes))
+          ? list.reduce((sum, row) => sum + row.totalBytes, 0) : null;
         // Account totals deliberately include sessions hidden by either filter.
-        const totalBytes = allSessions.every(row => typeof row.totalBytes === 'number' && Number.isFinite(row.totalBytes))
-          ? allSessions.reduce((sum, row) => sum + row.totalBytes, 0) : null;
+        const totalBytes = archivedView ? sumSessionBytes(archivedSessions) : sumSessionBytes(activeSessions);
+        const archivedBytes = sumSessionBytes(archivedSessions);
         // 空草稿（Pending、无标题、无消息文件）不进会话列表；账号总额仍包含它们。
-        const sessions = (rangeMs ? allSessions.filter(row => Number(row.last_activity_at ?? row.updated_at ?? row.created_at) >= rangeMs) : allSessions)
+        const sessions = archivedView ? archivedSessions : activeSessions
+          .filter(row => !rangeMs || Number(row.last_activity_at ?? row.updated_at ?? row.created_at) >= rangeMs)
           .filter((row) => !(isEmptyPendingDraftRow(row) && !Number(row.totalBytes)));
+        if (archivedView) {
+          sessions.forEach((row) => {
+            const entry = archiveMap[String(row.id)];
+            if (entry) row.archivedAt = entry.archivedAt;
+          });
+        }
         const currentRules = uid
           ? (rulesByUid[uid] || (() => {
               const rules = getAutoCopyRules(DATA_DIR, uid);
@@ -13234,6 +13691,9 @@ function handleApi(req, res) {
           sessions,
           count: sessions.length,
           totalBytes,
+          archivedView,
+          archivedCount: archivedSessions.length,
+          archivedBytes,
           uid,
           range,
           autoCopyAll,
@@ -13823,6 +14283,7 @@ function handleApi(req, res) {
         // Keep the family graph until DB deletion succeeds so a failed bulk
         // delete can be previewed and retried with the same linked members.
         recordSessionDeletion(DATA_DIR, matchedRows);
+        if (typeof unarchiveSessionIds === 'function') { try { unarchiveSessionIds(matchedIds); } catch (_) {} }
         log(`[sessions-delete] 已真实删除 ${matchedIds.length} 个会话（DB + ${filesRemoved} 项文件，级联副本 ${cascaded}）`);
         return json(res, 200, { ok: true, deleted: matchedIds.length, requested: ids.length, cascaded, filesRemoved, rulesRemoved });
       } catch (e) {
@@ -13846,6 +14307,83 @@ function handleApi(req, res) {
       )
         .then(() => json(res, 200, { ok: true, restored: ids.length }))
         .catch((e) => json(res, 500, { ok: false, error: e.message }));
+    });
+  }
+
+  // 会话归档：POST /api/sessions/archive { ids }；只记录 WorkDaddy 隐藏标记，不动官方文件。
+  if (req.method === 'POST' && p === '/api/sessions/archive') {
+    return readBody(req).then(async (body) => {
+      let ids;
+      try { ids = normalizeSessionIdBatch(body && body.ids, { maxBatch: null }); }
+      catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+      if (!ids.length) return json(res, 400, { ok: false, error: '未选择会话' });
+      if (!ids.every(isValidSessionId)) return json(res, 400, { ok: false, error: '包含无效的会话 ID' });
+      try {
+        const rows = await sqliteQuery(
+          'SELECT id, user_id FROM sessions WHERE id IN (' + sqlPlaceholders(ids) + ') AND deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0;',
+          ids
+        );
+        const archived = archiveSessionRows(rows);
+        if (archived) log(`[sessions-archive] 已归档 ${archived} 个会话`);
+        return json(res, 200, { ok: true, archived, requested: ids.length });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
+  // 取消归档：POST /api/sessions/unarchive { ids }
+  if (req.method === 'POST' && p === '/api/sessions/unarchive') {
+    return readBody(req).then((body) => {
+      let ids;
+      try { ids = normalizeSessionIdBatch(body && body.ids, { maxBatch: null }); }
+      catch (e) { return json(res, 400, { ok: false, error: e.message }); }
+      if (!ids.length) return json(res, 400, { ok: false, error: '未选择会话' });
+      try {
+        const restored = unarchiveSessionIds(ids);
+        if (restored) log(`[sessions-archive] 已还原 ${restored} 个会话`);
+        return json(res, 200, { ok: true, restored, requested: ids.length });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
+    });
+  }
+  // 一键归档长期未活动会话：POST /api/sessions/archive-inactive { uid?, days, preview? }
+  if (req.method === 'POST' && p === '/api/sessions/archive-inactive') {
+    return readBody(req).then(async (body) => {
+      try {
+        const days = Number(body && body.days);
+        if (!Number.isFinite(days) || days < 1 || days > SESSION_ARCHIVE_DAYS_MAX) {
+          return json(res, 400, { ok: false, error: '归档天数无效' });
+        }
+        const hasUid = !!body && Object.prototype.hasOwnProperty.call(body, 'uid') && body.uid !== undefined && body.uid !== null;
+        const uid = hasUid ? String(body.uid).trim() : String((currentAccount() || {}).uid || '').trim();
+        const clauses = ['deleted_at IS NULL', "COALESCE(is_background_automation, 0) = 0"];
+        const params = [];
+        if (uid) { clauses.push('user_id = ?'); params.push(uid); }
+        const rows = await sqliteQuery(
+          "SELECT id, user_id, title, custom_title, status, created_at, updated_at, last_activity_at FROM sessions WHERE " + clauses.join(' AND ') + " ORDER BY COALESCE(last_activity_at, updated_at, created_at) ASC;",
+          params
+        );
+        const archiveMap = readSessionArchiveMap();
+        const sizes = await sessionSync.readSessionSizes(PROFILE.dataRoot, rows.map(row => String(row.id)), { cacheMs: 300000 });
+        const cutoff = Date.now() - days * 24 * 3600 * 1000;
+        const candidates = rows.filter((row) => {
+          const id = String(row.id);
+          if (archiveMap[id]) return false;
+          if (isEmptyPendingDraftRow(row) && !Number(sizes.get(id))) return false;
+          return Number(row.last_activity_at || row.updated_at || row.created_at) < cutoff;
+        });
+        const bytes = candidates.every(row => typeof sizes.get(String(row.id)) === 'number' && Number.isFinite(sizes.get(String(row.id))))
+          ? candidates.reduce((sum, row) => sum + sizes.get(String(row.id)), 0) : null;
+        if (body && body.preview === true) {
+          return json(res, 200, { ok: true, preview: true, days, count: candidates.length, bytes });
+        }
+        const archived = archiveSessionRows(candidates);
+        if (archived) log(`[sessions-archive] 一键归档 ${archived} 个超过 ${days} 天未活动的会话`);
+        return json(res, 200, { ok: true, archived, days, count: archived, bytes });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: e.message });
+      }
     });
   }
 
@@ -14150,6 +14688,8 @@ function handleApi(req, res) {
       totalBytes: updateState.totalBytes,
       downloadRate: updateState.downloadRate,
       etaSeconds: updateState.etaSeconds,
+      mirror: updateState.mirror || null,
+      mirrorLabel: updateState.mirrorLabel || null,
       attemptId: updateState.attemptId,
       installerOpenedAt: updateState.installerOpenedAt || 0,
     };

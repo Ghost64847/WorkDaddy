@@ -46,3 +46,15 @@ test('session size excludes local modify backups from workspace sessions', async
   fs.writeFileSync(path.join(sessionRoot, '.modify_backup_meta', 'meta.json'), 'ignored metadata');
   assert.equal((await readSessionSizes(root, ['a'])).get('a'), 4);
 });
+
+test('session size scans reuse an opt-in cache and can be forced fresh', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-sizes-cache-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'projects', 'p'), { recursive: true });
+  const file = path.join(root, 'projects', 'p', 'cached.jsonl');
+  fs.writeFileSync(file, 'ab');
+  assert.equal((await readSessionSizes(root, ['cached'], { cacheMs: 60000 })).get('cached'), 2);
+  fs.appendFileSync(file, 'cde');
+  assert.equal((await readSessionSizes(root, ['cached'], { cacheMs: 60000 })).get('cached'), 2, 'cache hit avoids another full scan');
+  assert.equal((await readSessionSizes(root, ['cached'], { cacheMs: 0 })).get('cached'), 5, 'cacheMs 0 always reads the filesystem');
+});

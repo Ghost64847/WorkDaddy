@@ -15,7 +15,7 @@ CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于�
 > [!NOTE]
 > 本项目是 [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy) 的延续。原作者仓库已被删除，后续维护、自动更新与安装包发布统一迁移到 [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy)。
 >
-> Gitee 镜像：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（源码与 Release 同步，GitHub 不可用时自动降级）。
+> Gitee 镜像：[gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy)（源码与 Release 同步；自动更新会测速优选 GitHub 直连 / GitHub 代理与 Gitee 镜像并自动回退）。
 
 > [!TIP]
 > **WorkDaddy QQ 交流群：1140124404** —— 使用答疑、版本更新提醒和问题反馈都可以在群里讨论；Bug 仍然欢迎提交到 GitHub Issue。
@@ -268,7 +268,7 @@ WorkBuddy / CodeBuddy Electron 窗口右下角的机器人按钮 → 弹出面�
 | ------- | ------------------------------------------------------------------------------- |
 | **账号**  | 查看账号数、积分、模型频率限制与预计解封时间、当日签到状态、连续活跃天数、成长任务进度及 Buddy 旅行状态；切换、删除或登录新账号，并加密导入导出账号备份 |
 | **主题**  | WorkBuddy：接管主题并选择六种外观（含跟随系统），管理壁纸、头像和背景；CodeBuddy：主题外观、黑白悬浮机器人设置；自定义面板高度后可恢复默认                          |
-| **会话**  | 按账号和时间筛选会话，批量复制或删除，并设置会话 / 工作空间在切换账号时自动复制                                       |
+| **会话**  | 按账号、时间和大小筛选会话，支持时间倒序平铺、一键归档长期未用会话与批量归档 / 还原，批量同步、导出或删除，并设置会话 / 工作空间在切换账号时自动复制 |
 | **模型**  | 管理当前模型和备选模型，支持备份、复制、编辑、启用、连通测试及批量删除                                             |
 | **增强**  | 配置权限免打扰、异常中断自动续接、会话分支、暂存提示词和快捷短语                                                |
 | **自动化** | 从 GitHub / Gitee 发现并导入任务、让 WorkBuddy 创建任务，管理触发方式与运行日志，以及 JSON / ZIP 导出          |

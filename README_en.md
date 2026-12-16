@@ -15,7 +15,7 @@ CodeBuddy support targets its **Electron client window**; the chat composer runs
 > [!NOTE]
 > This project continues [babygoton/WorkDaddy](https://github.com/babygoton/WorkDaddy). The original repository has been deleted; maintenance, auto-updates, and release packages now live at [Ghost64847/WorkDaddy](https://github.com/Ghost64847/WorkDaddy).
 >
-> Gitee mirror: [gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy) (source and releases are mirrored; updates fall back automatically when GitHub is unavailable).
+> Gitee mirror: [gitee.com/Ghost47/WorkDaddy](https://gitee.com/Ghost47/WorkDaddy) (source and releases are mirrored; updates speed-test GitHub direct, GitHub proxies, and the Gitee mirror and fall back automatically).
 
 > [!TIP]
 > **WorkDaddy QQ group: 1140124404** — community support, release announcements, and quick questions. Bug reports are still welcome as GitHub Issues.
@@ -233,7 +233,7 @@ Click the robot button in the lower-right corner of WorkBuddy or the CodeBuddy E
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | **Accounts**   | View account counts, credits, model rate limits and estimated reset times, daily check-in status, consecutive active days, growth progress, and Buddy travel status; switch, delete, or add accounts; import/export encrypted backups               |
 | **Theme**      | WorkBuddy: manage six themes (including follow system), wallpapers, avatars, blur, and overlays. CodeBuddy: native theme appearance and black or white floating robot settings; restore a custom panel height     |
-| **Sessions**   | Filter by account and date, copy or delete in bulk, and configure automatic session or workspace copying when switching accounts          |
+| **Sessions**   | Filter by account, date, and size; switch to a newest-first flat view; archive long-unused sessions and restore them in bulk; copy, export, or delete in bulk; configure automatic session or workspace copying on account switch |
 | **Models**     | Manage current and alternative models, including backups, copying, editing, enabling, connectivity tests, and bulk deletion               |
 | **Enhance**    | Configure quiet approvals, auto-continue, session branching, prompt stashing, and quick phrases                                                              |
 | **Automation** | Discover and import tasks from public repositories, create and manage tasks, configure event or scheduled triggers, inspect run logs, stop running tasks, and export JSON or ZIP files |

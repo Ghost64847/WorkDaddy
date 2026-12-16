@@ -57,10 +57,11 @@ test('session and account selectors escape every text and attribute sink', () =>
   const sessions = sourceBetween('function renderSessions()', 'function activeAutoCopyCount()');
   assert.equal((sessions.match(/escAttr\(key\)/g) || []).length, 1);
   assert.equal((sessions.match(/escAttr\(uid\)/g) || []).length, 1);
-  // 2 处勾选框 + 同步按钮，均经 escAttr
-  assert.equal((sessions.match(/escAttr\(s\.id\)/g) || []).length, 3);
-  assert.equal((sessions.match(/esc\(title\)/g) || []).length, 2);
-  assert.equal((sessions.match(/esc\(fmtHumanTime\(/g) || []).length, 2);
+  // 统一的行渲染器：勾选框 + 同步按钮均经 escAttr；标题与时间文本均经 esc。
+  assert.equal((sessions.match(/escAttr\(s\.id\)/g) || []).length, 2);
+  assert.equal((sessions.match(/esc\(title\)/g) || []).length, 1);
+  assert.match(sessions, /var metaText = fmtHumanTime\(s\.last_activity_at \|\| s\.updated_at \|\| s\.created_at\)/);
+  assert.match(sessions, /esc\(metaText\)/);
   assert.match(sessions, /title="' \+ escAttr\(groupTitle\)/);
   assert.match(sessions, /escAttr\(accountLabel\)/);
   assert.match(sessions, /esc\(accountLabel\)/);

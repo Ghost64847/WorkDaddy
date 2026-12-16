@@ -488,17 +488,34 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
     return staged.length;
   }
   function remove(id) {removeIndex(id);let count=0;for(const [,relative] of bases(id)){const file=safe(relative);if(fs.existsSync(file)){fs.rmSync(file,{recursive:true});count++;}}return count;}
+  const sizeCache=new Map();
   return {register,collect,tokenOptions,restore,remove,snapshot,publish,commit,deleteSessions,
     sync:{...sync,readSnapshot:snapshot,readSnapshotAsync:async(...args)=>snapshot(...args),
-      readSessionSizes:async(_root,ids)=>{
+      readSessionSizes:async(_root,ids,options={})=>{
+        const cacheMs=Math.max(0,Number(options&&options.cacheMs)||0);
+        const requested=Array.isArray(ids)?Array.from(new Set(ids)):[];
         const result=new Map();
-        for(const id of ids){
-          let total=0,known=false;
-          try {total+=(await fileMarkers(id)).totalBytes;known=true;}
-          catch(_) {}
-          result.set(id,known?total:null);
+        const now=Date.now();
+        const pending=[];
+        if(cacheMs>0){for(const [id,item] of sizeCache){if(!item||item.expiresAt<=now)sizeCache.delete(id);}}
+        for(const id of requested){
+          const cached=cacheMs>0&&sizeCache.get(id);
+          if(cached){result.set(id,cached.size);continue;}
+          pending.push(id);
         }
-        return result;
+        let next=0;
+        await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
+          while(next<pending.length){
+            const id=pending[next++];
+            let total=0,known=false;
+            try {total+=(await fileMarkers(id)).totalBytes;known=true;}
+            catch(_) {}
+            const value=known?total:null;
+            if(cacheMs>0&&known)sizeCache.set(id,{size:value,expiresAt:Date.now()+cacheMs});
+            result.set(id,value);
+          }
+        }));
+        return new Map(requested.map(id=>[id,result.has(id)?result.get(id):null]));
       },
       readSessionFingerprintAsync:async(_root,id)=>(await fileMarkers(id)).fingerprint,
       readSessionQuickFingerprintAsync:async(_root,id)=>(await fileMarkers(id)).fingerprint,

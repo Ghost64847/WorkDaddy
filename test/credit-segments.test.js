@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('../scripts/credit-segments.js');
+const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('../scripts/credit-segments.js');
 const { buildCreditResourceBody } = require('../scripts/credit-resource-queries.js');
 
 test('extracts each expiring account as an independent credit segment', () => {
@@ -184,4 +184,59 @@ test('daemon branches to the enterprise endpoint for enterprise accounts', () =>
   assert.match(daemon, /x-enterprise-id/);
   assert.match(daemon, /x-tenant-id/);
   assert.match(daemon, /parseEnterpriseUsage/);
+});
+
+test('official resource summary excludes packages absent from the summary', async () => {
+  const summary = parseCreditResourceSummary({
+    code: 0,
+    data: {
+      SubscriptionPackageCode: '',
+      SubscriptionPackageName: '体验版',
+      IsPaidUser: false,
+      Packages: [
+        { PackageCode: 'TCACA_code_002_AkiJS3ZHF5', CycleTotalCapacity: '500', CycleRemainCapacity: '120.5' },
+        { PackageCode: 'TCACA_code_039_KRcQj7wUat', CycleTotalCapacity: '15000', CycleRemainCapacity: '0' },
+      ],
+    },
+  });
+  assert.equal(summary.credits, 120.5);
+  assert.deepEqual(Array.from(summary.packageCodes), ['TCACA_code_002_AkiJS3ZHF5', 'TCACA_code_039_KRcQj7wUat']);
+  assert.equal(parseCreditResourceSummary({ code: 0, data: {} }), null);
+
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'daemon.js'), 'utf8');
+  const start = daemon.indexOf('async function fetchResourceSummary');
+  const end = daemon.indexOf('/**\n * 查询企业账号剩余配额', start);
+  assert.ok(start > 0 && end > start);
+  const vm = require('node:vm');
+  const calls = [];
+  let summaryMode = 'ok';
+  const response = (body) => ({ status: 200, ok: true, text: async () => JSON.stringify(body) });
+  const ctx = vm.createContext({
+    PROFILE: { apiHost: 'https://api.test', region: 'cn' },
+    AbortSignal, parseCreditResourceSummary, resolveAccountCreditRemaining, extractCreditSegments, mergeCreditSegments,
+    fetch: async (url) => {
+      calls.push(url);
+      if (url.includes('/billing/meter/get-user-resource-summary')) {
+        if (summaryMode === 'fail') return { status: 404, ok: false, text: async () => '' };
+        return response({ code: 0, data: { Packages: [{ PackageCode: 'applied', CycleTotalCapacity: '100', CycleRemainCapacity: '100' }] } });
+      }
+      return response({
+        code: 0,
+        data: { Response: { Data: { Accounts: [
+          { PackageCode: 'applied', PackageName: 'Applied', CapacityType: 1, CycleCapacitySizePrecise: '100', CycleCapacityRemainPrecise: '100' },
+          { PackageCode: 'trial', PackageName: '体验版资源点包', CapacityType: 1, CycleCapacitySizePrecise: '15000', CycleCapacityRemainPrecise: '15000' },
+        ] } } },
+      });
+    },
+  });
+  vm.runInContext(daemon.slice(start, end), ctx);
+  const preferred = await ctx.fetchResource('token', {}, 'all-resources');
+  assert.equal(preferred.credits, 100);
+  assert.deepEqual(Array.from(preferred.segments, segment => segment.source), ['Applied']);
+  assert.ok(calls.some(url => url === 'https://api.test/billing/meter/get-user-resource-summary'));
+
+  summaryMode = 'fail';
+  const fallback = await ctx.fetchResource('token', {}, 'all-resources');
+  assert.equal(fallback.credits, 15100);
+  assert.deepEqual(Array.from(fallback.segments, segment => segment.source).sort(), ['Applied', '体验版资源点包']);
 });

@@ -567,13 +567,14 @@ function Assert-DaemonStatusIdentity {
     [Parameter(Mandatory = $true)][string]$ExpectedProfile,
     [Parameter(Mandatory = $true)][ValidateScript({ -not [string]::IsNullOrWhiteSpace($_) })][string]$ExpectedVersion,
     [Parameter(Mandatory = $true)][string]$ExpectedDaemonScript,
-    [string]$ExpectedBuildId = ''
+    [string]$ExpectedBuildId = '',
+    [ValidateSet('standard', 'elevated')][string]$ExpectedPrivilege = 'standard'
   )
   $statusPid = 0
   if ($null -eq $Status -or
       (($Status.pid -isnot [int]) -and ($Status.pid -isnot [long])) -or
       [int64]$Status.pid -le 0 -or [int64]$Status.pid -gt [int]::MaxValue -or
-      [string]$Status.privilege -cne 'standard' -or
+      [string]$Status.privilege -cne $ExpectedPrivilege -or
       [string]$Status.profile.id -cne $ExpectedProfile) {
     throw 'daemon 状态身份字段无效'
   }

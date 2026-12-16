@@ -7,11 +7,19 @@ const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const test = require('node:test');
-const { launchWindowsInstaller } = require('../scripts/windows-installer-launch.js');
+const { launchWindowsUpdate } = require('../scripts/windows-update-launch.js');
 const { nativeLaunchFailed, strictPowerShellLines } = require('../scripts/win-launcher.js');
 
 const root = path.join(__dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+
+test('installer extracts the temporary native helper only once', () => {
+  const installer = read('scripts/win/workdaddy.iss');
+  assert.match(installer, /NativeHelperExtracted: Boolean/);
+  assert.match(installer, /function EnsureNativeHelperExtracted\(\): Boolean;[\s\S]*if not NativeHelperExtracted then[\s\S]*ExtractTemporaryFile\('WorkDaddyLauncher\.exe'\);[\s\S]*NativeHelperExtracted := True/);
+  assert.equal((installer.match(/ExtractTemporaryFile\('WorkDaddyLauncher\.exe'\)/g) || []).length, 1);
+  assert.equal((installer.match(/EnsureNativeHelperExtracted\(\);/g) || []).length, 2);
+});
 
 test('Windows native launcher is the packaged user-level entry point', () => {
   const installer = read('scripts/win/workdaddy.iss');
@@ -87,6 +95,7 @@ test('installer keeps default lifecycle standard-only and gates the elevated ses
   const installer = read('scripts/win/workdaddy.iss');
 
   assert.match(installer, /function EnsureWorkBuddyClosed/);
+  assert.match(installer, /function KeepClientRunningDuringUpdate/);
   assert.match(installer, /--check-workbuddy/);
   assert.match(installer, /Caption := '\u91cd\u65b0\u68c0\u6d4b'/);
   assert.match(installer, /Caption := '\u7ed3\u675f\u8fdb\u7a0b'/);
@@ -257,37 +266,34 @@ test('CodeDaddy installer rejects a wrong executable before native process inspe
   assert.match(installer, /if ResultCode = 20 then[\s\S]*所选路径不适用于当前安装包/);
 });
 
-test('Windows update opens the verified Setup visibly and keeps daemon alive', () => {
+test('Windows update runs apply-update.ps1 through the detached wscript helper', () => {
   const daemon = read('scripts/daemon.js');
   const inject = read('scripts/inject.js');
-  const windowsBranchStart = daemon.indexOf('if (IS_WIN) {', daemon.indexOf('function applyUpdate()'));
+  const windowsBranchStart = daemon.indexOf('if (IS_WIN) {', daemon.indexOf('function applyUpdateOnce()'));
   const macBranchStart = daemon.indexOf("const scriptPath = path.join(__dirname, 'apply-update.sh')", windowsBranchStart);
   const windowsBranch = daemon.slice(windowsBranchStart, macBranchStart);
 
-  assert.match(windowsBranch, /launchWindowsInstaller\(srcPackage\)/);
-  assert.match(windowsBranch, /installer-opened/);
-  assert.doesNotMatch(windowsBranch, /apply-update\.ps1|apply-update\.vbs|pending\.json|process\.exit/);
-  assert.doesNotMatch(windowsBranch, /VERYSILENT|SILENT/i);
-  assert.match(inject, /\u6253\u5f00\u5b89\u88c5\u7a0b\u5e8f/);
-  assert.match(inject, /function showWindowsInstallerReady[\s\S]*\u6253\u5f00\u5b89\u88c5\u7a0b\u5e8f/);
-  assert.match(inject, /WBS_PLATFORM === 'win32'[\s\S]*showWindowsInstallerReady/);
+  assert.match(windowsBranch, /launchWindowsUpdate\(/);
+  assert.match(windowsBranch, /resolveApplyUpdateVbs\(/);
+  assert.match(windowsBranch, /script-started/);
+  assert.doesNotMatch(windowsBranch, /launchWindowsInstaller|installer-opened|Stop-WorkBuddyForUpdate/i);
+  assert.match(inject, /st === 'idle' && s\.downloaded[\s\S]*fireApply\(\)/);
+  assert.match(inject, /st === 'installing'[\s\S]*fireApply\(\)/);
+  assert.doesNotMatch(inject, /openWindowsInstallerAfterDownload|showWindowsInstallerReady/);
 });
 
-test('Windows update deduplicates installer launches and keeps the opening button locked', () => {
+test('Windows update deduplicates apply requests and records the helper pid', () => {
   const daemon = read('scripts/daemon.js');
-  const inject = read('scripts/inject.js');
   const applyStart = daemon.indexOf('function applyUpdate()');
   const applyEnd = daemon.indexOf('\n  const scriptPath = path.join(__dirname, \'apply-update.sh\')', applyStart);
   const applyBlock = daemon.slice(applyStart, applyEnd);
   assert.match(applyBlock, /updateApplyPromise/);
-  assert.match(applyBlock, /status === 'installer-opened'/);
-  assert.match(applyBlock, /alreadyOpen: true/);
-  assert.match(inject, /windowsInstallerOpening/);
-  assert.match(inject, /showWindowsInstallerReady\(prog, btn, card, timer, true\)/);
-  assert.match(inject, /安装程序已打开，请到任务栏选择安装窗口/);
+  assert.match(applyBlock, /launchWindowsUpdate\(/);
+  assert.match(applyBlock, /attempt\.scriptPid = child\.pid/);
+  assert.match(applyBlock, /apply-script-spawned/);
 });
 
-test('Windows installer launch uses a visible detached process without shell arguments', async () => {
+test('Windows update helper launches wscript detached with the update arguments', async () => {
   let call = null;
   let unreferenced = false;
   const fakeSpawn = (file, args, options) => {
@@ -298,19 +304,40 @@ test('Windows installer launch uses a visible detached process without shell arg
     queueMicrotask(() => child.emit('spawn'));
     return child;
   };
-  const child = launchWindowsInstaller('C:\\Updates\\WorkDaddy-Setup-9.9.9.exe', fakeSpawn);
+  const options = {
+    vbsPath: 'C:\\Apps\\WorkDaddy\\scripts\\apply-update.vbs',
+    scriptPath: 'C:\\Apps\\WorkDaddy\\scripts\\apply-update.ps1',
+    packagePath: 'C:\\Users\\Gray\\AppData\\Roaming\\WorkDaddy\\update\\WorkDaddy-1.9.1.exe',
+    appDir: 'C:\\Users\\Gray\\AppData\\Local\\Programs\\WorkDaddy',
+    port: 47832,
+    logPath: 'C:\\Users\\Gray\\AppData\\Roaming\\WorkDaddy\\update\\apply.log',
+    attemptId: 'attempt-1',
+    profile: 'workbuddy-cn',
+  };
+  const child = launchWindowsUpdate(options, fakeSpawn);
   await new Promise((resolve, reject) => {
     child.once('spawn', resolve);
     child.once('error', reject);
   });
   child.unref();
   assert.deepEqual(call, {
-    file: 'C:\\Updates\\WorkDaddy-Setup-9.9.9.exe',
-    args: [],
-    options: { detached: true, stdio: 'ignore', windowsHide: false },
+    file: 'wscript.exe',
+    args: [
+      '//nologo',
+      options.vbsPath,
+      options.scriptPath,
+      options.packagePath,
+      options.appDir,
+      '47832',
+      options.logPath,
+      options.attemptId,
+      options.profile,
+    ],
+    options: { detached: true, stdio: 'ignore', windowsHide: true },
   });
   assert.equal(unreferenced, true);
-  assert.throws(() => launchWindowsInstaller('C:\\Updates\\legacy.zip', fakeSpawn), /Setup\.exe/);
+  assert.throws(() => launchWindowsUpdate({ ...options, packagePath: 'C:\\Updates\\legacy.txt' }, fakeSpawn), /Setup\.exe/);
+  assert.throws(() => launchWindowsUpdate({ ...options, profile: 'workbuddy cn' }, fakeSpawn), /profile/);
 });
 
 test('macOS update still uses the existing apply-update shell script', () => {

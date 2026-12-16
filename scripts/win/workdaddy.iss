@@ -96,6 +96,17 @@ var
   DetectedOfficialPath: String;
   SelectedWorkBuddyPath: String;
   SelectedWorkBuddyVersion: String;
+  NativeHelperExtracted: Boolean;
+
+function EnsureNativeHelperExtracted(): Boolean;
+begin
+  if not NativeHelperExtracted then
+  begin
+    ExtractTemporaryFile('WorkDaddyLauncher.exe');
+    NativeHelperExtracted := True;
+  end;
+  Result := True;
+end;
 
 function ShouldReplaceRuntime(): Boolean;
 begin
@@ -103,6 +114,13 @@ begin
   // runtime\node\node.exe 文件锁，跳过替换避免安装中途失败；下次启动时
   // 新版 watchdog 会用验证边界自行接管并替换旧进程。
   Result := not PreserveExistingLifecycle;
+end;
+
+function KeepClientRunningDuringUpdate(): Boolean;
+begin
+  // 仅后台静默更新使用：WorkDaddy 替换自身安装目录不需要退出官方客户端，
+  // 更新完成后新版启动器会复用正在运行的客户端的 CDP 端口并重新注入面板。
+  Result := WizardSilent and (ExpandConstant('{param:KEEPCLIENT|0}') = '1');
 end;
 
 function ShouldAutoLaunch(): Boolean;
@@ -119,7 +137,7 @@ end;
 // or Explorer redispatch: this also works when no original standard user exists.
 function RunDesktopSessionHelper(const Mode: String; var ResultCode: Integer): Boolean;
 begin
-  ExtractTemporaryFile('WorkDaddyLauncher.exe');
+  EnsureNativeHelperExtracted();
   Result := Exec(ExpandConstant('{tmp}\WorkDaddyLauncher.exe'),
     Mode + ' --profile "{#ProfileId}"', ExpandConstant('{tmp}'),
     SW_HIDE, ewWaitUntilTerminated, ResultCode);
@@ -129,7 +147,7 @@ function RunNativeHelper(const Mode: String; var ResultCode: Integer): Boolean;
 var
   Parameters: String;
 begin
-  ExtractTemporaryFile('WorkDaddyLauncher.exe');
+  EnsureNativeHelperExtracted();
   Parameters := Mode + ' --profile "{#ProfileId}"';
   if ElevatedSessionConfirmed then
   begin
@@ -977,10 +995,13 @@ begin
   end;
   if IsAdmin and not ElevatedSessionConfirmed then
     exit;
-  if not EnsureWorkBuddyClosed() then
+  if not KeepClientRunningDuringUpdate then
   begin
-    Result := '无法确认 ' + ClientName + ' 已退出。可能原因是客户端仍有后台进程、进程权限高于当前用户、系统正在退出客户端，或安全软件阻止了进程检测。请手动结束当前客户端后重新运行安装程序。';
-    exit;
+    if not EnsureWorkBuddyClosed() then
+    begin
+      Result := '无法确认 ' + ClientName + ' 已退出。可能原因是客户端仍有后台进程、进程权限高于当前用户、系统正在退出客户端，或安全软件阻止了进程检测。请手动结束当前客户端后重新运行安装程序。';
+      exit;
+    end;
   end;
 
   if not RunNativeHelper(

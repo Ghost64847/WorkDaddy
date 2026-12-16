@@ -2874,7 +2874,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '昨天': 'Yesterday', '分钟': ' min', '小时': ' h', '定位到第': 'Jump to message ', '条用户消息': ' user message', '发送中': 'Sending', '附件': 'Attachment', '疑似未完成': 'Possibly incomplete',
     '已开启': 'Enabled', '已关闭': 'Disabled', '已领取': 'Claimed', '立即领取,今日可领': 'Claim now, available today', '继续执行': 'Continue',
     '下载': 'Download', '安装': 'Install', '校验': 'Verify', '检查': 'Check', '重启': 'Restart', '即将打开安装包…': 'Opening installer…', '安装包已打开': 'Installer opened', '安装失败': 'Install failed', '更新出错': 'Update error', '更新失败': 'Update failed', '检查更新失败': 'Update check failed', '已是最新版本': 'Already up to date',
-    '正在下载…': 'Downloading…', '正在准备更新…': 'Preparing update…', '正在安装新版本…': 'Installing new version…', '正在打开已校验的安装程序…': 'Opening verified installer…', '正在重启…': 'Restarting…', '启动新版本…': 'Launching new version…', '启动较慢，请稍候…': 'Startup is slow, please wait…', '更新服务正在重启…': 'Update service restarting…', '新版本服务在 120 秒内未恢复，请检查后重试': 'New version service not recovered within 120s; please check and retry', '更新长时间无进展，请重试': 'Update stalled for too long; please retry', '新版本服务在 120 秒内未恢复': 'New version service not recovered within 120s', '下载完成，准备安装…': 'Download complete, preparing to install…', '写入新文件…': 'Writing new file…', '已升级到 v': 'Upgraded to v', '已发现': 'Found', '网络暂时失败，正在重试…': 'Network hiccup, retrying…', '已是最新版本': 'Already up to date',
+    '正在下载…': 'Downloading…', '正在准备更新…': 'Preparing update…', '正在安装新版本…': 'Installing new version…', '正在打开已校验的安装程序…': 'Opening verified installer…', '正在重启…': 'Restarting…', '启动新版本…': 'Launching new version…', '启动较慢，请稍候…': 'Startup is slow, please wait…', '更新服务正在重启…': 'Update service restarting…', '新版本服务在 240 秒内未恢复，请检查后重试': 'New version service not recovered within 240s; please check and retry', '更新长时间无进展，请重试': 'Update stalled for too long; please retry', '新版本服务在 240 秒内未恢复': 'New version service not recovered within 240s', '下载完成，准备安装…': 'Download complete, preparing to install…', '写入新文件…': 'Writing new file…', '已升级到 v': 'Upgraded to v', '已发现': 'Found', '网络暂时失败，正在重试…': 'Network hiccup, retrying…', '已是最新版本': 'Already up to date',
     '上传图片失败': 'Image upload failed', '图片读取失败': 'Could not read image', '图片处理失败:': 'Image processing failed:', '生成皮肤失败:': 'Could not generate skin:', '替换背景图失败': 'Could not replace wallpaper', '替换背景图失败:': 'Could not replace wallpaper:', '已用图片生成皮肤并应用': 'Generated and applied a skin from the image', '我的图片皮肤': 'My image skin', '显示或隐藏 API Key': 'Show or hide API key',
     '打开面板失败:': 'Could not open panel:', '无法连接本地服务:': 'Cannot connect to local service:', '退出失败:': 'Could not log out:', '登录失败，请关闭后重试': 'Login failed, please close and retry', '登录方式': 'Login method', '请求超时': 'Request timed out', '超时': 'Timeout',
     '开启「弹窗自动点允许」？': 'Enable “auto-allow dialogs”?', '开启「系统级工具放行」？': 'Enable “system-wide tool allow”?', '开启后，AI 可直接读写工作区外的任意文件，不再逐次询问。': 'When enabled, the AI can read and write any file outside the workspace without asking each time.', '风险：误改文件时不会提醒。': 'Risk: accidental edits will not trigger warnings.', '开启后 npm、git、curl、python3 等常用命令直接本地执行，不再先进沙箱': 'When enabled, common commands like npm, git, curl, and python3 run directly without the sandbox first', '开启后仅阻止系统睡眠，显示器可黑屏省电': 'When enabled, only system sleep is blocked; the display can still turn off to save power', '开启，移入回收站': 'Enable and move to Trash', '关闭（指令块已移除）': 'Off (custom prompt block removed)', '开启（指令块已写入 app-config.customPrompt）': 'On (custom prompt block written to app-config.customPrompt)', '允许完全访问': 'Allow full access', '环境变量': 'Environment variable', '命令行参数': 'Command-line arguments', '隐藏工具已呼出': 'Hidden tools revealed',
@@ -13267,8 +13267,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return text;
     }
 
-    // 点击「立即更新」：后台下载并校验。Windows 下载完成后由用户明确打开
-    // 可见 Setup.exe；macOS 继续沿用原有自动安装与重启流程。
+    // 点击「立即更新」：后台下载并校验，随后由独立更新脚本替换并重启 daemon；
+    // Windows 与 macOS 使用同一套自动重启等待流程，不再打开可见安装向导或要求退出客户端。
     function startUpdate() {
       var btn = aboutPane.querySelector('#wbs-update-btn');
       var prog = aboutPane.querySelector('#wbs-update-progress');
@@ -13288,70 +13288,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
-    var windowsInstallerOpening = false;
-    function openWindowsInstaller(prog, btn) {
-      if (!btn || windowsInstallerOpening) return;
-      windowsInstallerOpening = true;
-      btn.disabled = true;
-      btn.textContent = '正在打开…';
-      appendUpdateLog(prog, '正在打开已校验的安装程序…');
-      api('/api/update-apply', { method: 'POST' }).then(function (result) {
-        if (!result || !result.ok || !result.opened) {
-          var rejected = new Error(formatUpdateFailure(result, '无法打开安装程序'));
-          rejected.payload = result;
-          throw rejected;
-        }
-        btn.textContent = '安装程序已打开';
-        appendUpdateLog(prog, '安装程序已打开，请到任务栏选择安装窗口；按提示退出 WorkBuddy 后完成安装。');
-      }).catch(function (error) {
-        windowsInstallerOpening = false;
-        btn.disabled = false;
-        btn.textContent = '打开安装程序';
-        var failure = formatUpdateFailure(error, '无法打开安装程序');
-        appendUpdateLog(prog, failure);
-        try { toast(failure, true, root); } catch (_) {}
-      });
-    }
-
-    function showWindowsInstallerReady(prog, btn, card, timer, keepDisabled) {
-      if (timer) clearInterval(timer);
-      appendUpdateLog(prog, '即将打开安装包…');
-      var bar = card ? card.querySelector('#wbs-update-bar') : null;
-      var barFill = bar ? bar.querySelector('#wbs-update-bar-fill') : null;
-      if (bar) bar.style.display = '';
-      if (barFill) barFill.style.width = '100%';
-      if (btn) {
-        btn.disabled = !!keepDisabled;
-        btn.textContent = '打开安装程序';
-        btn.onclick = keepDisabled ? null : function () { openWindowsInstaller(prog, btn); };
-      }
-    }
-
-    function openWindowsInstallerAfterDownload(prog, btn, card, timer, resolve, reject) {
-      if (windowsInstallerOpening) return;
-      windowsInstallerOpening = true;
-      showWindowsInstallerReady(prog, btn, card, timer, true);
-      api('/api/update-apply', { method: 'POST' }).then(function (result) {
-        if (!result || !result.ok || !result.opened) {
-          var rejected = new Error(formatUpdateFailure(result, '无法打开安装程序'));
-          rejected.payload = result;
-          throw rejected;
-        }
-        if (btn) {
-          btn.disabled = true;
-          btn.textContent = '安装包已打开';
-          btn.onclick = null;
-        }
-        resolve(true);
-      }).catch(function (error) {
-        windowsInstallerOpening = false;
-        var failure = formatUpdateFailure(error, '无法打开安装程序');
-        appendUpdateLog(prog, failure);
-        try { toast(failure, true, root); } catch (_) {}
-        reject(error);
-      });
-    }
-
     // 轮询 /api/update-status 直到下载完成 → 触发 apply → daemon 自我退出进入「重启等待」。
     // 重启期间 /api/update-status 会连接失败（daemon 已退出换文件）——这属于"正常重启"而非失败，
     // 继续重试直到新 daemon 起来并报告新版本号，才算完成。全程用分阶段文案反馈，不再一句「即将重启」了事。
@@ -13365,7 +13301,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       { t: 26000, pct: 95, text: '即将完成…' },
     ];
     var UPDATE_POLL_STALL_MS = 45000;
-    var UPDATE_REBOOT_TIMEOUT_MS = 120000;
+    var UPDATE_REBOOT_TIMEOUT_MS = 240000;
     function pollUpdateProgress(prog, btn, card) {
       return new Promise(function (resolve, reject) {
         var rounds = 0;
@@ -13406,7 +13342,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             if (rebooting) {
               rebootElapsed = Math.max(0, Date.now() - rebootStartedAt);
               // 安装脚本失败回滚到旧版本时，新启动的 daemon 会恢复错误状态；
-              // 不能把它当成“仍在重启”而一直等到 120 秒超时。
+              // 不能把它当成“仍在重启”而一直等到 240 秒超时。
               if (s.status === 'error') {
                 clearInterval(timer);
                 var rebootError = new Error(formatUpdateFailure(s, '更新失败'));
@@ -13416,7 +13352,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               }
               if (rebootElapsed > UPDATE_REBOOT_TIMEOUT_MS) {
                 clearInterval(timer);
-                var timeoutError = new Error('新版本服务在 120 秒内未恢复，请检查后重试');
+                var timeoutError = new Error('新版本服务在 240 秒内未恢复，请检查后重试');
                 timeoutError.payload = lastStatus || {};
                 reject(timeoutError);
                 return;
@@ -13457,30 +13393,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               }
               appendUpdateLog(prog, (s.message || '正在下载…') + (s.progress ? ' ' + s.progress + '%' : '') + transfer);
             } else if (st === 'installing') {
-              // Windows 安装由用户打开的 Setup.exe 接管；兼容旧 daemon 的残留
-              // installing 状态时也必须停在安装包入口，不能再次触发自动重启流程。
-              if (WBS_PLATFORM === 'win32') {
-                if (s.downloaded) {
-                  showWindowsInstallerReady(prog, btn, card, timer);
-                  resolve(true);
-                }
-              } else {
-                appendUpdateLog(prog, '正在安装新版本…');
-                if (btn) btn.textContent = '安装中…';
-                fireApply();
-              }
+              appendUpdateLog(prog, '正在安装新版本…');
+              if (btn) btn.textContent = '安装中…';
+              fireApply();
             } else if (st === 'error') {
               clearInterval(timer);
               var statusError = new Error(formatUpdateFailure(s, '更新出错'));
               statusError.payload = s;
               reject(statusError);
             } else if (st === 'idle' && s.downloaded) {
-              if (WBS_PLATFORM === 'win32') {
-                openWindowsInstallerAfterDownload(prog, btn, card, timer, resolve, reject);
-              } else {
-                appendUpdateLog(prog, '下载完成，准备安装…');
-                fireApply();
-              }
+              appendUpdateLog(prog, '下载完成，准备安装…');
+              fireApply();
             } else if (st === 'idle' && s.hasUpdate) {
               if (s.error) {
                 clearInterval(timer);
@@ -13496,7 +13419,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               rebootElapsed = Math.max(0, Date.now() - rebootStartedAt);
               if (rebootElapsed > UPDATE_REBOOT_TIMEOUT_MS) {
                 clearInterval(timer);
-                var rebootTimeout = new Error('新版本服务在 120 秒内未恢复，请检查后重试');
+                var rebootTimeout = new Error('新版本服务在 240 秒内未恢复，请检查后重试');
                 rebootTimeout.payload = lastStatus || {};
                 reject(rebootTimeout);
                 return;

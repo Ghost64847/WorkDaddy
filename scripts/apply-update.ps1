@@ -29,6 +29,7 @@ if ([string]::IsNullOrWhiteSpace($Profile) -or $Profile -eq '__WBS_DEFAULT_PROFI
 if ($Profile -notin @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')) { throw 'Unknown client profile' }
 $productName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy AI'; 'codebuddy-cn'='CodeDaddy CN'; 'codebuddy-intl'='CodeDaddy'})[$Profile]
 if ([string]::IsNullOrWhiteSpace($AppDir)) { $AppDir = Join-Path $env:LOCALAPPDATA (Join-Path 'Programs' $productName) }
+$AppDir = [IO.Path]::GetFullPath($AppDir).TrimEnd('\')
 if (-not (Test-SameWindowsPath -Left $PSScriptRoot -Right (Join-Path $AppDir 'scripts'))) {
   throw '更新脚本位置与目标安装目录不一致，拒绝替换'
 }
@@ -65,31 +66,36 @@ function Stop-WatchdogAndPort {
     -ExpectedDaemonScript (Join-Path $AppDir 'scripts\daemon.js')
 }
 
-function Stop-WorkBuddyForUpdate {
-  $processName = (@{'workbuddy-cn'='WorkBuddy.exe'; 'workbuddy-ai'='WorkBuddyAI.exe'; 'codebuddy-cn'='CodeBuddy CN.exe'; 'codebuddy-intl'='CodeBuddy.exe'})[$Profile]
-  $stopped = Stop-VerifiedWorkBuddyProcesses -ProcessName $processName
-  if ($stopped -gt 0) { Write-ApplyLog "已停止 $processName 进程数=$stopped，释放安装目录文件锁" }
+function Start-InstalledLauncher {
+  param([Parameter(Mandatory = $true)][string]$Directory)
+  $nativeLauncher = Join-Path $Directory 'WorkDaddyLauncher.exe'
+  $scriptsDir = Join-Path $Directory 'scripts'
+  $legacyLauncher = Join-Path $scriptsDir 'launcher.cmd'
+  $legacyLauncherVbs = Join-Path $scriptsDir 'launcher-hidden.vbs'
+  if (Test-Path -LiteralPath $nativeLauncher -PathType Leaf) {
+    return Start-Process -FilePath $nativeLauncher -WorkingDirectory $Directory -PassThru -ErrorAction Stop
+  }
+  if (Test-Path -LiteralPath $legacyLauncherVbs) {
+    return Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('//nologo "' + $legacyLauncherVbs + '"') -WorkingDirectory $scriptsDir -PassThru -ErrorAction Stop
+  }
+  if (Test-Path -LiteralPath $legacyLauncher -PathType Leaf) {
+    return Start-Process -FilePath $legacyLauncher -WorkingDirectory $scriptsDir -PassThru -ErrorAction Stop
+  }
+  throw "安装目录缺少可用的启动器: $Directory"
 }
 
 function Rollback-App {
   param([string]$OldDir, [string]$TargetDir)
   Write-ApplyLog "开始回滚旧版本"
   Stop-WatchdogAndPort
-  Stop-WorkBuddyForUpdate
   try { if (Test-Path -LiteralPath $TargetDir) { Remove-Item -LiteralPath $TargetDir -Recurse -Force -ErrorAction SilentlyContinue } } catch {}
   if (Test-Path -LiteralPath $OldDir) {
     try { Move-Item -LiteralPath $OldDir -Destination $TargetDir -Force -ErrorAction Stop } catch {
       Write-ApplyLog "回滚失败: $($_.Exception.Message)"
     }
   }
-  $oldLauncher = Join-Path $TargetDir 'scripts\launcher.cmd'
-  $oldLauncherVbs = Join-Path $TargetDir 'scripts\launcher-hidden.vbs'
   try {
-    if (Test-Path -LiteralPath $oldLauncherVbs) {
-      Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('//nologo "' + $oldLauncherVbs + '"') -WorkingDirectory (Split-Path $oldLauncher) -ErrorAction Stop | Out-Null
-    } elseif (Test-Path -LiteralPath $oldLauncher) {
-      Start-Process -FilePath $oldLauncher -WorkingDirectory (Split-Path $oldLauncher) -ErrorAction Stop | Out-Null
-    }
+    Start-InstalledLauncher -Directory $TargetDir | Out-Null
   } catch {
     Write-ApplyLog "回滚后启动旧 launcher 失败: $($_.Exception.Message)"
   }
@@ -105,7 +111,6 @@ try {
   if (-not (Test-Path -LiteralPath $SrcPackage -PathType Leaf)) { throw "更新包不存在: $SrcPackage" }
   $isSetupPackage = ([IO.Path]::GetExtension($SrcPackage) -ieq '.exe')
   Stop-WatchdogAndPort
-  Stop-WorkBuddyForUpdate
   $lifecycleValidated = $true
 
   foreach ($launcherPath in @((Join-Path $AppDir 'scripts\launcher.cmd'), (Join-Path $oldDir 'scripts\launcher.cmd'))) {
@@ -118,7 +123,11 @@ try {
   if ($isSetupPackage) {
     if ([string]::IsNullOrWhiteSpace($packageVersion)) { throw "安装器文件名缺少版本号: $packageName" }
     Write-ApplyLog "artifact inspect setup=$packageName packageVersion=$packageVersion"
-    $installer = Start-Process -FilePath $SrcPackage -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -WorkingDirectory (Split-Path $SrcPackage) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
+    # 静默更新模式：不要求退出官方客户端，只停止 WorkDaddy 自身生命周期；
+    # WorkBuddy/CodeBuddy 保持运行，安装完成后由新版启动器复用其 CDP 端口重新注入。
+    $setupLog = Join-Path $LogDir 'setup.log'
+    $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /KEEPCLIENT=1 /DIR="' + $AppDir + '" /LOG="' + $setupLog + '"'
+    $installer = Start-Process -FilePath $SrcPackage -ArgumentList $installArgs -WorkingDirectory (Split-Path $SrcPackage) -Wait -PassThru -WindowStyle Hidden -ErrorAction Stop
     Write-ApplyLog "Setup.exe 已退出 code=$($installer.ExitCode)"
     if ($installer.ExitCode -ne 0) { throw "Setup.exe 安装失败 (code=$($installer.ExitCode))" }
     $sourceDaemonVersion = $packageVersion
@@ -162,16 +171,11 @@ try {
   if ($rc -ge 8) { throw "robocopy 复制失败 (code=$rc)" }
   }
 
-  $launcher = Join-Path $AppDir 'scripts\launcher.cmd'
-  $launcherVbs = Join-Path $AppDir 'scripts\launcher-hidden.vbs'
-  if (Test-Path -LiteralPath $launcherVbs) {
-    $started = Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList ('//nologo "' + $launcherVbs + '"') -WorkingDirectory (Split-Path $launcher) -PassThru -ErrorAction Stop
-  } else {
-    $started = Start-Process -FilePath $launcher -WorkingDirectory (Split-Path $launcher) -PassThru -ErrorAction Stop
-  }
+  $started = Start-InstalledLauncher -Directory $AppDir
   Write-ApplyLog "已启动新版 launcher pid=$($started.Id)，等待 daemon"
+  $expectedPrivilege = if ($isElevated) { 'elevated' } else { 'standard' }
   $ready = $false
-  for ($i = 0; $i -lt 60; $i++) {
+  for ($i = 0; $i -lt 120; $i++) {
     try {
       $status = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/api/status" -f $Port) -Method Get -TimeoutSec 2
       [void](Assert-DaemonStatusIdentity `
@@ -180,12 +184,13 @@ try {
         -ExpectedProfile $Profile `
         -ExpectedVersion $sourceDaemonVersion `
         -ExpectedDaemonScript (Join-Path $AppDir 'scripts\daemon.js') `
-        -ExpectedBuildId $sourceBuildId)
+        -ExpectedBuildId $sourceBuildId `
+        -ExpectedPrivilege $expectedPrivilege)
       if ($status.version) { $ready = $true; Write-ApplyLog "新版 daemon 已就绪 version=$($status.version)"; break }
     } catch {}
     Start-Sleep -Seconds 1
   }
-  if (-not $ready) { throw '新版 daemon 在 60 秒内未就绪' }
+  if (-not $ready) { throw '新版 daemon 在 120 秒内未就绪' }
   $runningVersion = [string]$status.version
   Write-ApplyLog "running daemon version=$runningVersion expected=$sourceDaemonVersion"
   if ($runningVersion -ne $sourceDaemonVersion) {

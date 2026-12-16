@@ -11,11 +11,12 @@ const repoRoot = path.resolve(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(repoRoot, 'scripts', name), 'utf8').replace(/\r\n/g, '\n');
 const lib = require(path.join(repoRoot, 'scripts', 'lib.js'));
 
-test('Windows updater launches the installed scripts launcher', () => {
+test('Windows updater starts the installed native launcher after replacement', () => {
   const script = read('apply-update.ps1');
-  assert.match(script, /Join-Path\s+\$AppDir\s+'scripts\\launcher\.cmd'/);
-  assert.match(script, /Join-Path\s+\$AppDir\s+'scripts\\launcher-hidden\.vbs'/);
-  assert.match(script, /Start-Process[\s\S]*-ErrorAction Stop/);
+  assert.match(script, /function Start-InstalledLauncher/);
+  assert.match(script, /Join-Path\s+\$Directory\s+'WorkDaddyLauncher\.exe'/);
+  assert.match(script, /Start-Process\s+-FilePath\s+\$nativeLauncher[\s\S]*-PassThru/);
+  assert.match(script, /Start-InstalledLauncher\s+-Directory\s+\$AppDir/);
   assert.match(script, /Invoke-RestMethod[\s\S]*\/api\/status/);
 });
 
@@ -44,16 +45,17 @@ test('theme apply retries CDP evaluation and persists the selection only after s
   assert.ok(route.indexOf("fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json')") > route.indexOf('.then((info)'), 'failed theme must not be persisted');
 });
 
-test('Windows updater opens the verified Setup directly without a script bridge', () => {
+test('Windows updater runs the background helper without opening a visible installer', () => {
   const daemon = read('daemon.js');
   const build = fs.readFileSync(path.join(repoRoot, 'scripts', 'build-win-zip.sh'), 'utf8');
-  const branchStart = daemon.indexOf('if (IS_WIN) {', daemon.indexOf('function applyUpdate()'));
+  const branchStart = daemon.indexOf('if (IS_WIN) {', daemon.indexOf('function applyUpdateOnce()'));
   const branchEnd = daemon.indexOf("const scriptPath = path.join(__dirname, 'apply-update.sh')", branchStart);
   const branch = daemon.slice(branchStart, branchEnd);
   assert.match(build, /WorkDaddyLauncher\.exe/);
-  assert.match(branch, /launchWindowsInstaller\(srcPackage\)/);
-  assert.match(branch, /installer-opened/);
-  assert.doesNotMatch(branch, /apply-update\.vbs|wscript|pending\.json/);
+  assert.match(branch, /launchWindowsUpdate\(/);
+  assert.match(branch, /resolveApplyUpdateVbs/);
+  assert.match(branch, /script-started/);
+  assert.doesNotMatch(branch, /launchWindowsInstaller|installer-opened|VERYSILENT/i);
 });
 
 test('update status exposes the running daemon version so reboot polling can finish', () => {
@@ -115,15 +117,18 @@ test('Windows install and update release a locked launcher before replacing it',
   assert.ok(update.indexOf('Release-VerifiedLauncherLock') < update.indexOf('Move-Item -LiteralPath $AppDir'), 'update must release launcher before moving the old app');
 });
 
-test('Windows updater stops the verified WorkBuddy process before replacing its installation directory', () => {
+test('Windows updater keeps the running client and lets silent Setup skip the close-client gate', () => {
   const update = read('apply-update.ps1');
+  const installer = fs.readFileSync(path.join(repoRoot, 'scripts', 'win', 'workdaddy.iss'), 'utf8');
   const boundary = read('windows-process-boundary.ps1');
   assert.match(boundary, /function Stop-VerifiedWorkBuddyProcesses/);
   assert.match(boundary, /WorkBuddyAI\)\\\.exe/);
   assert.match(boundary, /多个 WorkBuddy 安装正在运行/);
-  assert.match(update, /function Stop-WorkBuddyForUpdate/);
-  assert.ok(update.indexOf('Stop-WorkBuddyForUpdate') < update.indexOf('Move-Item -LiteralPath $AppDir'), 'update must stop WorkBuddy before moving the app directory');
-  assert.match(update, /Stop-WorkBuddyForUpdate\b/);
+  assert.doesNotMatch(update, /Stop-WorkBuddyForUpdate|Stop-VerifiedWorkBuddyProcesses/);
+  assert.match(update, /\/KEEPCLIENT=1/);
+  assert.match(installer, /function KeepClientRunningDuringUpdate/);
+  assert.match(installer, /WizardSilent and \(ExpandConstant\('\{param:KEEPCLIENT\|0\}'\) = '1'\)/);
+  assert.match(installer, /if not KeepClientRunningDuringUpdate then[\s\S]*EnsureWorkBuddyClosed/);
 });
 
 test('macOS updater stops the daemon before waiting for the API port', () => {
@@ -150,7 +155,7 @@ test('updaters fail loudly and leave a durable attempt trail', () => {
   assert.match(mac, /等待 daemon 端口恢复/);
   assert.match(win, /\$ErrorActionPreference = 'Stop'/);
   assert.match(win, /Rollback-App/);
-  assert.match(win, /新版 daemon 在 60 秒内未就绪/);
+  assert.match(win, /新版 daemon 在 120 秒内未就绪/);
 });
 
 test('account switching refreshes WorkBuddy after replacing auth without restarting it', () => {
@@ -1197,17 +1202,22 @@ test('update card keeps the action button stable beside short progress text', ()
   assert.doesNotMatch(script, /也可双击桌面 .* 图标手动启动/);
 });
 
-test('Windows updater stops at the installer prompt after download', () => {
+test('Windows updater auto-applies and waits for restart like macOS', () => {
   const script = read('inject.js');
   assert.match(script, /var WBS_PLATFORM = __WBS_PLATFORM__/);
   assert.doesNotMatch(script, /var WBS_PLATFORM = '__WBS_PLATFORM__'/);
   const injectedWindows = script.replace(/__WBS_PLATFORM__/g, JSON.stringify('win32'));
   assert.match(injectedWindows, /var WBS_PLATFORM = "win32";/);
-  assert.match(script, /function showWindowsInstallerReady\(prog, btn, card, timer(?:, keepDisabled)?\)/);
-  assert.match(script, /function openWindowsInstallerAfterDownload\(prog, btn, card, timer, resolve, reject\)/);
-  assert.match(script, /appendUpdateLog\(prog, '即将打开安装包…'\)/);
-  assert.match(script, /if \(WBS_PLATFORM === 'win32'\) \{[\s\S]*openWindowsInstallerAfterDownload\(prog, btn, card, timer, resolve, reject\);/);
-  assert.doesNotMatch(script, /下载和校验完成，可以打开安装程序。/);
+  assert.doesNotMatch(script, /windowsInstallerOpening|function openWindowsInstaller|function showWindowsInstallerReady|function openWindowsInstallerAfterDownload/);
+  assert.doesNotMatch(script, /appendUpdateLog\(prog, '安装程序已打开/);
+  const pollStart = script.indexOf('function pollUpdateProgress');
+  const pollEnd = script.indexOf('function syncWallpaperCardVisibility', pollStart);
+  assert.ok(pollStart >= 0 && pollEnd > pollStart);
+  const poll = script.slice(pollStart, pollEnd);
+  assert.match(poll, /st === 'idle' && s\.downloaded[\s\S]*fireApply\(\)/);
+  assert.match(poll, /st === 'installing'[\s\S]*fireApply\(\)/);
+  assert.doesNotMatch(poll, /WBS_PLATFORM === 'win32'/);
+  assert.match(poll, /enterRebootWait\(\)/);
 });
 
 test('update notes keep the full release text inside the panel scroll area', () => {
@@ -1343,6 +1353,29 @@ test('updaters reject an artifact whose internal daemon version disagrees with i
   assert.match(win, /artifact inspect package=/);
   assert.match(win, /更新包内部 daemon 版本/);
   assert.match(win, /新版 daemon 实际版本/);
+});
+
+test('Windows update helper is profile-agnostic and never terminates the official client', () => {
+  const update = read('apply-update.ps1');
+  const daemon = read('daemon.js');
+  const installer = fs.readFileSync(path.join(repoRoot, 'scripts', 'win', 'workdaddy.iss'), 'utf8');
+  assert.doesNotMatch(update, /taskkill|Stop-Process|Stop-VerifiedWorkBuddyProcesses|WorkBuddy\.exe|CodeBuddy CN\.exe|CodeBuddy\.exe/);
+  assert.match(update, /\$Profile -notin @\('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'\)/);
+  const branchStart = daemon.indexOf('if (IS_WIN) {', daemon.indexOf('function applyUpdateOnce()'));
+  const branch = daemon.slice(branchStart, daemon.indexOf("const scriptPath = path.join(__dirname, 'apply-update.sh')", branchStart));
+  assert.match(branch, /profile: PROFILE\.id/);
+  assert.match(installer, /if not KeepClientRunningDuringUpdate then\s+begin\s+if not EnsureWorkBuddyClosed\(\) then/);
+  assert.doesNotMatch(installer.slice(installer.indexOf('function KeepClientRunningDuringUpdate'), installer.indexOf('\nfunction ', installer.indexOf('function KeepClientRunningDuringUpdate') + 1)), /ProfileId|WorkBuddy/);
+});
+
+test('Windows update verifies the real daemon privilege after restart without touching the client', () => {
+  const update = read('apply-update.ps1');
+  const boundary = read('windows-process-boundary.ps1');
+  assert.match(boundary, /\[ValidateSet\('standard', 'elevated'\)\]\[string\]\$ExpectedPrivilege = 'standard'/);
+  assert.match(boundary, /\[string\]\$Status\.privilege -cne \$ExpectedPrivilege/);
+  assert.match(update, /\$expectedPrivilege = if \(\$isElevated\) \{ 'elevated' \} else \{ 'standard' \}/);
+  assert.match(update, /-ExpectedPrivilege \$expectedPrivilege/);
+  assert.match(update, /Start-InstalledLauncher -Directory \$AppDir/);
 });
 
 test('Windows update runtime must match the packaged daemon version even without a semver ZIP name', () => {
@@ -1698,7 +1731,7 @@ test('auto-update guards every failure path with timeouts, recoverable state and
   assert.match(daemon, /updateDebug\('download-retry'/);
   assert.match(daemon, /downloadUpdateInternal\(redirectDepth \+ 1, nextUrl\)/);
   assert.doesNotMatch(daemon, /updateState\.dmgUrl = res\.headers\.location/);
-  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 120000/);
+  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 240000/);
 });
 test('download/apply failures reset the visible update state instead of sticking in progress', () => {
   const daemon = read('daemon.js');
@@ -1709,15 +1742,14 @@ test('download/apply failures reset the visible update state instead of sticking
   assert.match(daemon, /function setUpdateError\(error, message\)/);
   assert.match(daemon, /function setUpdateError\(error, message\)[\s\S]*updateState\.status = 'error';/);
   assert.match(daemon, /setUpdateError\(e, '下载安装包失败'\)/);
-  assert.match(daemon, /updateDebug\('installer-state-reset'/);
-  assert.match(daemon, /updateDebug\('installer-exited'/);
-  assert.match(daemon, /installerOpenedAt/);
+  assert.match(daemon, /updateDebug\('apply-script-spawned'/);
+  assert.match(daemon, /updateDebug\('apply-helper-exit'/);
   assert.match(daemon, /更新脚本退出码/);
   assert.match(daemon, /checked = validateUpdateArtifact\(tempTarget, expectSha\);\s*\} catch \(error\)/);
   assert.match(inject, /var UPDATE_POLL_STALL_MS = 45000/);
-  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 120000/);
+  assert.match(inject, /var UPDATE_REBOOT_TIMEOUT_MS = 240000/);
   assert.match(inject, /if \(pollErrors < 3\) return;/);
-  assert.match(inject, /if \(s\.status === 'error'\) \{[\s\S]*新版本服务在 120 秒内未恢复/);
+  assert.match(inject, /if \(s\.status === 'error'\) \{[\s\S]*新版本服务在 240 秒内未恢复/);
   assert.doesNotMatch(inject, /if \(!rebooting && rounds > 2\) \{ appendUpdateLog\(prog, '更新服务正在重启…'\); enterRebootWait\(\); return; \}/);
 });
 

@@ -217,8 +217,8 @@ test('all built-in task names, descriptions and feedback have full English trans
   for (const filename of fs.readdirSync(directory).filter(f => f.endsWith('.json'))) inspect(JSON.parse(fs.readFileSync(path.join(directory, filename), 'utf8')));
 });
 
-test('previously installed fixed-prompt task descriptions also switch to English', () => {
-  const original = '依次切换所有账号，等待当前会话输入框出现后发送 1+1=，等待回复完成，最后恢复开始时的账号。';
+test('keep-alive task description switches to English without residue', () => {
+  const original = '默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号通过独立云端会话完成活跃探测，不切换当前账号、不修改登录态；客户端加载或打开面板时补跑当天漏掉的一次。';
   assert.doesNotMatch(buildTranslator()(original, 'en'), /[\u4e00-\u9fff]/);
   assert.equal(buildTranslator()(original, 'zh'), original);
 });

@@ -515,6 +515,89 @@ function scanTokenStatsCached(root, options = {}) {
     cacheReady, cacheGeneratedAt: hadValidCache ? cache.generatedAt : now };
 }
 
+function allJsonlFiles(root, maxFiles = 5000) {
+  const out = [];
+  function walk(dir) {
+    if (out.length >= maxFiles) return;
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries) {
+      if (out.length >= maxFiles) return;
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && entry.name.endsWith('.jsonl')) out.push(full);
+    }
+  }
+  const projects = path.join(root, 'projects');
+  walk(fs.existsSync(projects) ? projects : root);
+  return out;
+}
+
+function subagentParent(relativePath) {
+  const rel = String(relativePath || '').split(path.sep).join('/');
+  const match = /^projects\/[^/]+\/([^/]+)\/subagents\/[^/]+\.jsonl$/.exec(rel);
+  return match ? match[1] : '';
+}
+
+// 任意毫秒时间窗的模型维度 token 消耗：额度反推按「触发限额前 24 小时」和
+// 本账号周期窗口精确取区间（含缓存未命中输入 + 输出 + 缓存写入，计入子智能体）。
+function scanTokenWindow(root, options = {}) {
+  const from = Number(options.from);
+  const to = Number(options.to);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    return { models: [], total: 0, totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 } };
+  }
+  const now = Number(options.now) || Date.now();
+  const files = Array.isArray(options.files) ? options.files : allJsonlFiles(root, options.maxFiles || 5000);
+  const parsed = parseRecords(root, {
+    ...options,
+    now,
+    lowerBound: 0,
+    upperBound: Number.MAX_SAFE_INTEGER,
+    files,
+    sourceSession: (file) => subagentParent(path.relative(root, file)) || path.posix.basename(String(file || '').split(path.sep).join('/'), '.jsonl'),
+  });
+  for (const entry of parsed.records) {
+    const parent = subagentParent(entry.file);
+    if (parent) {
+      entry.sourceSession = parent;
+      entry.account = '';
+    }
+  }
+  const deduped = distinctRecords(parsed.records, options)
+    .filter((record) => record.timestamp >= from && record.timestamp < to);
+  const accountFilter = String(options.account || '').trim();
+  const byModel = new Map();
+  const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 };
+  for (const record of deduped) {
+    if (accountFilter && record.account !== accountFilter) continue;
+    const total = tokenTotal(record.input, record.output, record.cacheWrite);
+    if (!(total > 0)) continue;
+    totals.input += Number(record.input) || 0;
+    totals.output += Number(record.output) || 0;
+    totals.cacheRead += Number(record.cacheRead) || 0;
+    totals.cacheWrite += Number(record.cacheWrite) || 0;
+    totals.total += total;
+    totals.calls += 1;
+    const model = String(record.model || '');
+    if (!model) continue;
+    const row = byModel.get(model) || { model, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 };
+    row.input += Number(record.input) || 0;
+    row.output += Number(record.output) || 0;
+    row.cacheRead += Number(record.cacheRead) || 0;
+    row.cacheWrite += Number(record.cacheWrite) || 0;
+    row.total += total;
+    row.calls += 1;
+    byModel.set(model, row);
+  }
+  return {
+    models: Array.from(byModel.values()).sort((a, b) => b.total - a.total),
+    total: totals.total,
+    totals,
+  };
+}
+
 function scanTokenStats(root, options = {}) {
   const now = Number(options.now) || Date.now();
   const bounds = dateBounds(now, options);
@@ -524,4 +607,4 @@ function scanTokenStats(root, options = {}) {
   return { ...stats, files: parsed.files, parsedLines: parsed.parsedLines, parseErrors: parsed.parseErrors };
 }
 
-module.exports = { tokenStatsCacheReady, scanTokenStats, scanTokenStatsCached, findUsage, walkJsonl, scanFileList, dateBounds };
+module.exports = { tokenStatsCacheReady, scanTokenStats, scanTokenStatsCached, scanTokenWindow, findUsage, walkJsonl, scanFileList, dateBounds };

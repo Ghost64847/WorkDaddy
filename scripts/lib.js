@@ -1075,6 +1075,7 @@ function readAutoCopyConfig(dataDir) {
   }
   const value = {
     allSessions: autoCopy.allSessions === true,
+    mode: autoCopy.mode === 'off' ? 'off' : 'session',
     sessions: autoCopy.sessions,
     sessionIndex: autoCopy.sessionIndex,
     workspaces: autoCopy.workspaces,
@@ -1108,13 +1109,14 @@ function getAutoCopyRules(dataDir, uid) {
       lineages[sessionId] = lineageId;
     }
   }
+  const disabled = config.mode === 'off';
   return {
-    allSessions: config.allSessions === true,
-    sessionIds,
-    lineages,
+    allSessions: !disabled && config.allSessions === true,
+    sessionIds: disabled ? [] : sessionIds,
+    lineages: disabled ? {} : lineages,
     allLineages,
     branchSessionIds,
-    workspaces: Object.keys(config.workspaces),
+    workspaces: disabled ? [] : Object.keys(config.workspaces),
   };
 }
 
@@ -1149,8 +1151,10 @@ function isAutoCopySessionSelected(rules, session) {
   const workspace = canonicalWorkspace(session && session.cwd);
   const sessionIds = rules && Array.isArray(rules.sessionIds) ? rules.sessionIds : [];
   const workspaces = rules && Array.isArray(rules.workspaces) ? rules.workspaces : [];
+  const taskRule = workspaces.some((cwd) => canonicalWorkspace(cwd) === '__TASKS__');
   return sessionIds.some((id) => String(id) === sessionId)
-    || workspaces.some((cwd) => canonicalWorkspace(cwd) === workspace);
+    || workspaces.some((cwd) => canonicalWorkspace(cwd) === workspace)
+    || (taskRule && Number(session && session.is_playground) === 1);
 }
 
 function setAutoCopyRule(dataDir, { uid, kind, key, enabled }) {
@@ -1489,13 +1493,25 @@ function recordSessionDeletion(dataDir, rows, options = {}) {
   for (const { row, lineageIds } of families) {
     const uid = String(row.user_id || '').trim();
     const id = String(row.id || '').trim();
-    if (!uid || !id) continue;
-    for (const lineageId of lineageIds) {
-      const lineage = config.sessions[lineageId];
-      if (!lineage) continue;
-      lineage.excludedUids = Array.from(new Set([...(Array.isArray(lineage.excludedUids) ? lineage.excludedUids : []), uid]));
+    if (!id) continue;
+    // excludeLineageMembers：显式清理路径要保证同 lineage 的所有账号都写入排除，
+    // 即使本次只查到其中一个账号的行；其它调用方保持原语义（只排除本行账号）。
+    if (uid || options.excludeLineageMembers) {
+      for (const lineageId of lineageIds) {
+        const lineage = config.sessions[lineageId];
+        if (!lineage) continue;
+        const excluded = new Set(Array.isArray(lineage.excludedUids) ? lineage.excludedUids : []);
+        if (uid) excluded.add(uid);
+        if (options.excludeLineageMembers) {
+          for (const member of (Array.isArray(lineage.members) ? lineage.members : [])) {
+            const memberUid = String(member && member.uid || '').trim();
+            if (memberUid) excluded.add(memberUid);
+          }
+        }
+        lineage.excludedUids = Array.from(excluded);
+      }
     }
-    if (options.preserveMembers) continue;
+    if (!uid || options.preserveMembers) continue;
     for (const lineage of Object.values(config.sessions)) {
       lineage.members = (lineage.members || []).filter(member => !(member.uid === uid && member.id === id));
     }
@@ -1507,6 +1523,113 @@ function recordSessionDeletion(dataDir, rows, options = {}) {
   if (!options.preserveMembers) config.duplicates = collectAutoCopyDuplicates(config);
   writeMeta(dataDir, meta);
   return rows.length;
+}
+
+function pruneAutoCopyStaleEntries(dataDir, existingIds, options = {}) {
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  const exists = (id) => existingIds && typeof existingIds.has === 'function' ? existingIds.has(String(id || '')) : true;
+  const dryRun = options.dryRun === true;
+  const removed = { members: [], lineages: [], copies: [], indexes: [] };
+  for (const lineageId of Object.keys(config.sessions)) {
+    const lineage = config.sessions[lineageId];
+    if (!lineage || typeof lineage !== 'object') continue;
+    const members = Array.isArray(lineage.members) ? lineage.members : [];
+    const kept = [];
+    for (const member of members) {
+      const memberId = String(member && member.id || '').trim();
+      if (memberId && exists(memberId)) kept.push(member);
+      else {
+        removed.members.push({ lineageId, uid: String(member && member.uid || ''), id: memberId });
+        if (removed.members.length >= 200) break;
+      }
+    }
+    if (kept.length !== members.length) {
+      if (!dryRun) lineage.members = kept;
+      if (!kept.length) {
+        removed.lineages.push(lineageId);
+        if (!dryRun) delete config.sessions[lineageId];
+      }
+    }
+  }
+  for (const uid of Object.keys(config.sessionIndex)) {
+    const bucket = config.sessionIndex[uid];
+    if (!bucket || typeof bucket !== 'object') continue;
+    for (const id of Object.keys(bucket)) {
+      const lineageId = bucket[id];
+      if (exists(id) && config.sessions[lineageId]) continue;
+      removed.indexes.push({ uid, id });
+      if (!dryRun) delete bucket[id];
+    }
+    if (!dryRun && !Object.keys(bucket).length) delete config.sessionIndex[uid];
+  }
+  for (const key of Object.keys(config.copies)) {
+    const mapping = config.copies[key];
+    if (!mapping) continue;
+    let lineageId = '', targetUid = '';
+    try { const parts = JSON.parse(key); if (Array.isArray(parts)) { lineageId = String(parts[0] || ''); targetUid = String(parts[1] || ''); } } catch (_) {}
+    const targetId = String(mapping.targetId || '').trim();
+    if (lineageId && config.sessions[lineageId] && targetId && exists(targetId)) continue;
+    removed.copies.push({ lineageId, targetUid, targetId });
+    if (!dryRun) delete config.copies[key];
+  }
+  const changed = !dryRun && !!(removed.members.length || removed.lineages.length || removed.copies.length || removed.indexes.length);
+  if (changed) {
+    if (config.duplicates) config.duplicates = collectAutoCopyDuplicates(config);
+    writeMeta(dataDir, meta);
+  }
+  return {
+    changed: dryRun ? (removed.members.length || removed.lineages.length || removed.copies.length || removed.indexes.length) > 0 : changed,
+    dryRun,
+    removedMembers: removed.members.length,
+    removedLineages: removed.lineages.length,
+    removedCopies: removed.copies.length,
+    removedIndexes: removed.indexes.length,
+    members: removed.members,
+    lineages: removed.lineages,
+    copies: removed.copies,
+    indexes: removed.indexes,
+  };
+}
+
+function clearAutoCopyDeletionExclusions(dataDir, rows, options = {}) {
+  if (!Array.isArray(rows) || !rows.length) return 0;
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  let cleared = 0;
+  for (const row of rows) {
+    const uid = String(row && row.user_id || '').trim();
+    const id = String(row && row.id || '').trim();
+    if (!id) continue;
+    // 与 recordSessionDeletion 一样按来源关系（lineage）定位，不按标题推断。
+    const lineageIds = new Set();
+    collectLineageMembersForDelete(dataDir, [id], lineageIds);
+    if (!lineageIds.size) {
+      const direct = uid && config.sessionIndex[uid] && config.sessionIndex[uid][id];
+      if (direct && config.sessions[direct]) lineageIds.add(direct);
+      for (const [candidateId, lineage] of Object.entries(config.sessions)) {
+        if (lineage && Array.isArray(lineage.members) &&
+            lineage.members.some(m => m && m.id === id && (!uid || m.uid === uid))) lineageIds.add(candidateId);
+      }
+    }
+    for (const lineageId of lineageIds) {
+      const lineage = config.sessions[lineageId];
+      if (!lineage || !Array.isArray(lineage.excludedUids)) continue;
+      if (options.lineageWide) {
+        if (!lineage.excludedUids.length) continue;
+        delete lineage.excludedUids;
+        cleared++;
+        continue;
+      }
+      if (!uid || !lineage.excludedUids.includes(uid)) continue;
+      const next = lineage.excludedUids.filter(u => String(u || '').trim() !== uid);
+      if (next.length) lineage.excludedUids = next;
+      else delete lineage.excludedUids;
+      cleared++;
+    }
+  }
+  if (cleared) writeMeta(dataDir, meta);
+  return cleared;
 }
 
 function isAutoCopyTargetExcluded(dataDir, lineageId, uid) {
@@ -1763,6 +1886,70 @@ function deleteAutoCopyMapping(dataDir, lineageOrUid, targetUid, maybeSessionId)
   delete config.copies[autoCopyRuleKey(lineageId, targetUid)];
   writeMeta(dataDir, meta);
 }
+// ===== 共享会话池设置 =====
+// 池模式下所有账号共用同一批物理会话与工作区，切换账号只转移 user_id，
+// 不复制消息文件。开关保存在 meta.sharedSessionPool；关闭不改动任何会话数据。
+function normalizeSharedSessionPool(raw) {
+  const value = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const deduped = value.deduped && typeof value.deduped === 'object' && !Array.isArray(value.deduped) ? value.deduped : {};
+  const count = (item) => {
+    const number = Number(item);
+    return Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+  };
+  return {
+    enabled: value.enabled === true,
+    enabledAt: count(value.enabledAt) || null,
+    disabledAt: count(value.disabledAt) || null,
+    backupDir: typeof value.backupDir === 'string' ? value.backupDir : '',
+    deduped: {
+      removed: count(deduped.removed),
+      kept: count(deduped.kept),
+      branches: count(deduped.branches),
+      conflicts: count(deduped.conflicts),
+      freedBytes: count(deduped.freedBytes),
+      at: count(deduped.at) || null,
+    },
+  };
+}
+
+function readSharedSessionPool(dataDir) {
+  const meta = readMeta(dataDir);
+  return normalizeSharedSessionPool(meta.sharedSessionPool);
+}
+
+function writeSharedSessionPool(dataDir, patch, options = {}) {
+  const meta = readMeta(dataDir);
+  const current = normalizeSharedSessionPool(meta.sharedSessionPool);
+  const next = normalizeSharedSessionPool(Object.assign({}, current, patch || {}));
+  meta.sharedSessionPool = next;
+  // 自动同步连接在共享池期间原样保留：池模式由 sharedSessionPool.enabled
+  // 单独阻断同步；关池回到「同步会话」时用户之前设置的逐条/空间/全量规则仍在。
+  writeMeta(dataDir, meta);
+  return next;
+}
+
+function readAutoCopyLineages(dataDir) {
+  const config = readAutoCopyConfig(dataDir);
+  return JSON.parse(JSON.stringify(config.sessions || {}));
+}
+
+function readSessionSyncMode(dataDir) {
+  if (readSharedSessionPool(dataDir).enabled) return 'pool';
+  const config = readAutoCopyConfig(dataDir);
+  return config.mode === 'off' ? 'off' : 'session';
+}
+
+function writeSessionSyncMode(dataDir, mode) {
+  const value = mode === 'off' || mode === 'session' || mode === 'pool' ? mode : 'session';
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  // 只切换模式，不清理已配置的自动同步规则；off 时由 getAutoCopyRules 临时屏蔽，
+  // 回到 session 时原样恢复，pool 状态由 sharedSessionPool.enabled 表示。
+  config.mode = value === 'off' ? 'off' : 'session';
+  writeMeta(dataDir, meta);
+  return readSessionSyncMode(dataDir);
+}
+
 function logFile(dataDir) {
   return path.join(dataDir, 'daemon.log');
 }
@@ -2492,6 +2679,15 @@ module.exports = {
   setAutoCopyMapping,
   setAutoCopyMappings,
   deleteAutoCopyMapping,
+  readSharedSessionPool,
+  writeSharedSessionPool,
+  normalizeSharedSessionPool,
+  readAutoCopyLineages,
+  readAutoCopyConfig,
+  readSessionSyncMode,
+  writeSessionSyncMode,
+  pruneAutoCopyStaleEntries,
+  clearAutoCopyDeletionExclusions,
   backupCurrent,
   listAccounts,
   switchTo,

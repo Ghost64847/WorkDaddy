@@ -278,6 +278,8 @@ test('copy-all selects newly created unmarked sessions only while the override i
   assert.equal(isAutoCopySessionSelected({ ...markedRules, allSessions: true }, newSession), true);
   assert.equal(isAutoCopySessionSelected(markedRules, { id: 'marked-session', cwd: '/Users/h/New' }), true);
   assert.equal(isAutoCopySessionSelected(markedRules, { id: 'other-session', cwd: '/Users/h/Marked/' }), true);
+  assert.equal(isAutoCopySessionSelected({ ...markedRules, workspaces: ['__TASKS__'] }, { id: 'task-1', cwd: '', is_playground: 1 }), true);
+  assert.equal(isAutoCopySessionSelected({ ...markedRules, workspaces: ['__TASKS__'] }, { id: 'normal-1', cwd: '/Users/h/New', is_playground: 0 }), false);
 });
 
 test('copy-all can prepare hidden lineages for a session batch without enabling row markers', () => {

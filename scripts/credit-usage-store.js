@@ -71,6 +71,11 @@ function createCreditUsageStore(options = {}) {
         CREATE INDEX IF NOT EXISTS idx_credit_usage_uid_date
         ON credit_usage_records (profile_id, uid, usage_date, request_time)
       `);
+      // 额度反推与周期锚点都按 24 小时时间窗查单账号账单，没有这个索引会扫全表。
+      await db.run(`
+        CREATE INDEX IF NOT EXISTS idx_credit_usage_uid_time
+        ON credit_usage_records (profile_id, uid, request_time)
+      `);
       await db.run(`
         CREATE TABLE IF NOT EXISTS credit_usage_sync_state (
           profile_id TEXT NOT NULL,
@@ -118,6 +123,41 @@ function createCreditUsageStore(options = {}) {
         CREATE INDEX IF NOT EXISTS idx_model_rate_limit_uid_reset
         ON model_rate_limit_records (profile_id, uid, reset_at)
       `);
+      // 模型额度估算：官方只对免费行给百分比，其余模型撞到用量限制时，把
+      // 触发前 24 小时的积分与 token 消耗记成该模型的额度估值，之后按这个值推算剩余。
+      await db.run(`
+        CREATE TABLE IF NOT EXISTS model_quota_estimates (
+          profile_id TEXT NOT NULL,
+          uid TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          quota_credit REAL NOT NULL,
+          quota_tokens REAL NOT NULL DEFAULT 0,
+          tokens_metric INTEGER NOT NULL DEFAULT 0,
+          window_start INTEGER NOT NULL,
+          window_end INTEGER NOT NULL,
+          reset_at INTEGER,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (profile_id, uid, model_id)
+        )
+      `);
+      // 旧库补列：估算额度同时记积分与 token 两份。
+      const estimateColumns = await db.all('PRAGMA table_info(model_quota_estimates)');
+      if (!estimateColumns.some((column) => String(column && column.name) === 'quota_tokens')) {
+        await db.run('ALTER TABLE model_quota_estimates ADD COLUMN quota_tokens REAL NOT NULL DEFAULT 0');
+      }
+      if (!estimateColumns.some((column) => String(column && column.name) === 'tokens_metric')) {
+        await db.run('ALTER TABLE model_quota_estimates ADD COLUMN tokens_metric INTEGER NOT NULL DEFAULT 0');
+      }
+      // 每个账号每个模型自己的 24 小时额度周期锚点。
+      await db.run(`
+        CREATE TABLE IF NOT EXISTS model_quota_cycles (
+          profile_id TEXT NOT NULL,
+          uid TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          anchor_at INTEGER NOT NULL,
+          PRIMARY KEY (profile_id, uid, model_id)
+        )
+      `);
       try { fs.chmodSync(dbPath, 0o600); } catch (_) {}
     })().catch((error) => {
       initPromise = null;
@@ -144,6 +184,7 @@ function createCreditUsageStore(options = {}) {
   }
 
   async function saveRecords(accountUid, records) {
+    await initialize();
     const list = Array.isArray(records) ? records : [];
     for (let offset = 0; offset < list.length; offset += 200) {
       const statements = list.slice(offset, offset + 200).map((record) => ({
@@ -423,14 +464,238 @@ function createCreditUsageStore(options = {}) {
     return result;
   }
 
+
+  async function listModelUsage(uid, date) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const usageDate = validDate(date);
+    const rows = await db.all(
+      `SELECT model, ROUND(SUM(credit), 2) AS used, COUNT(*) AS count
+       FROM credit_usage_records
+       WHERE profile_id = ? AND uid = ? AND usage_date = ? AND model <> ''
+       GROUP BY model ORDER BY used DESC`,
+      [profileId, accountUid, usageDate]
+    );
+    const result = {};
+    for (const row of rows) {
+      const used = Number(row.used);
+      const count = Number(row.count);
+      const model = String(row.model || '');
+      if (!model || !Number.isFinite(used) || !Number.isSafeInteger(count) || count <= 0) continue;
+      result[model] = { used, count };
+    }
+    return result;
+  }
+
+  // 任意时间窗的模型维度消耗：额度反推用「触发限额前 24 小时」，剩余量用
+  // 「本周期开始到现在」，两者都按毫秒时间戳取区间，不依赖 usage_date 的本地日界。
+  async function listModelCreditTotals(uid, from, to) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const start = Number(from);
+    const end = Number(to);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      throw new Error('用量时间范围无效');
+    }
+    const rows = await db.all(
+      `SELECT model, ROUND(SUM(credit), 2) AS used, COUNT(*) AS count
+       FROM credit_usage_records
+       WHERE profile_id = ? AND uid = ? AND model <> '' AND request_time >= ? AND request_time < ?
+       GROUP BY model`,
+      [profileId, accountUid, start, end]
+    );
+    const result = {};
+    for (const row of rows) {
+      const used = Number(row.used);
+      const count = Number(row.count);
+      const model = String(row.model || '');
+      if (!model || !Number.isFinite(used) || !Number.isSafeInteger(count) || count <= 0) continue;
+      result[model] = { used, count };
+    }
+    return result;
+  }
+
+  // 额度周期锚点要看到当前 24 小时里这个账号最早一笔有效消耗。
+  async function listModelCreditSamples(uid, from, to) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const start = Number(from);
+    const end = Number(to);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) {
+      throw new Error('用量时间范围无效');
+    }
+    const rows = await db.all(
+      `SELECT model, request_time
+       FROM credit_usage_records
+       WHERE profile_id = ? AND uid = ? AND model <> '' AND credit > 0
+         AND request_time >= ? AND request_time < ?
+       ORDER BY request_time ASC`,
+      [profileId, accountUid, start, end]
+    );
+    const result = [];
+    for (const row of rows) {
+      const model = String(row.model || '');
+      const requestTime = Number(row.request_time);
+      if (!model || !Number.isSafeInteger(requestTime) || requestTime <= 0) continue;
+      result.push({ model, requestTime });
+    }
+    return result;
+  }
+
+  async function saveModelQuotaEstimate({ uid, modelId, quotaCredit, quotaTokens, tokensMetric, windowStart, windowEnd, resetAt, updatedAt }) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const id = validIdentity(modelId, 'model id');
+    const quota = Number(quotaCredit);
+    const rawTokens = quotaTokens === undefined || quotaTokens === null ? 0 : Number(quotaTokens);
+    const metric = tokensMetric === undefined || tokensMetric === null ? 0 : Number(tokensMetric);
+    const start = Number(windowStart);
+    const end = Number(windowEnd);
+    const reset = resetAt === null || resetAt === undefined ? null : Number(resetAt);
+    const at = Number(updatedAt === undefined ? Date.now() : updatedAt);
+    if (!Number.isFinite(quota) || quota < 0) throw new Error('估算额度无效');
+    if (!Number.isFinite(rawTokens) || rawTokens < 0) throw new Error('估算 token 额度无效');
+    if (quota === 0 && !(rawTokens > 0)) throw new Error('估算额度无效');
+    if (!Number.isSafeInteger(metric) || metric < 0) throw new Error('估算 token 口径无效');
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end <= start) throw new Error('估算时间范围无效');
+    if (reset !== null && (!Number.isSafeInteger(reset) || reset < 0)) throw new Error('估算重置时间无效');
+    if (!Number.isSafeInteger(at) || at < 0) throw new Error('估算时间无效');
+    await db.run(
+      `INSERT INTO model_quota_estimates
+         (profile_id, uid, model_id, quota_credit, quota_tokens, tokens_metric, window_start, window_end, reset_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(profile_id, uid, model_id) DO UPDATE SET
+         quota_credit = CASE
+           WHEN excluded.window_end > model_quota_estimates.window_end THEN excluded.quota_credit
+           WHEN excluded.window_end = model_quota_estimates.window_end AND excluded.quota_credit > model_quota_estimates.quota_credit THEN excluded.quota_credit
+           ELSE model_quota_estimates.quota_credit END,
+         quota_tokens = CASE
+           WHEN excluded.window_end > model_quota_estimates.window_end THEN excluded.quota_tokens
+           WHEN excluded.window_end = model_quota_estimates.window_end AND excluded.tokens_metric > model_quota_estimates.tokens_metric THEN excluded.quota_tokens
+           WHEN excluded.window_end = model_quota_estimates.window_end AND excluded.tokens_metric = model_quota_estimates.tokens_metric AND excluded.quota_tokens > model_quota_estimates.quota_tokens THEN excluded.quota_tokens
+           ELSE model_quota_estimates.quota_tokens END,
+         tokens_metric = CASE
+           WHEN excluded.window_end > model_quota_estimates.window_end THEN excluded.tokens_metric
+           WHEN excluded.window_end = model_quota_estimates.window_end THEN MAX(model_quota_estimates.tokens_metric, excluded.tokens_metric)
+           ELSE model_quota_estimates.tokens_metric END,
+         window_start = CASE WHEN excluded.window_end >= model_quota_estimates.window_end THEN excluded.window_start ELSE model_quota_estimates.window_start END,
+         window_end = MAX(model_quota_estimates.window_end, excluded.window_end),
+         reset_at = CASE WHEN excluded.window_end >= model_quota_estimates.window_end THEN excluded.reset_at ELSE model_quota_estimates.reset_at END,
+         updated_at = MAX(model_quota_estimates.updated_at, excluded.updated_at)`,
+      [profileId, accountUid, id, quota, rawTokens, metric, start, end, reset, at]
+    );
+    try { fs.chmodSync(dbPath, 0o600); } catch (_) {}
+  }
+
+  async function listModelQuotaEstimates(uid) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const rows = await db.all(
+      `SELECT model_id, quota_credit, quota_tokens, tokens_metric, window_start, window_end, reset_at, updated_at
+       FROM model_quota_estimates
+       WHERE profile_id = ? AND uid = ?`,
+      [profileId, accountUid]
+    );
+    const result = {};
+    for (const row of rows) {
+      const model = String(row.model_id || '');
+      const quota = Number(row.quota_credit);
+      const tokens = Number(row.quota_tokens);
+      if (!model || !Number.isFinite(quota) || quota < 0) continue;
+      if (quota === 0 && !(Number.isFinite(tokens) && tokens > 0)) continue;
+      result[model] = {
+        quotaCredit: quota,
+        quotaTokens: Number.isFinite(tokens) && tokens > 0 ? tokens : 0,
+        tokensMetric: Number(row.tokens_metric) || 0,
+        windowStart: Number(row.window_start),
+        windowEnd: Number(row.window_end),
+        resetAt: row.reset_at === null ? 0 : Number(row.reset_at),
+        updatedAt: Number(row.updated_at),
+      };
+    }
+    return result;
+  }
+
+  async function listAllModelQuotaEstimates() {
+    await initialize();
+    const rows = await db.all(
+      `SELECT uid, model_id, quota_credit, quota_tokens, tokens_metric, window_start, window_end, reset_at, updated_at
+       FROM model_quota_estimates
+       WHERE profile_id = ?`,
+      [profileId]
+    );
+    const result = {};
+    for (const row of rows) {
+      const uid = String(row.uid || '');
+      const model = String(row.model_id || '');
+      const quota = Number(row.quota_credit);
+      const tokens = Number(row.quota_tokens);
+      if (!uid || !model || !Number.isFinite(quota) || quota < 0) continue;
+      if (quota === 0 && !(Number.isFinite(tokens) && tokens > 0)) continue;
+      if (!result[uid]) result[uid] = {};
+      result[uid][model] = {
+        quotaCredit: quota,
+        quotaTokens: Number.isFinite(tokens) && tokens > 0 ? tokens : 0,
+        tokensMetric: Number(row.tokens_metric) || 0,
+        windowStart: Number(row.window_start),
+        windowEnd: Number(row.window_end),
+        resetAt: row.reset_at === null ? 0 : Number(row.reset_at),
+        updatedAt: Number(row.updated_at),
+      };
+    }
+    return result;
+  }
+
+  async function saveModelQuotaCycle({ uid, modelId, anchorAt }) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const id = validIdentity(modelId, 'model id');
+    const anchor = Number(anchorAt);
+    if (!Number.isSafeInteger(anchor) || anchor < 0) throw new Error('周期锚点无效');
+    await db.run(
+      `INSERT INTO model_quota_cycles (profile_id, uid, model_id, anchor_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(profile_id, uid, model_id) DO UPDATE SET
+         anchor_at = MIN(model_quota_cycles.anchor_at, excluded.anchor_at)`,
+      [profileId, accountUid, id, anchor]
+    );
+    try { fs.chmodSync(dbPath, 0o600); } catch (_) {}
+  }
+
+  async function listModelQuotaCycles(uid) {
+    await initialize();
+    const accountUid = validIdentity(uid, 'uid');
+    const rows = await db.all(
+      `SELECT model_id, anchor_at FROM model_quota_cycles WHERE profile_id = ? AND uid = ?`,
+      [profileId, accountUid]
+    );
+    const result = {};
+    for (const row of rows) {
+      const model = String(row.model_id || '');
+      const anchor = Number(row.anchor_at);
+      if (!model || !Number.isSafeInteger(anchor) || anchor <= 0) continue;
+      result[model] = { anchorAt: anchor };
+    }
+    return result;
+  }
+
   return {
     dailyUsageForUid,
     listDailyUsageRange,
+    listModelUsage,
+    listModelCreditTotals,
+    listModelCreditSamples,
+    saveModelQuotaEstimate,
+    listModelQuotaEstimates,
+    listAllModelQuotaEstimates,
+    saveModelQuotaCycle,
+    listModelQuotaCycles,
     getDailyCheckin,
     listDailyCheckins,
     getSyncState,
     initialize,
     listDailyUsage,
+    saveRecords,
     saveSuccessfulSync,
     saveHistoryUsage,
     saveDailyCheckin,

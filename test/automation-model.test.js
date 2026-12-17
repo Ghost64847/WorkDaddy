@@ -38,7 +38,12 @@ test('V2 session sends accept a model ID without changing the protocol version',
     { op: 'session.send', model: 'deepseek-v4.1-flash' },
   ]);
   assert.equal(builtIn.schemaVersion, 3);
-  assert.equal(findStep(builtIn, 'session.create').model, 'auto:free');
+  assert.ok(builtIn.revision >= 7);
+  assert.equal(findStep(builtIn, 'session.create'), null, 'keep-alive must not send fixed prompt messages');
+  assert.equal(findStep(builtIn, 'session.wait'), null);
+  assert.ok(findStep(builtIn, 'account.activate'), 'keep-alive activates via standalone cloud conversation');
+  assert.equal(builtIn.steps[0].switch, false);
+  assert.ok(builtIn.upgradeFromContentHashes.includes('704a50ef689f9b3e3def7a93ed15130d543f822cd582884a868a88001600d2d4'));
   assert.doesNotThrow(() => validateTask(builtIn));
 });
 
@@ -76,7 +81,9 @@ test('the revised builtin upgrades only the unchanged installed task', () => {
     const upgraded = readAutomations(dir)[0];
     assert.equal(upgraded.enabled, false);
     assert.equal(upgraded.schemaVersion, 3);
-    assert.equal(findStep(upgraded, 'session.create').model, 'auto:free');
+    assert.equal(findStep(upgraded, 'session.create'), null);
+    assert.ok(findStep(upgraded, 'account.activate'));
+    assert.equal(upgraded.steps[0].switch, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -118,7 +125,8 @@ test('a mismatched marker hash still upgrades a known builtin release', () => {
     assert.equal(installBuiltinTask(dir, file).status, 'upgraded');
     const upgraded = readAutomations(dir)[0];
     assert.equal(upgraded.schemaVersion, 3);
-    assert.equal(findStep(upgraded, 'session.create').model, 'auto:free');
+    assert.equal(findStep(upgraded, 'session.create'), null);
+    assert.ok(findStep(upgraded, 'account.activate'));
     assert.equal(JSON.parse(fs.readFileSync(markerFile, 'utf8'))[shipped.id].managed, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

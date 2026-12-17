@@ -199,7 +199,7 @@ function createSessionExportJobs({ prepare, directory, brand = 'WorkDaddy', writ
   let latest = null, active = null, pending = Promise.resolve();
   const publicJob = job => job ? { ...job } : null;
   function get(id) { return publicJob(id ? jobs.get(id) : latest); }
-  function start(ids, password) {
+  function start(ids, password, options = {}) {
     requiredPassword(password);
     if (active) throw new Error('正在导出会话，请等待完成或取消');
     const job = { id: crypto.randomUUID(), status: 'preparing', running: true, count: 0,
@@ -213,7 +213,7 @@ function createSessionExportJobs({ prepare, directory, brand = 'WorkDaddy', writ
         // Yield before collecting files or deriving keys, letting POST return immediately.
         await new Promise(resolve => setImmediate(resolve));
         controller.signal.throwIfAborted();
-        const sessions = await prepare(ids);
+        const sessions = await prepare(ids, options || {});
         controller.signal.throwIfAborted();
         job.count = sessions.length;
         job.totalBytes = sessions.reduce((sum, session) => sum + session.files.reduce((bytes, file) => bytes + file.size, 0), 0);

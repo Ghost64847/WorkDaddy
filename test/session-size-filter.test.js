@@ -40,8 +40,9 @@ test('size filter excludes exact thresholds and unknown sizes; select-all operat
   assert.match(control('#wbs-sess-list').innerHTML, /wbs-sess-size.*100\.0 MB/);
   assert.doesNotMatch(control('#wbs-sess-list').innerHTML, /<unsafe>|small/);
   ctx.sessionsState.batchMode = false;
-  const button = { getAttribute: () => '0' };
-  control('#wbs-sess-size-seg').click({ target: { closest: () => button } });
+  const select = control('#wbs-sess-size-select');
+  select.value = '0';
+  select.change();
   assert.match(control('#wbs-sess-count').innerHTML, /总大小 <strong>2\.0 GB<\/strong>/);
   assert.equal(ctx.filteredSessions().length, 3);
   assert.equal(ctx.selectedSessIds().length, 0);
@@ -60,6 +61,17 @@ test('batch mode is the only switch that renders session checkboxes', () => {
   ctx.sessionsState.batchMode = false;
   ctx.renderSessions();
   assert.doesNotMatch(control('#wbs-sess-list').innerHTML, /wbs-sess-check|wbs-ws-check/);
+});
+
+test('task group exposes its own auto-sync switch', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.uid = 'account-a';
+  ctx.sessionsState.list = [{ id: 'task-1', title: '临时任务', is_playground: 1, totalBytes: 1, user_id: 'account-a' }];
+  ctx.renderSessions();
+  const html = control('#wbs-sess-list').innerHTML;
+  assert.match(html, /wbs-sess-tasks/);
+  assert.match(html, /data-auto-kind="workspace" data-auto-key="__TASKS__"/);
 });
 
 test('all-accounts view labels same-named workspaces with their account', () => {

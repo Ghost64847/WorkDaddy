@@ -52,10 +52,13 @@ test('session panel defaults its time filter to all sessions', () => {
   const state = inject.slice(paneStart, paneEnd);
   assert.match(state, /range:\s*'all'/);
 
-  const rangeStart = inject.indexOf("id=\"wbs-sess-range-seg\"");
-  const rangeEnd = inject.indexOf("'</div></div>'", rangeStart);
+  const rangeStart = inject.indexOf('id="wbs-sess-range-select"');
+  const rangeEnd = inject.indexOf('</select>', rangeStart);
   const range = inject.slice(rangeStart, rangeEnd);
-  assert.match(range, /data-range=\"all\">全部/);
-  assert.match(range, /class=\"wbs-sess-seg-btn active\"[^>]*data-range=\"all\">全部<\/button>/);
-  assert.doesNotMatch(range, /active[^>]*data-range=\"7d\"/);
+  assert.match(range, /<option value="all" selected>全部<\/option>/);
+  assert.match(range, /<option value="today">今天<\/option>/);
+  assert.match(range, /<option value="7d">近 7 天<\/option>/);
+  assert.match(range, /<option value="30d">近 30 天<\/option>/);
+  assert.doesNotMatch(range, /<option value="7d" selected>/);
+  assert.doesNotMatch(inject, /id="wbs-sess-range-seg"/);
 });

@@ -58,12 +58,14 @@ test('hasAutoTrigger only reports event or scheduled tasks', () => {
 test('shipped built-in keep-alive task defaults to auto-run off and stays manually runnable', () => {
   const task = validateTask(builtIn);
   assert.equal(task.enabled, false);
-  assert.equal(task.revision, 6);
+  assert.equal(task.revision, 7);
   assert.equal(builtIn.applyEnabledOnUpgrade, true);
   assert.equal(builtIn.applyEnabledSinceRevision, 5);
   assert.equal(hasAutoTrigger(task), true, '定时与事件定义需要保留，开关才有意义');
   assert.equal(canManuallyRunTask(task), true);
-  assert.equal(task.steps[0].steps.flatMap((step) => step.steps || [])[0].model, 'auto:free');
+  assert.equal(task.steps[0].switch, false);
+  assert.ok(task.steps[0].steps.some((step) => (step.steps || []).some((inner) => inner.op === 'account.activate')));
+  assert.equal(task.steps[0].steps.flatMap((step) => step.steps || []).some((step) => step.op === 'session.create'), false);
   assert.match(task.description, /自动运行/);
 });
 

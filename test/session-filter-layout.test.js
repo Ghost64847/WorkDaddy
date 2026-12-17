@@ -17,7 +17,8 @@ test('All filters keep their height when the session list grows', { skip: !proce
   const escape = source.split('\n').filter(line => /^  function esc(?:Attr)?\(/.test(line)).join('\n');
   const fixtures = Array.from({ length: 150 }, (_, i) => ({ id: 'fixture-' + i, user_id: 'fixture', title: 'Test session', cwd: '/fixture/project-' + Math.floor(i / 2), totalBytes: i ? 1024 : 200 * 1024 ** 2 }));
   const setup = `var sessionsPane=document.querySelector('.wbs-pane'),root=document.body,IMPORT_ICON='',EXPORT_ICON='',TRASH_SVG='';
-    var setBuildTimeout=()=>0,registerDisposer=()=>{},toast=()=>{};
+    var setBuildTimeout=()=>0,setBuildInterval=()=>0,registerDisposer=()=>{},toast=()=>{};
+    var CAPS={},PROFILE_ID='workbuddy-cn',alive=true,body={scrollTop:0};
     var fixtures=${JSON.stringify(fixtures)};
     var api=async route=>route==='/api/accounts'?{accounts:[{uid:'fixture',nickname:'Test'}],current:{uid:'fixture'}}:
       route.startsWith('/api/sessions?')?{sessions:route.includes('range=today')?fixtures.slice(0,1):fixtures,totalBytes:1}:{};`;
@@ -51,20 +52,24 @@ test('All filters keep their height when the session list grows', { skip: !proce
       frame.contentWindow.eval(${JSON.stringify(setup + escape + functions + '\nbuildSessionsPane();')});
       await Promise.resolve();await Promise.resolve();return true;
     })()`);
-    for (const width of [720, 360]) for (const height of [600, 350]) for (const theme of ['light', 'class', 'attribute', 'body']) {
+    for (const width of [720, 460, 360]) for (const height of [600, 350]) for (const theme of ['light', 'class', 'attribute', 'body']) {
       const result = await evaluate(`(async()=>{
         const frame=document.getElementById('workdaddy-filter-layout-test'),w=frame.contentWindow,d=frame.contentDocument;
         frame.style.width='${width}px';d.querySelector('.wbs-panel').style.height='${height}px';
         d.documentElement.className='${theme === 'class' ? 'cb-dark' : ''}';d.documentElement.dataset.theme='${theme === 'attribute' ? 'dark' : 'light'}';d.body.dataset.vscodeThemeName='${theme === 'body' ? 'dark' : ''}';
         const header=d.querySelector('.wbs-sess-filters'),list=d.querySelector('.wbs-sess-list');
         const measure=()=>({height:header.getBoundingClientRect().height,rows:d.querySelectorAll('.wbs-sess-row').length});
-        d.querySelector('[data-min-bytes="104857600"]').click();const small=measure();
-        d.querySelector('[data-min-bytes="0"]').click();const all=measure();
-        d.querySelector('[data-range="today"]').click();await Promise.resolve();await Promise.resolve();const today=measure();
-        d.querySelector('[data-range="all"]').click();await Promise.resolve();await Promise.resolve();const allTime=measure();
+        const setFilter=(selector,value)=>{const el=d.querySelector(selector);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+        setFilter('#wbs-sess-size-select','104857600');const small=measure();
+        setFilter('#wbs-sess-size-select','0');const all=measure();
+        setFilter('#wbs-sess-range-select','today');await Promise.resolve();await Promise.resolve();const today=measure();
+        setFilter('#wbs-sess-range-select','all');await Promise.resolve();await Promise.resolve();const allTime=measure();
         const bounds=header.getBoundingClientRect();
-        const unclipped=[...header.querySelectorAll('button,select')].every(el=>{const r=el.getBoundingClientRect();return r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1;});
-        list.scrollTop=100;return {small,all,today,allTime,unclipped,scrollable:list.scrollTop>0};
+        const unclipped=[...header.querySelectorAll('button,select')].filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;}).every(el=>{const r=el.getBoundingClientRect();return r.top>=bounds.top-1&&r.bottom<=bounds.bottom+1;});
+        const noOverflow=header.scrollWidth<=header.clientWidth+1;
+        const filterRows=[...header.querySelectorAll('.wbs-sess-filter-row')].map(el=>el.getBoundingClientRect());
+        const oneRow=filterRows.length===4&&filterRows.every(r=>Math.abs(r.top-filterRows[0].top)<1);
+        list.scrollTop=100;return {small,all,today,allTime,unclipped,noOverflow,oneRow,scrollable:list.scrollTop>0};
       })()`);
       const label = `${width}px / ${height}px / ${theme}: ${JSON.stringify(result)}`;
       assert.equal(result.small.rows, 1, label);
@@ -73,7 +78,7 @@ test('All filters keep their height when the session list grows', { skip: !proce
       assert.equal(result.allTime.rows, 150, label);
       assert.ok(Math.abs(result.small.height - result.all.height) < 1, label);
       assert.ok(Math.abs(result.today.height - result.allTime.height) < 1, label);
-      assert.ok(result.unclipped && result.scrollable, label);
+      assert.ok(result.unclipped && result.noOverflow && result.oneRow && result.scrollable, label);
     }
   } finally {
     await evaluate("document.getElementById('workdaddy-filter-layout-test')?.remove()");

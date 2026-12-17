@@ -380,12 +380,15 @@ function installBuiltinTask(dataDir, file, profile) {
 
 // Retire only presets installed by us. Keep imports with the same id and retain
 // markers so a removed preset cannot be reinstalled during a later migration.
-function removeBuiltinTasks(dataDir, ids) {
+// options.keepIds preserves selected managed builtins (e.g. check-in on AI).
+function removeBuiltinTasks(dataDir, ids, options = {}) {
   let markers;
   try { markers = JSON.parse(fs.readFileSync(path.join(dataDir, 'automation-builtins.json'), 'utf8')); }
   catch (_) { return; }
+  const keepIds = new Set(Array.isArray(options.keepIds) ? options.keepIds : []);
   const tasks = readAutomations(dataDir);
   const remaining = tasks.filter(task => {
+    if (keepIds.has(task.id)) return true;
     const marker = markers && markers[task.id];
     return (ids && !ids.includes(task.id)) || !(marker === true || marker && marker.managed === true);
   });

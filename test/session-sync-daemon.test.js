@@ -1313,3 +1313,31 @@ test('CodeDaddy idle checks read the conversations table instead of reopening th
   ctx.readConversationStatuses = () => [{ id: 'a', status: 'Completed' }];
   await ctx.assertSessionSyncIdle(['a']);
 });
+
+test('manual sync keeps auto-sync off, repeated sync does not duplicate, and deleting one copy keeps the sibling', async t => {
+  const h = harness(t);
+  h.rows.set('d', { id: 'd', user_id: 'one', title: 'manual', created_at: 1, updated_at: 1 });
+  h.write('d', base);
+  const first = await h.ctx.copySessionRecord(h.rows.get('d'), 'two');
+  assert.equal(first.status, 'copied');
+  assert.ok(first.targetId);
+  assert.notEqual(first.targetId, 'd');
+  assert.equal(lib.getAutoCopySession(h.root, 'one', 'd').enabled, false, 'manual sync must not enable auto-sync on the source');
+  assert.equal(lib.getAutoCopySession(h.root, 'two', first.targetId).enabled, false, 'manual sync must not enable auto-sync on the copy');
+  assert.ok(!lib.getAutoCopyRules(h.root, 'one').sessionIds.includes('d'), 'manual session stays outside auto-sync rules');
+  const copiesBefore = [...h.rows.values()].filter((row) => row.user_id === 'two').length;
+  const second = await h.ctx.copySessionRecord(h.rows.get('d'), 'two');
+  assert.notEqual(second.status, 'copied', 'repeating manual sync reuses the existing copy');
+  assert.equal([...h.rows.values()].filter((row) => row.user_id === 'two').length, copiesBefore, 'no duplicate physical sessions are created');
+  lib.recordSessionDeletion(h.root, [{ id: first.targetId, user_id: 'two' }], { preserveMembers: true });
+  lib.recordSessionDeletion(h.root, [{ id: first.targetId, user_id: 'two' }]);
+  assert.ok(h.rows.get('d'), 'ordinary deletion of one copy never removes the source row');
+  assert.ok(lib.getAutoCopySession(h.root, 'one', 'd').lineageId, 'source provenance remains after deleting only the copy');
+});
+
+test('shared pool delete copy and hidden sync controls are surfaced in the session UI', () => {
+  const inject = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
+  assert.match(inject, /if \(da\) da\.style\.display = \(n && !sessionsState\.archivedView && !poolOn\) \? '' : 'none';/);
+  assert.match(inject, /共享会话池已开启：所有账号共用这一份会话，删除后所有账号都会移除，删除无法撤销。/);
+  assert.match(inject, /var confirmed = !allAccounts && !poolOn;/);
+});

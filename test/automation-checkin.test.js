@@ -316,7 +316,7 @@ test('automation editor assigns remaining height to the code field without an ou
   assert.doesNotMatch(rules,/height:calc\(100% - 164px\)|min-height:190px/);
 });
 
-test('international profiles retire all old builtins and never install new ones; domestic profiles keep theirs', () => {
+test('international profiles retire old desktop builtins; WorkBuddy AI keeps only the check-in task while domestic profiles keep theirs', () => {
   const start = source.indexOf('if (PROFILE.capabilities.builtinAutomations === false) {');
   assert.ok(start >= 0);
   const init = source.slice(start, source.indexOf('\nrestoreSleepMode();'));
@@ -332,9 +332,10 @@ test('international profiles retire all old builtins and never install new ones;
       const domestic = id === 'workbuddy-cn' || id === 'codebuddy-cn';
       assert.deepEqual(automation.readAutomations(dir).map(t => t.id).sort(), domestic
         ? ['buddy-fuel-station-close-on-account-switch', 'daily-account-checkin', 'daily-growth-and-buddy', 'keep-accounts-active-1-plus-1']
-        : []);
-      if (domestic) for (const taskId of ['daily-growth-and-buddy', 'daily-account-checkin']) {
-        assert.equal(automation.readAutomations(dir).find(t => t.id === taskId).enabled, false);
+        : (id === 'workbuddy-ai' ? ['daily-account-checkin'] : []));
+      if (domestic || id === 'workbuddy-ai') for (const taskId of ['daily-growth-and-buddy', 'daily-account-checkin']) {
+        const task = automation.readAutomations(dir).find(t => t.id === taskId);
+        if (task) assert.equal(task.enabled, false);
       }
       const travel = automation.readAutomations(dir).find(t => t.id === 'daily-growth-and-buddy');
       if (travel) {
@@ -368,7 +369,7 @@ test('retiring unsupported builtins preserves imported tasks and unrelated autom
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('CodeBuddy international has no check-in badge; domestic profiles keep theirs', () => {
+test('CodeBuddy international has no check-in badge; profiles with check-in capability keep theirs', () => {
   const ui = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
   const start = ui.indexOf('  function checkinHtml(a) {');
   const badge = ui.slice(start, ui.indexOf('\n  function activityStreakHtml', start));
@@ -376,9 +377,16 @@ test('CodeBuddy international has no check-in badge; domestic profiles keep thei
   for (const id of Object.keys(PROFILES)) {
     const ctx = { WBS_PROFILE_IS_AI: id === 'workbuddy-ai', CAPS: PROFILES[id].capabilities };
     vm.runInNewContext(badge, ctx);
-    if (id === 'codebuddy-intl' || id === 'workbuddy-ai') {
+    if (id === 'codebuddy-intl') {
       assert.equal(ctx.checkinHtml({}), '');
       assert.equal(ctx.checkinHtml({ checkin: { ok: true } }), '');
-    } else assert.match(ctx.checkinHtml({}), /今日未签到/);
+    } else {
+      assert.match(ctx.checkinHtml({}), /今日未签到/);
+      assert.match(ctx.checkinHtml({ checkin: { ok: true } }), /今日已签到/);
+    }
   }
+  const syncStart = ui.indexOf('          if (CAPS.checkin !== false && !data.checkinAutomationEnabled');
+  assert.ok(syncStart > 0, 'check-in reconciliation must not be gated off for WorkBuddy AI');
+  assert.match(ui.slice(syncStart, syncStart + 200), /api\('\/api\/accounts\/checkin-sync'/);
+  assert.doesNotMatch(ui, /!WBS_PROFILE_IS_AI && CAPS\.checkin/);
 });

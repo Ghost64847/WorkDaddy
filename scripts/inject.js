@@ -2631,6 +2631,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '所选账号全部会话的大小，不受时间和大小筛选影响': 'Total size of all sessions for the selected account, regardless of time and size filters',
     '会话大小（消息和附件）': 'Session size (messages and attachments)',
     '筛选会话大小': 'Filter session size',
+    '筛选会话时间范围': 'Filter session time range',
     '大小': 'Size',
     '未同步': 'Not synced', '分叉会话尚未同步，请重试': 'The branched session has not been synced. Try again',
     '已复制分叉副本，原会话已保留': 'Branch copied as a separate session; the original was preserved',
@@ -2749,23 +2750,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '等待发送按钮可点击超时（5 秒），未发送': 'The send button was not ready within 5 seconds. Nothing was sent.',
     '无法关闭面板，请重试': 'Could not close the panel. Please try again.',
     '正在输入或切换账号，请稍后打开面板': 'Typing or switching accounts. Please open the panel in a moment.',
-    "逐账号例行发送固定提示词消息": "Send a fixed prompt with each account",
-    "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, send 1+1= in a new conversation using Hy4 flash, wait for each reply, then restore the starting account.",
-    "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, send 1+1= in a new conversation using Hy4 flash, wait for each reply, then restore the starting account.",
-    "依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, send 1+1= in a new conversation, wait for each reply to finish, then restore the starting account.",
-    "依次切换所有账号，等待当前会话输入框出现后发送 1+1=，等待回复完成，最后恢复开始时的账号。": "Switch through all accounts, wait for the composer, send 1+1=, wait for each reply to finish, then restore the starting account.",
     "页面就绪后自动关闭首页弹窗": "Close home popups when the page is ready",
     "页面就绪后立即检查三类弹窗，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check for three types of home popups every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
     "页面就绪后立即检查首页弹窗与运营位，每 300 毫秒补查，持续约 30 秒；重新出现的弹窗继续关闭，快速切换账号时重新检测新页面。": "Check home popups and promotional slots every 300 ms for about 30 seconds. Close any that reappear and restart detection after account switches.",
-    "所有账号已按序处理完毕，已恢复开始时的账号": "All accounts have been processed. The starting account has been restored.",
-    "存在账号未完成处理，已尝试恢复开始时的账号": "Some accounts could not be processed. An attempt was made to restore the starting account.",
     "逐账号自动保活": "Keep every account active automatically",
-    "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Every day at 09:00 check whether each account is already active, switch only to inactive accounts and send one keep-alive message; a missed run is caught up when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
-    "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。": "Auto-run is off by default, so the task runs only when you start it. After you turn on the Auto-run switch in the task list, it checks every account at 09:00 each day, switches only to accounts that have not been active today and sends one keep-alive message, and catches up once when the client loads or the panel opens. The first free model in the menu is picked automatically, sessions are collected into the Daily check-in group, and the starting account is restored afterwards.",
-    "无法读取该账号的今日活跃状态，按未活跃处理": "Could not read today's activity for this account; treating it as inactive.",
-    "该账号保活未完成，已跳过": "Keep-alive did not finish for this account; skipped.",
-    "今日未活跃的账号已逐个保活，已恢复开始时的账号": "Inactive accounts have been kept alive. The starting account has been restored.",
-    "保活过程中存在账号未完成，已尝试恢复开始时的账号": "Some accounts were not kept alive. An attempt was made to restore the starting account.",
+    "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号通过独立云端会话完成活跃探测，不切换当前账号、不修改登录态；客户端加载或打开面板时补跑当天漏掉的一次。": "Auto-run is off by default, so the task runs only when you start it. After you turn on the Auto-run switch in the task list, it checks every account at 09:00 each day, triggers activity probing through a standalone cloud conversation only for accounts that have not been active today, does not switch the current account or change login state, and catches up once when the client loads or the panel opens.",
+    "今日未活跃的账号已逐个激活，未切换当前账号": "Inactive accounts have been activated one by one; the current account was not switched.",
+    "保活过程中存在账号未完成，请查看运行记录": "Some accounts did not finish keep-alive. Check the run log.",
     "分组不存在": "Group not found",
     "循环账号静默签到": "Check in across accounts without switching",
     "使用各账号 token 签到，不切换当前账号；跳过今日已签到账号。每小时、客户端加载和打开面板时检查。": "Check in using each account's token without switching accounts. Skip accounts already checked in today. Check hourly, when the client loads, and when the panel opens.",
@@ -3006,7 +2997,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启后 WorkBuddy 需要你决策时会用弹窗提问（写入全局自定义指令，所有会话生效）': 'When enabled, WorkBuddy asks with a dialog when your decision is needed (written to the global custom prompt; affects all sessions)',
     '当前没有进行中的会话，无法开启「所有会话结束允许休眠」': 'No active sessions; cannot enable “Allow sleep when all sessions end”',
     '进行中的会话': 'active session(s)', '预计剩余': 'Estimated remaining', ' 秒': ' seconds', ' 分': ' minutes',
-    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records',
+    '预计解封：': 'Reset estimate: ', '预计解封：时间未知': 'Reset estimate: unknown', '预计解封': 'Reset estimate', '预计恢复：': 'Recovery estimate: ', '预计恢复：时间未知': 'Recovery estimate: unknown', '预计恢复': 'Recovery estimate', '时间未知': 'Time unknown', '模型限流': 'Model rate limited', '模型限流·': 'Model rate limited ·', '模型限制': 'Model limit', '模型限制·': 'Model limit ·', '模型频率限制': 'Model rate limit', '频率限制': 'Frequency limit', '频率限制 · ': 'Frequency limit · ', '用量限制': 'Usage limit', '账号状态': 'Account status', '当前没有有效的模型限制记录': 'No active model limit records',
     '当前模型已触发频率限制，已停止自动发送': 'This model is rate limited; automatic sending stopped', '当前模型用量已达限制，已停止自动发送': 'This model has reached its usage limit; automatic sending stopped', '当前账号积分已耗尽': 'This account has no credits left', '模型：': 'Model: ',
     '无法打开安装程序': 'Could not open the installer',
     '安装程序已打开，请按提示退出 WorkBuddy 并完成安装。': 'The installer is open. Please quit WorkBuddy as prompted and finish installing.',
@@ -3207,6 +3198,103 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '测速重定向仅支持 http(s) 地址': 'Speed test redirects must use http(s)', '测速响应不是安装包': 'Speed test response is not an installer package',
     '测速响应为空': 'Empty speed test response', '测速连接中断': 'Speed test connection interrupted',
     '线路': 'route', '会话视图': 'Session view', '已归档会话的总大小，不受大小筛选影响': 'Total size of archived sessions, regardless of the size filter',
+    '共享会话池': 'Shared session pool',
+    '所有账号共用同一份会话与工作区，切换账号只转移归属，不复制文件': 'All accounts share the same sessions and workspaces; switching accounts only transfers ownership without copying files',
+    '开启共享会话池': 'Enable shared session pool',
+    '开启后所有账号共用同一套会话与工作区，切换账号只转移会话归属，不复制文件，磁盘只保留一份。': 'All accounts will share one set of sessions and workspaces; switching accounts only transfers session ownership without copying files, keeping one copy on disk.',
+    '开启前会先备份会话数据库和 meta.json，并合并历史同步产生的重复副本（每组保留一份）。': 'Before enabling, the session database and meta.json are backed up, and duplicate copies from previous syncing are merged (one copy kept per group).',
+    '开启后自动同步会话和手动跨账号同步会停用。': 'Automatic session sync and manual cross-account sync will be disabled.',
+    '备份并开启': 'Back up and enable',
+    '正在开启共享会话池…': 'Enabling shared session pool…',
+    '已开启共享会话池': 'Shared session pool enabled',
+    '，合并 ': ', merged ',
+    ' 个重复副本': ' duplicate cop(ies)',
+    '关闭共享会话池': 'Disable shared session pool',
+    '关闭后所有会话只保留在当前账号，其他账号不再看到这些会话，会话文件不会删除。': 'After disabling, all sessions remain only in the current account; other accounts will no longer see them, and session files will not be deleted.',
+    '关闭并断开同步': 'Disable and unlink sync',
+    '已关闭共享会话池': 'Shared session pool disabled',
+    '开启共享会话池失败: ': 'Failed to enable shared session pool: ',
+    '关闭共享会话池失败: ': 'Failed to disable shared session pool: ',
+    '当前客户端不支持共享会话池': 'This client does not support the shared session pool',
+    '当前没有可用的登录账号': 'No signed-in account is available',
+    '共享会话池未开启': 'Shared session pool is not enabled',
+    '缺少共享会话池开关状态': 'Missing shared session pool state',
+    '开启共享会话池需要确认备份与合并操作': 'Enabling the shared session pool requires confirming the backup and merge',
+    '共享会话池已开启，所有账号共用同一份会话，无需自动同步': 'Shared session pool is enabled; all accounts share one copy, so automatic sync is not needed',
+    '共享会话池已开启，所有账号共用同一份会话，请先关闭共享会话池': 'Shared session pool is enabled; all accounts share one session. Disable the pool first',
+    '共享会话池归属迁移失败，将在下次账号切换时自动重试: ': 'Shared pool ownership migration failed; it will retry on the next account switch: ',
+    '共享会话池合并重复副本失败: ': 'Failed to merge duplicate session copies for the shared pool: ',
+    '共享会话池已关闭 会话数据未改动': 'Shared session pool disabled; session data was not changed',
+    '共享会话池启动归属对齐失败: ': 'Shared pool startup ownership alignment failed: ',
+    '删除共享会话？': 'Delete shared session?',
+    '共享会话池已开启：所有账号共用这一份会话，删除后所有账号都会移除，删除无法撤销。': 'Shared session pool is on: all accounts share this single session. Deleting it removes it from every account and cannot be undone.',
+    '搜索全部账号会话内容': 'Search session content across all accounts', '搜索': 'Search', '清除': 'Clear',
+    '没有找到匹配的会话': 'No matching sessions found', '搜索失败: ': 'Search failed: ',
+    '重新读取会话列表': 'Reload the session list', '清理已删除': 'Clean deleted', '永久清理官方客户端已标记删除的会话': 'Permanently clean sessions marked deleted by the official client',
+    '重复副本': 'Duplicate copies', '检查重复同步副本与失效记录': 'Check duplicate synced copies and stale records',
+    '清理已删除会话？': 'Clean deleted sessions?', '正在统计已删除会话…': 'Counting deleted sessions…', '清理': 'Clean',
+    '将永久清理 ': 'Permanently clean ', ' 个已删除会话': ' deleted session(s)', '（含同源已删副本 ': ' (including ',
+    ' 个）': ')', '，对应的数据库记录与本地消息文件会被删除，此操作不可恢复。': '; their database records and local message files will be removed and this cannot be undone.',
+    '没有需要清理的已删除会话。': 'No deleted sessions to clean.', '统计失败: ': 'Count failed: ', ' 个已删除会话': ' deleted session(s)',
+    '已清理 ': 'Cleaned ', '清理失败: ': 'Clean failed: ', '清理中…': 'Cleaning…',
+    '重复副本与失效记录': 'Duplicate copies and stale records', '正在检查…': 'Checking…', '清理失效记录': 'Clean stale records',
+    '同步会话组 ': 'Sync session groups: ', ' 个，成员 ': ', members: ', ' 个。同一账号重复副本 ': '. Duplicate copies in the same account: ',
+    ' 组，失效成员 ': ' group(s), stale members: ', ' 个，失效映射 ': ', stale mappings: ', ' 个，映射不一致 ': ', inconsistent mappings: ',
+    '可清理 ': 'Can clean ', ' 项失效记录（不会删除任何会话文件）。': ' stale record(s) without deleting session files.',
+    '没有需要清理的失效记录。': 'No stale records to clean.', '检查失败: ': 'Check failed: ',
+    '已清理失效同步记录 ': 'Cleaned stale sync records: ', ' 项': ' item(s)',
+    '包含附件文件': 'Include attachments', '关闭后只导出会话聊天记录，不含图片与附件': 'When off, only chat history is exported without images or attachments',
+    '账号互通': 'Account bridge', '账号互通：从其他产品导入已登录账号': 'Account bridge: import signed-in accounts from other products',
+    '从其他产品导入账号': 'Import accounts from other products', '正在读取其他产品账号…': 'Reading accounts from other products…',
+    '其他产品还没有保存过账号': 'No accounts saved in other products yet', '账号备份不可用': 'Account backup unavailable',
+    '导入选中': 'Import selected', '请至少选择一个账号': 'Select at least one account', '已导入 ': 'Imported ', '导入失败: ': 'Import failed: ',
+    '账号标识无效': 'Invalid account id', '来源账号库不可用': 'Source account store is unavailable', '来源账号备份不存在': 'Source account backup does not exist',
+    '已存在': 'Already exists', '账号备份无法解析': 'Account backup cannot be parsed', '账号未识别，请先登录或选择全部账号': 'Account not identified. Sign in or select all accounts first',
+    '需要确认后才能清理': 'Cleanup requires confirmation', '两侧内容不同 不能合并': 'Contents differ and cannot be merged', '重复成员已不存在': 'Duplicate member no longer exists',
+    '清理已删除会话失败': 'Failed to clean deleted sessions', '无法可靠区分会话归属 请稍后重试': 'Cannot reliably distinguish account ownership; try again later',
+    ' 个。': '.', '同一账号重复副本': 'Duplicate copies in the same account: ', '其他产品账号': 'Accounts from other products',
+    '定时任务执行范围': 'Scheduled task run scope', '每个账号各执行一次': 'Run once per account', '任一账号执行过就跳过': 'Skip if any account has run it',
+    '定时任务列表': 'Scheduled task list', '还没有同步的定时任务': 'No synced scheduled tasks yet', '下次执行：': 'Next run: ',
+    '每账号': 'Per account', '只跑一次': 'Run once', '立即补跑': 'Run now', '当前产品不支持官方定时任务': 'This client does not support official scheduled tasks',
+    '已改为任一账号执行过就跳过': 'Changed to skip when any account has run it', '已改为每个账号各执行一次': 'Changed to run once per account',
+    '已安排立即补跑': 'Run now scheduled', '补跑失败: ': 'Run failed: ', '已删除同步的定时任务': 'Synced scheduled task deleted', '删除失败: ': 'Delete failed: ',
+    '设置执行范围失败: ': 'Failed to set run scope: ', '加载失败: ': 'Load failed: ',
+    '执行范围': 'Run scope', ' · 可能已错过': ' · possibly missed', '定时任务的执行范围': 'Scheduled task run scope',
+    '会话同步方式': 'Session sync mode', '选择会话同步方式': 'Choose session sync mode', '同步会话': 'Sync sessions',
+    '会话连接图': 'Session connection graph', '查看会话与账号的同步连接关系': 'View sync connections between sessions and accounts',
+    '当前没有同步连接': 'No sync connections', '同步方式：': 'Sync mode: ', '同步方式已设为不同步': 'Sync mode set to no sync', '不同步': 'No sync', '无目标账号': 'No target account',
+    '共享会话池已开启：所有账号共用同一份会话与工作区，无需逐条同步。': 'Shared session pool is on: all accounts share the same sessions and workspaces, no per-item sync needed.',
+    '已切换到同步会话': 'Switched to sync sessions', '切换同步方式失败: ': 'Failed to change sync mode: ',
+    '会话 ': 'Session ', '同步方式': 'Sync mode',
+    '低负载模式': 'Low load mode', '关闭毛玻璃、动画与视频壁纸，降低后台刷新频率': 'Turn off frosted glass, animations and video wallpaper, and reduce background refresh frequency',
+    '低负载模式已开启': 'Low load mode enabled', '低负载模式已关闭': 'Low load mode disabled',
+    '恢复备份': 'Restore backup', '正在恢复备份…': 'Restoring backup…', '已恢复共享池备份并关闭共享会话池': 'Shared pool backup restored; shared pool disabled', '恢复备份失败: ': 'Restore backup failed: ',
+    '恢复备份需要确认': 'Restoring the backup requires confirmation', '请先完全退出客户端后再恢复共享池备份': 'Fully quit the client before restoring the shared pool backup', '没有可恢复的共享池备份': 'No shared pool backup available',
+    '恢复备份需要退出并重启客户端。': 'Restoring the backup will quit and restart the client.',
+    '正在退出客户端并恢复备份…': 'Quitting the client and restoring the backup…',
+    '缺少定时任务分组': 'Missing task group', '需要确认后才能补跑': 'Confirmation is required to run now', '当前产品不支持官方定时任务 ': 'This client does not support official scheduled tasks',
+    '该模型额度需使用一天后达到限额后估算': 'Estimated after the model reaches its limit following a day of usage', '已达上限 · ': 'Limit reached · ', '剩余 ': 'Remaining ',
+    '用量已达上限': 'Usage limit reached', '估算剩余 ': 'Estimated remaining ', '约剩 ': 'About ', ' 积分 · ': ' credits · ', '重置 ': 'Reset ',
+    '免费额度': 'Free quota', '估算值仅供参考': 'Estimates are for reference only', '今日 ': 'Today ', ' 次调用': ' calls', '估算额度 ': 'Estimated quota ', '约 ': 'About ',
+    '共享估算': 'Shared estimate', '官方额度': 'Official quota', '暂无模型额度数据': 'No model quota data', '账号剩余 ': 'Account remaining ', '不限额度': 'Unlimited',
+    '今日消耗 ': 'Used today ', '模型额度': 'Model quota', '正在读取模型额度…': 'Loading model quota…', '额度查询失败': 'Quota query failed', '暂无额度数据': 'No quota data',
+    '该模型额度需使用一天后达到限额后估算。': 'The model quota is estimated after it reaches its limit following a day of usage.', '经典': 'Classic', '海洋': 'Ocean', '落日': 'Sunset',
+    '赛博': 'Cyber', '极简': 'Mono', 'Hy4 额度 ': 'Hy4 quota ', 'Hy4 频率限制': 'Hy4 rate limited', 'Hy4 已达上限': 'Hy4 limit reached', '本会话 Token': 'Session tokens', '本会话积分': 'Session credits', '今日积分': 'Today credits',
+    '刷新间隔 ': 'Refresh interval ', '液面预警阈值': 'Liquid warning threshold', '小窗刷新间隔': 'Window refresh interval', '小窗主题样式': 'Window theme style',
+    '模型额度液面计': 'Model quota liquid gauge', '刷新小窗': 'Refresh window', '关闭小窗': 'Close window',
+    '自动化会话': 'Automation sessions', '自动化会话保留次数': 'Automation session retention',
+    '自动化任务新建的会话只保留最近几次：更早的移到回收站（没有回收站的客户端直接删除）；最近一次、运行中与失败的会话不自动清理': 'Keep only the most recent sessions created by automation tasks; older ones move to the recycle bin (clients without a recycle bin delete them directly). The latest, running and failed sessions are never cleaned automatically',
+    '不自动清理': 'Do not auto-clean', '保留最近 0 次（仅清成功旧会话）': 'Keep last 0 runs (clean old successful sessions only)', '保留最近 1 次': 'Keep last 1 run',
+    '保留最近 2 次': 'Keep last 2 runs', '保留最近 3 次': 'Keep last 3 runs', '保留最近 4 次': 'Keep last 4 runs', '保留最近 5 次': 'Keep last 5 runs',
+    '清理没有标题也没有实际消息的会话（仅处理创建超过 24 小时的会话）': 'Clean sessions with no title and no actual messages (only sessions created more than 24 hours ago)',
+    '清理空壳会话': 'Clean empty sessions', ' 个旧会话': ' old sessions', '自动化会话保留最近 ': 'Keeping the last ', '，已清理 ': ', cleaned ',
+    '已关闭自动化会话清理': 'Automation session cleanup disabled', '保存自动化会话保留设置失败 ': 'Failed to save automation session retention: ', '将清理 ': 'Will clean ',
+    ' 个旧的自动化会话。': ' old automation sessions.',
+    '删除后先进入回收站，7 天后永久删除。': 'Deleted sessions first move to the recycle bin and are permanently removed after 7 days.',
+    '调整自动化会话保留': 'Change automation session retention', '没有可清理的空壳会话': 'No empty sessions to clean',
+    ' 个没有标题也没有实际消息的会话（创建超过 24 小时）。': ' sessions with no title and no actual messages (created more than 24 hours ago).', ' 个空壳会话': ' empty sessions',
+    '清理空壳会话失败': 'Failed to clean empty sessions', '保留最近': 'Keep last',
+    '查看模型额度估算与剩余额度灯': 'View model quota estimates and remaining quota lamps',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -3313,16 +3401,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     var defaults = {
       "keep-accounts-active-1-plus-1": {
         "name": [
-          "逐账号自动保活",
-          "逐账号例行发送固定提示词消息"
+          "逐账号自动保活"
         ],
         "description": [
-          "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
-          "每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活；客户端加载或打开面板时补跑当天漏掉的一次。模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
-          "依次切换所有账号，使用 Hy4 flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
-          "依次切换所有账号，使用 Deepseek-V4.1-Flash 新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
-          "依次切换所有账号，新建会话发送 1+1=，按会话回执等待回复完成，最后恢复开始时的账号。",
-          "依次切换所有账号，等待当前会话输入框出现后发送 1+1=，等待回复完成，最后恢复开始时的账号。"
+          "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号通过独立云端会话完成活跃探测，不切换当前账号、不修改登录态；客户端加载或打开面板时补跑当天漏掉的一次。"
         ]
       },
       "buddy-fuel-station-close-on-account-switch": {
@@ -3631,7 +3713,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   }
 
   function checkinHtml(a) {
-    if (WBS_PROFILE_IS_AI || CAPS.checkin === false) return '';
+    if (CAPS.checkin === false) return '';
     var checked = isCheckedInToday(a);
     return '<span class="wbs-ck wbs-checkin-tag ' + (checked ? 'ok' : 'pending') + '" title="' + (checked ? '今日已签到' : '今日未签到') + '">' + (checked ? '今日已签到' : '今日未签到') + '</span>';
   }
@@ -3985,6 +4067,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       remoteAt: 0,
       remotePending: false,
       remoteDisabled: false,
+      // 模型额度：与后端 /api/model-quota 同步，30 秒缓存。
+      quota: null,
+      quotaAt: 0,
+      quotaPending: false,
+      quotaRequestAt: 0,
+      hy4QuotaChip: null,
     };
     var CONVERSATION_USAGE_ENABLED_KEY = 'workdaddy.session.conversationUsageEnabled';
     var conversationUsageEnabled = true;
@@ -4004,6 +4092,299 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var formatted = usageNumber(value).toFixed(2).replace(/\.00$/, '').replace(/(\.\d)0$/, '$1');
       if (known) return formatted;
       return usageNumber(value) > 0 ? '≥' + formatted : '—';
+    }
+    var MODEL_QUOTA_REFRESH_MS = 30000;
+    function quotaPercentOf(row) {
+      if (!row) return null;
+      if (typeof row.remainPercent === 'number' && isFinite(row.remainPercent)) return Math.max(0, Math.min(100, row.remainPercent));
+      if (typeof row.estimatePercent === 'number' && isFinite(row.estimatePercent)) return Math.max(0, Math.min(100, row.estimatePercent));
+      return null;
+    }
+    function quotaLevelOf(row) {
+      var percent = quotaPercentOf(row);
+      var reason = Number(row && row.limitReason) || 0;
+      var limitResetAt = Number(row && row.limitResetAt) || 0;
+      var activeLimit = (reason === 6000 || reason === 6004) && (!limitResetAt || limitResetAt > Date.now());
+      if (percent === null) return activeLimit ? 'red' : 'gray';
+      if (percent > 50) return activeLimit ? 'yellow' : 'green';
+      if (percent >= 10) return 'yellow';
+      return 'red';
+    }
+    function quotaResetText(row) {
+      var resetAt = Number(row && (row.resetAt || row.limitResetAt || row.estimateResetAt)) || 0;
+      if (!resetAt || !isFinite(resetAt)) return '';
+      var date = new Date(resetAt);
+      var pad = function (value) { return String(value).padStart(2, '0'); };
+      return '重置 ' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    }
+    function quotaStatusText(row) {
+      var percent = quotaPercentOf(row);
+      var now = Date.now();
+      var reason = Number(row && row.limitReason) || 0;
+      var limitResetAt = Number(row && row.limitResetAt) || 0;
+      var activeUsageLimit = reason === 6000 && (!limitResetAt || limitResetAt > now);
+      var activeRateLimit = reason === 6004 && (!limitResetAt || limitResetAt > now);
+      var limitPrefix = activeUsageLimit ? '已达上限 · ' : (activeRateLimit ? '频率限制 · ' : '');
+      var limitReset = (activeUsageLimit || activeRateLimit) ? quotaResetText(row) : '';
+      if (row && typeof row.remainPercent === 'number' && isFinite(row.remainPercent)) {
+        return limitPrefix + '剩余 ' + percent + '%' + (limitReset ? ' · ' + limitReset : '');
+      }
+      if (activeUsageLimit && percent === null) return '用量已达上限' + (limitReset ? ' · ' + limitReset : '');
+      if (activeRateLimit && percent === null) return '频率限制 · ' + (limitReset || '时间未知');
+      if (percent !== null) {
+        var text = '估算剩余 ' + percent + '%';
+        if (row && Number(row.estimateQuota) > 0) {
+          text = '约剩 ' + formatUsageCredit(Number(row.estimateQuota) * percent / 100, true) + ' 积分 · ' + percent + '%';
+        } else if (row && Number(row.estimateQuotaTokens) > 0) {
+          text = '约剩 ' + formatUsageTokens(Number(row.estimateQuotaTokens) * percent / 100) + ' · ' + percent + '%';
+        }
+        return text;
+      }
+      return '';
+    }
+    function quotaRowHtml(row) {
+      var percent = quotaPercentOf(row);
+      var level = quotaLevelOf(row);
+      var status = quotaStatusText(row);
+      var reset = quotaResetText(row);
+      var hint = wbsTranslateString('该模型额度需使用一天后达到限额后估算', WBS_LANGUAGE);
+      var name = String(row && (row.name || row.id) || '');
+      var rate = row && row.creditRate !== null && row.creditRate !== undefined
+        ? (Number(row.creditRate) === 0 ? wbsTranslateString('免费额度', WBS_LANGUAGE) : '×' + row.creditRate)
+        : '';
+      return '<div class="wbs-model-quota-row is-' + level + '">' +
+        '<span class="wbs-quota-lamp is-' + level + '" aria-hidden="true"></span>' +
+        '<span class="wbs-model-quota-name" title="' + escAttr(name) + '">' + esc(name) + '</span>' +
+        (rate ? '<span class="wbs-model-quota-rate">' + esc(rate) + '</span>' : '') +
+        (percent !== null
+          ? '<span class="wbs-model-quota-track" role="img" aria-label="' + escAttr(status) + '"><i style="width:' + Math.max(1, Math.min(100, percent)) + '%"></i></span><b class="wbs-model-quota-value" title="' + escAttr(status + (reset ? ' · ' + reset : '')) + '">' + esc(status) + '</b>'
+          : '<span class="wbs-model-quota-empty" title="' + escAttr(activeHint(row, hint)) + '">' + esc(activeHint(row, hint)) + '</span>') +
+        '</div>';
+    }
+    function activeHint(row, fallback) {
+      var status = quotaStatusText(row);
+      if (status) return status;
+      return fallback;
+    }
+    function renderUsageQuota() {
+      var popover = conversationUsage.popover;
+      if (!popover) return;
+      var section = popover.querySelector('.wbs-session-usage-quota');
+      if (!section) return;
+      var data = conversationUsage.quota;
+      var models = data && Array.isArray(data.models) ? data.models.slice(0, 40) : [];
+      section.hidden = !models.length;
+      if (!models.length) return;
+      var body = section.querySelector('.wbs-session-usage-quota-body');
+      if (!body) return;
+      body.innerHTML = models.map(quotaRowHtml).join('');
+      var note = section.querySelector('.wbs-session-usage-quota-note');
+      if (note) note.textContent = models.some(function (row) { return row.estimatePercent !== null && row.remainPercent === null; })
+        ? wbsTranslateString('估算值仅供参考', WBS_LANGUAGE) : '';
+    }
+    function refreshUsageQuota(force) {
+      var now = Date.now();
+      if (!force && conversationUsage.quotaAt && now - conversationUsage.quotaAt < MODEL_QUOTA_REFRESH_MS) {
+        renderUsageQuota();
+        return;
+      }
+      if (conversationUsage.quotaPending) return;
+      if (!force && conversationUsage.quotaRequestAt && now - conversationUsage.quotaRequestAt < 8000) return;
+      conversationUsage.quotaPending = true;
+      conversationUsage.quotaRequestAt = now;
+      api('/api/model-quota').then(function (result) {
+        if (!alive) return;
+        conversationUsage.quota = result || null;
+        conversationUsage.quotaAt = Date.now();
+        conversationUsage.quotaPending = false;
+        renderUsageQuota();
+        updateHy4QuotaChip();
+        var modalBody = document.querySelector('.wbs-model-quota-modal .wbs-model-quota-modal-body');
+        if (modalBody) renderModelQuotaModalBody(modalBody, result);
+      }).catch(function () {
+        conversationUsage.quotaPending = false;
+      });
+    }
+    function hy4QuotaRow() {
+      var data = conversationUsage.quota;
+      var models = data && Array.isArray(data.models) ? data.models : [];
+      for (var i = 0; i < models.length; i++) {
+        var row = models[i];
+        if (row && (row.freeId || row.id === 'hy4flash-free')) return row;
+      }
+      for (var j = 0; j < models.length; j++) if (quotaPercentOf(models[j]) !== null) return models[j];
+      for (var k = 0; k < models.length; k++) {
+        var candidate = models[k];
+        if (candidate && /hy4flash|hy4 flash/i.test(String(candidate.id || '') + ' ' + String(candidate.name || ''))) return candidate;
+      }
+      return null;
+    }
+    function currentSelectedModelIsHy4Flash() {
+      var selectors = ['.cr-model-selector__trigger-label', '.cr-model-selector__trigger', '.cr-model-selector'];
+      for (var i = 0; i < selectors.length; i++) {
+        var nodes = document.querySelectorAll(selectors[i]);
+        for (var j = 0; j < nodes.length; j++) {
+          var node = nodes[j];
+          if (!node || !node.getClientRects || node.getClientRects().length === 0) continue;
+          var text = String(node.textContent || '').trim();
+          if (!text) continue;
+          var normalized = text.toLowerCase().replace(/[^a-z0-9]+/g, '');
+          if (normalized) return normalized.indexOf('hy4flash') !== -1;
+        }
+      }
+      return false;
+    }
+    function ensureHy4QuotaChip() {
+      var toolbar = document.querySelector('.cr-input-toolbar__right') || document.querySelector('.cr-input-toolbar');
+      if (!toolbar) return null;
+      var chip = conversationUsage.hy4QuotaChip;
+      if (!chip || !chip.isConnected) {
+        chip = document.createElement('span');
+        chip.className = 'wbs-hy4-quota';
+        chip.id = 'wbs-hy4-quota';
+        chip.hidden = true;
+        chip.setAttribute('role', 'status');
+        conversationUsage.hy4QuotaChip = chip;
+      }
+      if (chip.parentNode !== toolbar) {
+        var modelSelector = toolbar.querySelector('.cr-model-selector');
+        if (modelSelector && modelSelector.parentNode === toolbar) toolbar.insertBefore(chip, modelSelector);
+        else toolbar.appendChild(chip);
+      }
+      return chip;
+    }
+    var hy4ChipObserver = null;
+    var hy4ChipObservedEl = null;
+    var hy4ChipFrameRequested = false;
+    function scheduleHy4ChipUpdate() {
+      if (!alive || hy4ChipFrameRequested) return;
+      hy4ChipFrameRequested = true;
+      requestBuildFrame(function () {
+        hy4ChipFrameRequested = false;
+        if (alive) updateHy4QuotaChip();
+      });
+    }
+    function observeHy4ModelSelector() {
+      if (typeof MutationObserver === 'undefined') return;
+      var modelEl = document.querySelector('.cr-model-selector') || document.querySelector('.cr-input-toolbar__right') || document.querySelector('.cr-input-toolbar');
+      if (!modelEl || modelEl === hy4ChipObservedEl) return;
+      if (hy4ChipObserver) { try { hy4ChipObserver.disconnect(); } catch (_) {} }
+      hy4ChipObservedEl = modelEl;
+      hy4ChipObserver = new MutationObserver(scheduleHy4ChipUpdate);
+      hy4ChipObserver.observe(modelEl, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ['class', 'aria-label', 'title'],
+      });
+    }
+    function updateHy4QuotaChip() {
+      observeHy4ModelSelector();
+      var chip = conversationUsage.hy4QuotaChip;
+      var isHy4 = currentSelectedModelIsHy4Flash();
+      var toolbar = document.querySelector('.cr-input-toolbar__right') || document.querySelector('.cr-input-toolbar');
+      if (!isHy4 || !toolbar) {
+        if (chip && !chip.hidden) chip.hidden = true;
+        return;
+      }
+      chip = ensureHy4QuotaChip();
+      if (!chip) return;
+      var row = hy4QuotaRow();
+      var percent = row ? quotaPercentOf(row) : null;
+      var reason = Number(row && row.limitReason) || 0;
+      var limitResetAt = Number(row && row.limitResetAt) || 0;
+      var activeUsage = reason === 6000 && (!limitResetAt || limitResetAt > Date.now());
+      var activeRate = reason === 6004 && (!limitResetAt || limitResetAt > Date.now());
+      var label;
+      if (activeRate) label = wbsTranslateString('Hy4 频率限制', WBS_LANGUAGE);
+      else if (activeUsage) label = wbsTranslateString('Hy4 已达上限', WBS_LANGUAGE);
+      else if (percent !== null) label = wbsTranslateString('Hy4 额度 ', WBS_LANGUAGE) + percent + '%';
+      else label = wbsTranslateString('Hy4 额度 ', WBS_LANGUAGE) + '--';
+      var nextClass = 'wbs-hy4-quota is-' + (row ? quotaLevelOf(row) : 'gray');
+      var nextTitle = row ? ('Hy4 flash · ' + wbsTranslateString(quotaStatusText(row) || '', WBS_LANGUAGE)) : 'Hy4 flash';
+      if (chip.textContent !== label) chip.textContent = label;
+      if (chip.className !== nextClass) chip.className = nextClass;
+      if (chip.title !== nextTitle) chip.title = nextTitle;
+      if (chip.hidden) chip.hidden = false;
+      refreshUsageQuota(false);
+    }
+    function quotaModalRowHtml(row) {
+      var percent = quotaPercentOf(row);
+      var level = quotaLevelOf(row);
+      var status = quotaStatusText(row);
+      var reset = quotaResetText(row);
+      var name = String(row && (row.name || row.id) || '');
+      var description = String((WBS_LANGUAGE === 'en' ? row && row.descriptionEn : row && row.descriptionZh) || (row && row.descriptionZh) || '');
+      var badges = (row && Array.isArray(row.badges) ? row.badges : []).map(function (badge) {
+        return '<span class="wbs-model-quota-badge">' + esc(String(badge && badge.label || '')) + '</span>';
+      }).join('');
+      var rate = row && row.creditRate !== null && row.creditRate !== undefined
+        ? (Number(row.creditRate) === 0 ? wbsTranslateString('免费额度', WBS_LANGUAGE) : '×' + row.creditRate + ' 积分')
+        : '';
+      var meta = [];
+      if (Number(row && row.todayCredits) > 0) meta.push('今日 ' + formatUsageCredit(Number(row.todayCredits), true) + ' 积分' + (Number(row.todayCalls) > 0 ? ' · ' + row.todayCalls + ' 次调用' : ''));
+      if (Number(row && row.estimateQuota) > 0) meta.push('估算额度 ' + formatUsageCredit(Number(row.estimateQuota), true) + ' 积分');
+      if (Number(row && row.estimateQuotaTokens) > 0) meta.push('约 ' + formatUsageTokens(Number(row.estimateQuotaTokens)) + ' token');
+      if (row && row.estimateShared) meta.push('共享估算');
+      if (reset) meta.push(reset);
+      if (row && row.remainPercent !== null && row.remainPercent !== undefined) meta.push('官方额度');
+      return '<section class="wbs-model-quota-card is-' + level + '">' +
+        '<div class="wbs-model-quota-card-head"><span class="wbs-quota-lamp is-' + level + '" aria-hidden="true"></span>' +
+        '<b class="wbs-model-quota-name" title="' + escAttr(name) + '">' + esc(name) + '</b>' + badges +
+        (rate ? '<span class="wbs-model-quota-rate">' + esc(rate) + '</span>' : '') + '</div>' +
+        '<div class="wbs-model-quota-card-meter">' +
+        (percent !== null
+          ? '<span class="wbs-model-quota-track" role="img" aria-label="' + escAttr(status) + '"><i style="width:' + Math.max(1, Math.min(100, percent)) + '%"></i></span><b class="wbs-model-quota-value">' + esc(status) + '</b>'
+          : '<span class="wbs-model-quota-hint">' + esc(activeHint(row, wbsTranslateString('该模型额度需使用一天后达到限额后估算', WBS_LANGUAGE))) + '</span>') +
+        '</div>' +
+        (meta.length ? '<div class="wbs-model-quota-card-meta">' + meta.map(function (item) { return '<span>' + esc(item) + '</span>'; }).join('') + '</div>' : '') +
+        (description ? '<div class="wbs-model-quota-card-desc">' + esc(description) + '</div>' : '') +
+        '</section>';
+    }
+    function renderModelQuotaModalBody(container, result) {
+      if (!container) return;
+      var models = result && Array.isArray(result.models) ? result.models : [];
+      if (!models.length) {
+        container.innerHTML = '<div class="wbs-empty">' + esc((result && result.error) || wbsTranslateString('暂无模型额度数据', WBS_LANGUAGE)) + '</div>';
+        return;
+      }
+      var account = result && result.account || {};
+      var summary = [];
+      if (typeof account.credits === 'number') summary.push('账号剩余 ' + formatUsageCredit(account.credits, true) + ' 积分');
+      if (account.unlimited) summary.push('不限额度');
+      if (typeof account.todayCredits === 'number') summary.push('今日消耗 ' + formatUsageCredit(account.todayCredits, true) + ' 积分');
+      container.innerHTML = (summary.length ? '<div class="wbs-model-quota-summary">' + summary.map(function (item) { return '<span>' + esc(item) + '</span>'; }).join('') + '</div>' : '') +
+        models.map(quotaModalRowHtml).join('');
+    }
+    function openModelQuotaModal() {
+      var mask = document.createElement('div');
+      mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
+      mask.innerHTML = '<div class="wbs-modal wbs-model-quota-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-model-quota-title">' +
+        '<div class="wbs-modal-title" id="wbs-model-quota-title">模型额度</div>' +
+        '<div class="wbs-modal-body wbs-model-quota-modal-body"><div class="wbs-empty">正在读取模型额度…</div></div>' +
+        '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" data-model-quota-refresh>刷新</button><button class="wbs-modal-btn wbs-modal-ok" type="button" data-model-quota-close>关闭</button></div></div>';
+      (panel || root).appendChild(mask);
+      var body = mask.querySelector('.wbs-model-quota-modal-body');
+      function load() {
+        if (body) body.innerHTML = '<div class="wbs-empty">正在读取模型额度…</div>';
+        api('/api/model-quota').then(function (result) {
+          conversationUsage.quota = result || null;
+          conversationUsage.quotaAt = Date.now();
+          if (body && body.isConnected) renderModelQuotaModalBody(body, result);
+          renderUsageQuota();
+        }).catch(function (error) {
+          if (body && body.isConnected) body.innerHTML = '<div class="wbs-empty">' + esc((error && error.message) || wbsTranslateString('额度查询失败', WBS_LANGUAGE)) + '</div>';
+        });
+      }
+      function close() { if (mask.__wbsKeyHandler) document.removeEventListener('keydown', mask.__wbsKeyHandler, true); if (mask.parentNode) mask.parentNode.removeChild(mask); }
+      mask.addEventListener('click', function (event) {
+        if (event.target === mask || (event.target.closest && event.target.closest('[data-model-quota-close]'))) { close(); return; }
+        if (event.target.closest && event.target.closest('[data-model-quota-refresh]')) load();
+      });
+      mask.__wbsKeyHandler = function (event) { if (event.key === 'Escape') close(); };
+      document.addEventListener('keydown', mask.__wbsKeyHandler, true);
+      load();
     }
     function usageSurface() {
       var selectedId = '';
@@ -4188,6 +4569,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!conversationUsage.summary || !conversationUsage.popover) return;
       if (conversationUsage.popoverTimer) clearTimeout(conversationUsage.popoverTimer);
       conversationUsage.popover.classList.add('is-visible');
+      refreshUsageQuota(false);
       positionUsagePopover();
     }
     function scheduleHideUsagePopover() {
@@ -4392,6 +4774,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         detailHead.appendChild(el('span', '', '积分'));
         popover.appendChild(detailHead);
         popover.appendChild(el('div', 'wbs-session-usage-detail-body'));
+        var quotaSection = el('div', 'wbs-session-usage-quota');
+        quotaSection.hidden = true;
+        var quotaHead = el('div', 'wbs-session-usage-quota-head');
+        quotaHead.appendChild(el('span', 'wbs-session-usage-quota-title', '模型额度'));
+        quotaHead.appendChild(el('span', 'wbs-session-usage-quota-note'));
+        quotaSection.appendChild(quotaHead);
+        quotaSection.appendChild(el('div', 'wbs-session-usage-quota-body'));
+        popover.appendChild(quotaSection);
         conversationUsage.popover = popover;
         document.body.appendChild(popover);
         listen(popover, 'mouseenter', showUsagePopover);
@@ -4468,6 +4858,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function syncConversationUsage() {
       if (!alive) return;
+      updateHy4QuotaChip();
       if (!conversationUsageEnabled) {
         if (conversationUsage.summary) conversationUsage.summary.remove();
         if (conversationUsage.spacer) conversationUsage.spacer.remove();
@@ -4515,6 +4906,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
     listen(window, 'scroll', scheduleUsageReposition, true);
+    listen(document, 'click', function () {
+      scheduleHy4ChipUpdate();
+      setBuildTimeout(scheduleHy4ChipUpdate, 60);
+      setBuildTimeout(scheduleHy4ChipUpdate, 250);
+    }, true);
     setBuildInterval(syncConversationUsage, 800);
     setBuildTimeout(syncConversationUsage, 120);
     registerDisposer(function () {
@@ -4524,10 +4920,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (conversationUsage.summary) conversationUsage.summary.remove();
       if (conversationUsage.popover) conversationUsage.popover.remove();
       if (conversationUsage.spacer) conversationUsage.spacer.remove();
+      if (conversationUsage.hy4QuotaChip) conversationUsage.hy4QuotaChip.remove();
+      if (hy4ChipObserver) { try { hy4ChipObserver.disconnect(); } catch (_) {} }
+      hy4ChipObserver = null;
+      hy4ChipObservedEl = null;
       conversationUsage.summary = null;
       conversationUsage.popover = null;
       conversationUsage.spacer = null;
       conversationUsage.controller = null;
+      conversationUsage.hy4QuotaChip = null;
     });
     var toastRuntime = window.__wbsToastRuntime;
     if (!toastRuntime) throw new Error('通知组件未加载');
@@ -7911,6 +8312,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       setBuildInterval(syncAutomationStopPosition, 250);
       setBuildTimeout(refreshAutomationStop, 700);
     }
+    var LOW_LOAD_KEY = 'workdaddy.low-load.' + PROFILE_ID;
+    function lowLoadEnabled() { try { return localStorage.getItem(LOW_LOAD_KEY) === '1'; } catch (_) { return false; } }
+    function applyLowLoad(enabled) { if (root && root.classList) root.classList.toggle('wbs-low-load', !!enabled); }
+    function setLowLoadEnabled(enabled) {
+      try { localStorage.setItem(LOW_LOAD_KEY, enabled ? '1' : '0'); } catch (_) {}
+      applyLowLoad(enabled);
+      toast(enabled ? '低负载模式已开启' : '低负载模式已关闭', false, root);
+    }
+    applyLowLoad(lowLoadEnabled());
     var fabAppearance = createFabAppearance({
       fab: fab, root: root, storage: localStorage, key: 'wbs-fab-style-' + PROFILE_ID,
       defaultStyle: CAPS.nativeComposer ? 'black' : CAPS.robotStyle,
@@ -8202,6 +8612,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-acct-io wbs-acct-icon" type="button" data-act="token-stats" title="用量统计" aria-label="用量统计">' + TOKEN_STATS_ICON + '</button>' +
         '<button class="wbs-acct-io wbs-acct-icon" type="button" data-act="export" title="选择账号并输入密码后导出备份" aria-label="导出账号">' + EXPORT_ICON + '</button>' +
         '<button class="wbs-acct-io wbs-acct-icon" type="button" data-act="import" title="从加密导出文件导入账号备份" aria-label="导入账号">' + IMPORT_ICON + '</button>' +
+        '<button class="wbs-acct-io wbs-acct-icon" type="button" data-act="account-pool" title="账号互通：从其他产品导入已登录账号" aria-label="账号互通"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h13l-3-3M20 17H7l3 3"/></svg></button>' +
         '<button class="wbs-acct-io wbs-acct-icon" type="button" data-act="account-more" title="账号设置" aria-label="账号设置"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.75a2 2 0 0 1 2 1.4l.4 1.1 1.15.47 1.06-.48a2 2 0 0 1 2.4.45l.8.8a2 2 0 0 1 .45 2.4l-.48 1.06.47 1.15 1.1.4a2 2 0 0 1 0 3.8l-1.1.4-.47 1.15.48 1.06a2 2 0 0 1-.45 2.4l-.8.8a2 2 0 0 1-2.4.45l-1.06-.48-1.15.47-.4 1.1a2 2 0 0 1-3.8 0l-.4-1.1-1.15-.47-1.06.48a2 2 0 0 1-2.4-.45l-.8-.8a2 2 0 0 1-.45-2.4l.48-1.06-.47-1.15-1.1-.4a2 2 0 0 1 0-3.8l1.1-.4.47-1.15-.48-1.06a2 2 0 0 1 .45-2.4l.8-.8a2 2 0 0 1 2.4-.45l1.06.48 1.15-.47.4-1.1A2 2 0 0 1 12 2.75Z"/><circle cx="12" cy="12.5" r="3"/></svg></button>' +
         '</div>' +
         '</div>' +
@@ -8222,6 +8633,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       root.querySelector('[data-act="import"]').addEventListener('click', function () {
         openAccountImportChoice();
       });
+      var poolBtn = root.querySelector('[data-act="account-pool"]');
+      if (poolBtn) poolBtn.addEventListener('click', openAccountPoolModal);
       root.querySelector('#wbs-import-file').addEventListener('change', onImportFile);
     }
 
@@ -9169,6 +9582,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         (items.length ? '<div class="wbs-transfer-select-head"><span>' + esc(options.selectionLabel || '选择内容') + '</span>' +
           '<button class="wbs-transfer-toggle" type="button" id="wbs-transfer-toggle">取消全选</button></div>' +
           '<div class="wbs-transfer-list">' + itemHtml + '</div>' : '') +
+        (options.showAttachmentOption ? '<label class="wbs-transfer-option wbs-transfer-attachment-option"><input type="checkbox" id="wbs-transfer-attachments" checked><span class="wbs-transfer-copy"><span class="wbs-transfer-title">包含附件文件</span><span class="wbs-transfer-sub">关闭后只导出会话聊天记录，不含图片与附件</span></span></label>' : '') +
         '<label class="wbs-password-field"><span>密码' + (requirePassword ? '' : '（旧版文件可留空）') + '</span>' +
         '<input id="wbs-transfer-password" type="password" autocomplete="new-password" placeholder="' + esc(options.passwordPlaceholder || '请输入密码') + '"></label>' +
         '<div class="wbs-password-hint">' + esc(options.hint || (requirePassword ? '密码不能为空，请妥善保管。' : '新版文件请输入密码。')) + '</div>' +
@@ -9249,8 +9663,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         error.textContent = '';
         confirm.disabled = true;
         confirm.textContent = '处理中…';
+        var attachmentCheck = mask.querySelector('#wbs-transfer-attachments');
+        var transferOptions = { includeAttachments: attachmentCheck ? !!attachmentCheck.checked : true };
         Promise.resolve().then(function () {
-          return options.onConfirm(value, selectedIds());
+          return options.onConfirm(value, selectedIds(), transferOptions);
         }).then(function (result) {
           if (!options.keepOpenOnSuccess) {
             close();
@@ -9462,6 +9878,72 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         root.querySelector('#wbs-import-file').click();
       });
       sync();
+    }
+
+    function openAccountPoolModal() {
+      var existing = root.querySelector('#wbs-account-pool-modal');
+      if (existing) existing.remove();
+      var mask = document.createElement('div');
+      mask.className = 'wbs-panel-modal-mask';
+      mask.id = 'wbs-account-pool-modal';
+      mask.innerHTML = '<div class="wbs-login-modal wbs-import-choice-modal" role="dialog" aria-modal="true" aria-labelledby="wbs-account-pool-title">' +
+        '<div class="wbs-login-modal-title" id="wbs-account-pool-title">从其他产品导入账号</div>' +
+        '<div class="wbs-login-body" id="wbs-account-pool-list" role="group" aria-label="其他产品账号">' +
+        '<div class="wbs-account-pool-empty">正在读取其他产品账号…</div></div>' +
+        '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" data-pool-cancel>取消</button><button class="wbs-modal-btn wbs-modal-ok" type="button" data-pool-confirm disabled>导入选中</button></div>' +
+        '</div>';
+      (panel || root).appendChild(mask);
+      var listEl = mask.querySelector('#wbs-account-pool-list');
+      var confirmBtn = mask.querySelector('[data-pool-confirm]');
+      var cancelBtn = mask.querySelector('[data-pool-cancel]');
+      function close() { mask.remove(); }
+      cancelBtn.addEventListener('click', close);
+      mask.addEventListener('click', function (ev) { if (ev.target === mask) close(); });
+      mask.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { ev.preventDefault(); close(); } });
+      function syncConfirm() {
+        var checked = listEl.querySelectorAll('input[data-pool-account]:checked').length;
+        confirmBtn.disabled = !checked;
+      }
+      listEl.addEventListener('change', syncConfirm);
+      api('/api/accounts/pool').then(function (result) {
+        var products = (result && result.products) || [];
+        var html = '';
+        products.forEach(function (product) {
+          var accounts = (product.accounts || []).filter(function (item) { return !item.existing; });
+          if (!accounts.length) return;
+          html += '<div class="wbs-account-pool-product">' + esc(product.profileName || product.profileId) + '</div>';
+          accounts.forEach(function (item) {
+            var label = (item.nickname || item.uid) + (item.phone ? '（' + item.phone + '）' : '');
+            html += '<label class="wbs-transfer-option' + (item.authValid ? ' selected' : '') + '">' +
+              '<input type="checkbox" data-pool-account="1" data-profile-id="' + escAttr(item.profileId) + '" data-uid="' + escAttr(item.uid) + '"' + (item.authValid ? ' checked' : ' disabled') + '>' +
+              '<span class="wbs-transfer-copy"><span class="wbs-transfer-title">' + esc(label) + '</span>' +
+              '<span class="wbs-transfer-sub">' + esc(item.profileName || item.profileId) + (item.authValid ? '' : ' · 账号备份不可用') + '</span></span></label>';
+          });
+        });
+        listEl.innerHTML = html || '<div class="wbs-account-pool-empty">其他产品还没有保存过账号</div>';
+        syncConfirm();
+      }).catch(function (error) {
+        listEl.innerHTML = '<div class="wbs-account-pool-empty">读取失败: ' + esc(error.message || error) + '</div>';
+      });
+      confirmBtn.addEventListener('click', function () {
+        var selected = [];
+        listEl.querySelectorAll('input[data-pool-account]:checked').forEach(function (input) {
+          selected.push({ profileId: input.getAttribute('data-profile-id'), uid: input.getAttribute('data-uid') });
+        });
+        if (!selected.length) { toast('请至少选择一个账号', true, root); return; }
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = '导入中…';
+        api('/api/accounts/pool/import', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ accounts: selected }) }).then(function (result) {
+          var count = Number(result && result.imported && result.imported.length) || 0;
+          toast('已导入 ' + count + ' 个账号', false, root);
+          close();
+          loadAccounts();
+        }).catch(function (error) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '导入选中';
+          toast('导入失败: ' + (error.message || error), true, root);
+        });
+      });
     }
 
     function formatTokenCount(value) {
@@ -10183,7 +10665,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function buildAutomationPane() {
       if (!automationPane) return;
       automationPane.dataset.built = '1';
-      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, discovery: null, discoveryLoading: true, discoveryError: '' };
+      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, discovery: null, discoveryLoading: true, discoveryError: '', retention: { enabled: false, keep: 1, tracked: 0, maxKeep: 5 }, retentionBusy: false };
       function comparePackageVersions(left, right) {
         var a = String(left || '').split('.').map(Number), b = String(right || '').split('.').map(Number);
         for (var i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) ? 1 : -1; }
@@ -10510,6 +10992,113 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         mask.remove();
         if (mask.__wbsFocusBefore && mask.__wbsFocusBefore.isConnected) mask.__wbsFocusBefore.focus();
       }
+      function applyAutomationRetention(settings) {
+        var enabled = !!(settings && settings.enabled);
+        var keep = Number(settings && settings.keep);
+        if (!isFinite(keep) || keep < 0 || keep > 5) keep = 1;
+        automationState.retention = { enabled: enabled, keep: Math.round(keep), tracked: Number(settings && settings.tracked) || 0, maxKeep: Number(settings && settings.maxKeep) || 5 };
+        var select = automationPane.querySelector('#wbs-auto-retention-select');
+        if (select) select.value = enabled ? String(automationState.retention.keep) : 'off';
+      }
+      function loadAutomationRetention() {
+        return api('/api/automations/session-retention').then(function (result) { applyAutomationRetention(result); }).catch(function () {});
+      }
+      function automationRetentionModal(title, bodyText, confirmText, onConfirm, onCancel) {
+        var mask = document.createElement('div');
+        mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
+        mask.innerHTML = '<div class="wbs-modal" role="dialog" aria-modal="true"><div class="wbs-modal-title"></div><div class="wbs-modal-body"></div><div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" data-auto-confirm="cancel">取消</button><button class="wbs-modal-btn wbs-modal-ok" type="button" data-auto-confirm="ok"></button></div></div>';
+        mask.querySelector('.wbs-modal-title').textContent = title;
+        mask.querySelector('.wbs-modal-body').textContent = bodyText;
+        mask.querySelector('.wbs-modal-body').style.whiteSpace = 'pre-line';
+        mask.querySelector('[data-auto-confirm="ok"]').textContent = confirmText || '确定';
+        (panel || root).appendChild(mask);
+        function close() { closePanelModal(mask); }
+        mask.addEventListener('click', function (event) {
+          if (event.target === mask || (event.target.getAttribute && event.target.getAttribute('data-auto-confirm') === 'cancel')) {
+            close();
+            if (onCancel) onCancel();
+            return;
+          }
+          if (event.target.getAttribute && event.target.getAttribute('data-auto-confirm') === 'ok') { close(); onConfirm(); }
+        });
+        mask.__wbsKeyHandler = function (event) { if (event.key === 'Escape') { close(); if (onCancel) onCancel(); } };
+        document.addEventListener('keydown', mask.__wbsKeyHandler, true);
+        applyI18n(mask);
+      }
+      function saveAutomationRetention(enabled, keep, confirm) {
+        return api('/api/automations/session-retention', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: enabled, keep: keep, confirm: confirm === true }),
+        });
+      }
+      function onAutomationRetentionChange() {
+        var select = automationPane.querySelector('#wbs-auto-retention-select');
+        if (!select || automationState.retentionBusy) return;
+        var raw = String(select.value || 'off');
+        var enabled = raw !== 'off';
+        var keep = enabled ? Math.max(0, Math.min(5, Math.round(Number(raw) || 0))) : (automationState.retention.keep || 1);
+        var revert = function () { select.value = automationState.retention.enabled ? String(automationState.retention.keep) : 'off'; };
+        automationState.retentionBusy = true;
+        select.disabled = true;
+        var finish = function () {
+          select.disabled = true;
+          saveAutomationRetention(enabled, keep, true).then(function (result) {
+            automationState.retentionBusy = false;
+            select.disabled = false;
+            applyAutomationRetention(result);
+            toast(enabled ? ('自动化会话保留最近 ' + keep + ' 次' + (result && result.pruned ? '，已清理 ' + result.pruned + ' 个旧会话' : '')) : '已关闭自动化会话清理', false, root);
+            if (result && result.warning) toast(result.warning, true, root);
+            load();
+          }).catch(function (error) {
+            automationState.retentionBusy = false;
+            select.disabled = false;
+            revert();
+            toast('保存自动化会话保留设置失败 ' + ((error && error.message) || error), true, root);
+          });
+        };
+        var cancel = function () { automationState.retentionBusy = false; select.disabled = false; revert(); };
+        api('/api/automations/session-retention', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: enabled, keep: keep, preview: true }),
+        }).then(function (preview) {
+          var total = Number(preview && preview.total) || 0;
+          if (!enabled || !total) { finish(); return; }
+          var body = '将清理 ' + total + ' 个旧的自动化会话。\n' + (CAPS.automationRecycleBin === false
+            ? '删除后无法恢复。'
+            : '删除后先进入回收站，7 天后永久删除。');
+          automationRetentionModal('调整自动化会话保留', body, '清理', finish, cancel);
+        }).catch(function (error) {
+          cancel();
+          toast('保存自动化会话保留设置失败 ' + ((error && error.message) || error), true, root);
+        });
+      }
+      function cleanupEmptySessions() {
+        var button = automationPane.querySelector('#wbs-auto-clean-empty');
+        if (!button || button.disabled) return;
+        button.disabled = true;
+        var restore = function () { button.disabled = false; };
+        api('/api/sessions/cleanup-empty', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ preview: true }),
+        }).then(function (preview) {
+          var total = Number(preview && preview.total) || 0;
+          if (!total) { restore(); toast('没有可清理的空壳会话', false, root); return; }
+          var body = '将清理 ' + total + ' 个没有标题也没有实际消息的会话（创建超过 24 小时）。\n' + (CAPS.automationRecycleBin === false
+            ? '删除后无法恢复。'
+            : '删除后先进入回收站，7 天后永久删除。');
+          automationRetentionModal('清理空壳会话', body, '清理', function () {
+            api('/api/sessions/cleanup-empty', {
+              method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }),
+            }).then(function (result) {
+              toast('已清理 ' + ((result && result.deleted) || 0) + ' 个空壳会话', false, root);
+            }).catch(function (error) {
+              toast(error.message || '清理空壳会话失败', true, root);
+            }).finally(restore);
+          }, restore);
+        }).catch(function (error) {
+          restore();
+          toast(error.message || '清理空壳会话失败', true, root);
+        });
+      }
       function showAutomationConfirm(title, bodyText, onConfirm, confirmText) {
         var mask = document.createElement('div');
         mask.className = 'wbs-modal-mask wbs-modal-mask-panel';
@@ -10711,7 +11300,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (typeof window.__wbsStartAutomationPicker === 'function') window.__wbsStartAutomationPicker();
         else toast('元素拾取器尚未加载', true, root);
       }
-      automationPane.innerHTML = '<div class="wbs-pcard wbs-auto-card"><div class="wbs-auto-toolbar"><div class="wbs-pcard-title">自动化<span class="wbs-pcard-sub" id="wbs-auto-count"></span></div><button type="button" class="wbs-auto-textbtn" id="wbs-auto-cap">自动化接口协议 V3</button><div class="wbs-auto-toolbar-actions"><div class="wbs-auto-normal-actions" id="wbs-auto-normal-actions"><button class="wbs-sess-bbtn wbs-auto-pick-btn is-loading" type="button" id="wbs-auto-discover" disabled>' + AUTO_DISCOVER_SVG + '<span>正在发现…</span></button><button class="wbs-sess-bbtn wbs-auto-pick-btn" type="button" id="wbs-auto-pick">' + AUTO_PICK_SVG + '<span>拾取元素</span></button><div class="wbs-auto-right-actions"><button class="wbs-sess-bbtn" type="button" id="wbs-auto-create">让 WorkBuddy 帮我创建</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch">批量操作</button></div></div><div class="wbs-auto-batch-actions" id="wbs-auto-batch-actions" style="display:none"><span class="wbs-auto-batch-count" id="wbs-auto-batch-count">已选 0</span><button class="wbs-sess-bbtn" type="button" id="wbs-auto-select-all">全选</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-export" disabled>' + EXPORT_ICON + '<span>导出</span></button><button class="wbs-sess-bbtn wbs-sess-delbtn" type="button" id="wbs-auto-batch-apply">' + TRASH_SVG + '<span>删除选中</span></button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch-cancel">取消</button></div></div></div><div class="wbs-auto-list" id="wbs-auto-list"></div></div>';
+      automationPane.innerHTML = '<div class="wbs-pcard wbs-auto-card"><div class="wbs-auto-toolbar"><div class="wbs-pcard-title">自动化<span class="wbs-pcard-sub" id="wbs-auto-count"></span></div><button type="button" class="wbs-auto-textbtn" id="wbs-auto-cap">自动化接口协议 V3</button><div class="wbs-auto-toolbar-actions"><div class="wbs-auto-normal-actions" id="wbs-auto-normal-actions"><button class="wbs-sess-bbtn wbs-auto-pick-btn is-loading" type="button" id="wbs-auto-discover" disabled>' + AUTO_DISCOVER_SVG + '<span>正在发现…</span></button><button class="wbs-sess-bbtn wbs-auto-pick-btn" type="button" id="wbs-auto-pick">' + AUTO_PICK_SVG + '<span>拾取元素</span></button><div class="wbs-auto-right-actions"><button class="wbs-sess-bbtn" type="button" id="wbs-auto-create">让 WorkBuddy 帮我创建</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch">批量操作</button></div></div><div class="wbs-auto-batch-actions" id="wbs-auto-batch-actions" style="display:none"><span class="wbs-auto-batch-count" id="wbs-auto-batch-count">已选 0</span><button class="wbs-sess-bbtn" type="button" id="wbs-auto-select-all">全选</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-export" disabled>' + EXPORT_ICON + '<span>导出</span></button><button class="wbs-sess-bbtn wbs-sess-delbtn" type="button" id="wbs-auto-batch-apply">' + TRASH_SVG + '<span>删除选中</span></button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch-cancel">取消</button></div></div><div class="wbs-auto-retention" id="wbs-auto-retention"><span class="wbs-sess-flabel">自动化会话</span><select class="wbs-sess-select wbs-sess-scope-select" id="wbs-auto-retention-select" aria-label="自动化会话保留次数" title="自动化任务新建的会话只保留最近几次：更早的移到回收站（没有回收站的客户端直接删除）；最近一次、运行中与失败的会话不自动清理"><option value="off">不自动清理</option><option value="0">保留最近 0 次（仅清成功旧会话）</option><option value="1">保留最近 1 次</option><option value="2">保留最近 2 次</option><option value="3">保留最近 3 次</option><option value="4">保留最近 4 次</option><option value="5">保留最近 5 次</option></select><button class="wbs-sess-bbtn" type="button" id="wbs-auto-clean-empty" title="清理没有标题也没有实际消息的会话（仅处理创建超过 24 小时的会话）">清理空壳会话</button></div></div><div class="wbs-auto-list" id="wbs-auto-list"></div></div>';
       automationPane.querySelector('#wbs-auto-export').addEventListener('click', exportAutomationTasks);
       automationPane.querySelector('#wbs-auto-pick').addEventListener('click', startPicker);
       automationPane.querySelector('#wbs-auto-cap').addEventListener('click', showCapabilities);
@@ -10721,6 +11310,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       automationPane.querySelector('#wbs-auto-select-all').addEventListener('click', function () { var shouldSelect = !allSelected(); automationState.tasks.forEach(function (task) { automationState.selected[task.id] = shouldSelect; }); render(); syncBatchControls(); });
       automationPane.querySelector('#wbs-auto-batch-cancel').addEventListener('click', function () { automationState.batchMode = false; automationState.selected = {}; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'flex'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'none'; render(); });
       automationPane.querySelector('#wbs-auto-batch-apply').addEventListener('click', function () { var ids = selectedIds(); if (!ids.length) { toast('请至少选择一项', true, root); return; } showAutomationConfirm('删除选中的自动化任务？', '删除后无法恢复。', function () { api('/api/automations/bulk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids: ids, action: 'delete' }) }).then(function () { automationState.selected = {}; automationState.batchMode = false; automationPane.querySelector('#wbs-auto-normal-actions').style.display = 'flex'; automationPane.querySelector('#wbs-auto-batch-actions').style.display = 'none'; return load(); }).catch(function (e) { toast(e.message || '批量操作失败', true, root); }); }); });
+      automationPane.querySelector('#wbs-auto-retention-select').addEventListener('change', onAutomationRetentionChange);
+      automationPane.querySelector('#wbs-auto-clean-empty').addEventListener('click', cleanupEmptySessions);
       automationPane.querySelector('#wbs-auto-list').addEventListener('change', function (e) {
         var id = e.target.getAttribute('data-auto-select');
         if (id) {
@@ -10775,6 +11366,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
       registerDisposer(function () { if (automationState.pollTimer) clearInterval(automationState.pollTimer); if (automationState.reviewPollTimer) clearTimeout(automationState.reviewPollTimer); if (automationPane.__wbsRefreshDiscovery === loadAutomationDiscovery) delete automationPane.__wbsRefreshDiscovery; hideEditor(); root.querySelectorAll('.wbs-auto-dialog-mask').forEach(closePanelModal); });
       load();
+      loadAutomationRetention();
       loadAgentInfo();
       loadAutomationDiscovery();
       automationPane.__wbsRefreshDiscovery = loadAutomationDiscovery;
@@ -10782,7 +11374,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
-    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100 };
+    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null };
     function isTaskSessionRecordUI(s) {
       // 任务（未选择项目/一次性）会话：以官方 is_playground=1 为准。
       // 普通工作区也用 WorkBuddy\\YYYY-MM-DD-HH-MM-SS 命名，仅凭 cwd 无法区分。
@@ -10859,36 +11451,52 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-pcard">' +
         '<div class="wbs-sess-filters">' +
         '<div class="wbs-sess-filter-row wbs-sess-account-filter"><span class="wbs-sess-flabel">账号</span><select class="wbs-sess-select" id="wbs-sess-account-select" title="选择要查看的账号"><option value="">加载中…</option></select></div>' +
-        '<div class="wbs-sess-filter-row wbs-sess-size-filter"><span class="wbs-sess-flabel">大小</span><div class="wbs-usage-segment wbs-sess-seg" id="wbs-sess-size-seg" role="group" aria-label="筛选会话大小">' +
-        '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-min-bytes="0">全部</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-min-bytes="10485760">&gt; 10 MB</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-min-bytes="104857600">&gt; 100 MB</button>' +
-        '</div></div>' +
-        '<div class="wbs-sess-filter-row wbs-sess-time-filter"><span class="wbs-sess-flabel">时间</span><div class="wbs-usage-segment wbs-sess-seg" id="wbs-sess-range-seg">' +
-        '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-range="all">全部</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="today">今天</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="7d">近 7 天</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-range="30d">近 30 天</button>' +
-        '</div></div>' +
+        '<div class="wbs-sess-filter-row wbs-sess-size-filter"><span class="wbs-sess-flabel">大小</span><select class="wbs-sess-select wbs-sess-size-select" id="wbs-sess-size-select" aria-label="筛选会话大小" title="筛选会话大小">' +
+        '<option value="0" selected>全部</option>' +
+        '<option value="10485760">&gt; 10 MB</option>' +
+        '<option value="104857600">&gt; 100 MB</option>' +
+        '</select></div>' +
+        '<div class="wbs-sess-filter-row wbs-sess-time-filter"><span class="wbs-sess-flabel">时间</span><select class="wbs-sess-select wbs-sess-time-select" id="wbs-sess-range-select" aria-label="筛选会话时间范围" title="筛选会话时间范围">' +
+        '<option value="all" selected>全部</option>' +
+        '<option value="today">今天</option>' +
+        '<option value="7d">近 7 天</option>' +
+        '<option value="30d">近 30 天</option>' +
+        '</select></div>' +
+        '<div class="wbs-sess-filter-row wbs-sess-search-row"><span class="wbs-sess-flabel">搜索</span><input class="wbs-sess-search-input" id="wbs-sess-search" type="search" maxlength="100" autocomplete="off" aria-label="搜索全部账号会话内容" placeholder="搜索全部账号会话内容"><button class="wbs-sess-bbtn" type="button" id="wbs-sess-search-clear" style="display:none">清除</button></div>' +
         '</div>' +
         '<div class="wbs-sess-toolbar">' +
-        '<button class="wbs-sess-auto-all" type="button" id="wbs-sess-auto-all" role="checkbox" aria-checked="false" aria-label="自动同步所有会话" title="切换账号时自动同步当前账号的所有会话，包括之后新增的会话">' +
-        '<span class="wbs-sess-auto-all-box" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="2"/><path class="wbs-sess-auto-all-check" d="m4.5 8 2.2 2.2L11.5 5.5"/></svg></span>' +
-        '<span class="wbs-sess-auto-all-label">自动同步所有会话</span>' +
-        '</button>' +
+        '<div class="wbs-sess-toolbar-row wbs-sess-toolbar-row-main">' +
+        '<div class="wbs-sess-official-scope" id="wbs-sess-sync-mode-wrap">' +
+        '<span class="wbs-sess-flabel">同步方式</span>' +
+        '<select class="wbs-sess-select wbs-sess-scope-select" id="wbs-sess-sync-mode-select" aria-label="会话同步方式" title="选择会话同步方式">' +
+        '<option value="off">不同步</option><option value="session">同步会话</option><option value="pool">共享会话池</option>' +
+        '</select></div>' +
         '<button class="wbs-sess-auto-all" type="button" id="wbs-sess-auto-automations" role="checkbox" aria-checked="false" aria-label="同步定时任务" title="切换账号时保持所有已保存账号的定时任务一致，包括重命名和删除">' +
         '<span class="wbs-sess-auto-all-box" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="12" rx="2"/><path class="wbs-sess-auto-all-check" d="m4.5 8 2.2 2.2L11.5 5.5"/></svg></span>' +
         '<span class="wbs-sess-auto-all-label">同步定时任务</span>' +
         '</button>' +
-        '<div class="wbs-usage-segment wbs-sess-viewseg" id="wbs-sess-view-seg" role="group" aria-label="会话视图">' +
-        '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-view="space" title="按工作空间分组显示">按空间</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-view="time" title="按最近活动时间倒序显示">时间倒序</button>' +
-        '</div>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-archive-idle" title="归档长期未活动的会话">一键归档</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-archived-toggle" title="查看或返回已归档会话">已归档</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-batch">批量操作</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-import" title="从加密文件导入会话">' + IMPORT_ICON + '<span>导入</span></button>' +
+        '<div class="wbs-sess-official-scope" id="wbs-sess-official-scope" hidden>' +
+        '<span class="wbs-sess-flabel">执行范围</span>' +
+        '<select class="wbs-sess-select wbs-sess-scope-select" id="wbs-sess-official-scope-select" aria-label="定时任务执行范围" title="定时任务的执行范围">' +
+        '<option value="per-account">每个账号各执行一次</option>' +
+        '<option value="once">任一账号执行过就跳过</option>' +
+        '</select></div>' +
+        '<div class="wbs-usage-segment wbs-sess-viewseg" id="wbs-sess-view-seg" role="group" aria-label="会话视图">' +
+        '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-view="space" title="按工作空间分组显示">按空间</button>' +
+        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-view="time" title="按最近活动时间倒序显示">时间倒序</button>' +
+        '</div>' +
+        '</div>' +
+        '<div class="wbs-sess-toolbar-row wbs-sess-toolbar-row-actions">' +
+        '<button class="wbs-sess-auto-all wbs-sess-auto-all-switch" type="button" id="wbs-sess-auto-all" role="switch" aria-checked="false" aria-label="自动同步所有会话" title="切换账号时自动同步当前账号的所有会话，包括之后新增的会话">' +
+        '<span class="wbs-sess-auto-all-label">自动同步所有会话</span>' +
+        '<span class="wbs-sess-auto-switch" aria-hidden="true"><span></span></span>' +
+        '</button>' +
         '<span class="wbs-sess-count" id="wbs-sess-count"></span>' +
+        '</div>' +
         '<div class="wbs-sess-batchbar" id="wbs-sess-batchbar" style="display:none">' +
         '<button class="wbs-sess-bbtn wbs-sess-check-all" type="button" id="wbs-sess-check-all">全选</button>' +
         '<span class="wbs-sess-batch-count" id="wbs-sess-batch-count">已选 0</span>' +
@@ -10928,9 +11536,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       loadSessions();
       setBuildInterval(refreshSessionsSilently, 5000);
       loadAutomationSyncSetting();
+      loadSharedPoolSetting();
+      loadSyncModeSetting();
       pollActiveSessionCopyJob();
       pollSessionExport();
       registerDisposer(function () { if (sessionsState.autoCopyPollTimer) clearTimeout(sessionsState.autoCopyPollTimer); });
+      registerDisposer(function () { if (sessionsState.searchTimer) clearTimeout(sessionsState.searchTimer); });
       registerDisposer(function () { if (sessionsState.exportPollTimer) clearTimeout(sessionsState.exportPollTimer); });
     }
 
@@ -11039,7 +11650,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function canRefreshSessions() {
       return alive && state.open && !document.hidden && sessionsPane && sessionsPane.classList.contains('active') &&
         !sessionsState.batchMode && !Object.keys(sessionsState.selected || {}).some(function (id) { return sessionsState.selected[id]; }) &&
-        !sessionsState.autoCopyAllBusy && !sessionsState.autoSyncAutomationsBusy &&
+        !sessionsState.autoCopyAllBusy && !sessionsState.autoSyncAutomationsBusy && !sessionsState.sharedPoolBusy &&
         !(sessionsState.exportJob && sessionsState.exportJob.running) &&
         !(sessionsState.autoCopyJob && /^(queued|running)$/.test(sessionsState.autoCopyJob.status)) &&
         !Array.from(root.querySelectorAll('.wbs-modal-mask, .wbs-panel-modal-mask')).some(function (mask) {
@@ -11055,11 +11666,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var listEl = sessionsPane.querySelector('#wbs-sess-list');
       if (!listEl) return;
       var silent = !!(options && options.silent);
+      var preserve = !!(options && options.preserve);
       if (silent && (!canRefreshSessions() || sessionsState.loading)) return;
       var snapshot = silent ? JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll, Number(sessionsState.archivedCount) || 0, typeof sessionsState.archivedBytes === 'number' ? sessionsState.archivedBytes : null]) : null;
       var serial = sessionsState.readSerial = (sessionsState.readSerial || 0) + 1;
       sessionsState.loading = true;
-      if (!silent) listEl.innerHTML = '<div class="wbs-empty">加载中…</div>';
+      if (!silent && !preserve) listEl.innerHTML = '<div class="wbs-empty">加载中…</div>';
       // uid: undefined=当前账号(不传)，''=全部账号，具体值=指定账号
       var url = '/api/sessions?range=' + (sessionsState.range || '7d');
       if (sessionsState.archivedView) url += '&archived=1';
@@ -11104,7 +11716,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
         updateSessCount();
       }).catch(function (e) {
-        if (!silent && alive && serial === sessionsState.readSerial) {
+        if (!silent && !preserve && alive && serial === sessionsState.readSerial) {
           listEl.innerHTML = '<div class="wbs-empty">会话加载失败: ' + esc(e.message || e) + '</div>';
         }
       }).finally(function () {
@@ -11115,10 +11727,111 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function loadAutomationSyncSetting() {
       api('/api/automations/auto-sync').then(function (result) {
         sessionsState.autoSyncAutomations = !!(result && result.enabled);
+        sessionsState.officialAutomations = !!(result && result.officialAutomations);
+        sessionsState.officialScope = result && result.officialScope === 'once' ? 'once' : 'per-account';
         updateAutomationSyncButton();
       }).catch(function () { updateAutomationSyncButton(); });
     }
-
+    function loadSharedPoolSetting() {
+      if (!CAPS.sharedPool) return;
+      api('/api/sessions/shared-pool').then(function (result) {
+        if (!alive) return;
+        var wasEnabled = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
+        sessionsState.sharedPool = (result && result.sharedPool) || { enabled: false };
+        var nowEnabled = !!sessionsState.sharedPool.enabled;
+        sessionsState.syncMode = nowEnabled ? 'pool' : (sessionsState.syncMode === 'pool' ? 'session' : sessionsState.syncMode);
+        updateSyncModeControl();
+        if (wasEnabled !== nowEnabled) { renderSessions(); updateSessCount(); }
+      }).catch(function () { updateSyncModeControl(); });
+    }
+    function loadSyncModeSetting() {
+      api('/api/sessions/sync-mode').then(function (result) {
+        if (!alive) return;
+        var previousMode = sessionsState.syncMode;
+        sessionsState.syncMode = result && (result.mode === 'off' || result.mode === 'pool') ? result.mode : 'session';
+        if (result && result.sharedPool) sessionsState.sharedPool = result.sharedPool;
+        updateSyncModeControl();
+        updateAutoCopyAllButton();
+        if (previousMode !== sessionsState.syncMode && sessionsPane && sessionsPane.dataset.built) { renderSessions(); updateSessCount(); }
+      }).catch(function () { updateSyncModeControl(); });
+    }
+    function updateSyncModeControl() {
+      if (!sessionsPane) return;
+      var select = sessionsPane.querySelector('#wbs-sess-sync-mode-select');
+      if (!select) return;
+      select.value = sessionsState.syncMode === 'off' || sessionsState.syncMode === 'pool' ? sessionsState.syncMode : 'session';
+      select.disabled = !!sessionsState.batchMode || !!sessionsState.syncModeBusy || !!sessionsState.sharedPoolBusy;
+    }
+    function changeSyncMode(mode) {
+      var next = mode === 'off' || mode === 'pool' ? mode : 'session';
+      if (sessionsState.syncModeBusy || sessionsState.sharedPoolBusy) return;
+      if (next === sessionsState.syncMode) return;
+      if (next === 'pool') { openSharedPoolConfirm(true); updateSyncModeControl(); return; }
+      var previous = sessionsState.syncMode;
+      sessionsState.syncMode = next;
+      sessionsState.syncModeBusy = true;
+      updateSyncModeControl();
+      api('/api/sessions/sync-mode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: next }) }).then(function (result) {
+        sessionsState.syncModeBusy = false;
+        sessionsState.syncMode = result && result.mode ? result.mode : next;
+        if (result && result.sharedPool) sessionsState.sharedPool = result.sharedPool;
+        if (next === 'off') sessionsState.autoCopyAll = false;
+        updateAutoCopyAllButton();
+        updateSyncModeControl();
+        updateAutomationSyncButton();
+        toast(next === 'off' ? '同步方式已设为不同步' : '已切换到同步会话', false, root);
+        loadSharedPoolSetting();
+        loadSessions({ preserve: true });
+      }).catch(function (e) {
+        sessionsState.syncModeBusy = false;
+        sessionsState.syncMode = previous;
+        updateSyncModeControl();
+        toast('切换同步方式失败: ' + (e.message || e), true, root);
+      });
+    }
+    function openConnectionsModal() {
+      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
+      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
+      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
+      titleEl.textContent = '会话连接图';
+      body.innerHTML = '<div class="wbs-empty">加载中…</div>';
+      okBtn.textContent = '关闭';
+      okBtn.disabled = false;
+      okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      if (cancelBtn) cancelBtn.hidden = true;
+      showSessModal(true);
+      okBtn.onclick = function () { if (modalToken === sessionsState.modalSeq) showSessModal(false); };
+      api('/api/sessions/connections').then(function (data) {
+        if (modalToken !== sessionsState.modalSeq) return;
+        if (data && data.pool) {
+          body.innerHTML = '<div class="wbs-modal-note">共享会话池已开启：所有账号共用同一份会话与工作区，无需逐条同步。</div>' +
+            '<div class="wbs-modal-note">' + esc((data.accounts || []).map(function (a) { return a.name || a.uid; }).join(' · ')) + '</div>';
+          return;
+        }
+        var names = {};
+        (data.accounts || []).forEach(function (a) { names[String(a.uid)] = a.name || a.uid; });
+        var connections = (data.connections || []);
+        if (!connections.length) {
+          body.innerHTML = '<div class="wbs-empty">当前没有同步连接</div>';
+          return;
+        }
+        body.innerHTML = '<div class="wbs-modal-note">同步方式：' + esc(data.mode === 'off' ? '不同步' : (data.mode === 'pool' ? '共享会话池' : '同步会话')) + ' · 账号：' + esc((data.accounts || []).map(function (a) { return a.name || a.uid; }).join(' · ')) + '</div>' +
+          connections.map(function (item) {
+            var targets = (item.targets || []).map(function (uid) { return names[String(uid)] || uid; }).join('、');
+            var source = item.uid ? (names[String(item.uid)] || item.uid) : '全部账号';
+            return '<div class="wbs-sess-official-group"><div class="wbs-sess-official-head"><span class="wbs-sess-official-name">' + esc(item.kind === 'workspace' ? item.label : item.kind === 'all' ? item.label : '会话 ' + item.label) + '</span></div>' +
+              '<div class="wbs-sess-official-meta">' + esc(source) + ' → ' + esc(targets || '无目标账号') + '</div></div>';
+          }).join('');
+      }).catch(function (error) {
+        if (modalToken !== sessionsState.modalSeq) return;
+        body.innerHTML = '<div class="wbs-empty">加载失败: ' + esc(error.message || error) + '</div>';
+      });
+    }
     function filteredSessions() {
       var minBytes = Number(sessionsState.minBytes) || 0;
       return sessionsState.list.filter(function (session) {
@@ -11134,7 +11847,27 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!listEl) return;
       updateAutoCopyAllButton();
       if (typeof updateAutomationSyncButton === 'function') updateAutomationSyncButton();
+      if (typeof updateSyncModeControl === 'function') updateSyncModeControl();
       var currentList = filteredSessions();
+      if (sessionsState.searchQuery && Array.isArray(sessionsState.searchResults)) {
+        var searchItems = sessionsState.searchResults;
+        listEl.innerHTML = searchItems.length
+          ? '<div class="wbs-sess-group"><div class="wbs-sess-group-head"><span class="wbs-sess-group-name"><span class="wbs-sess-group-type">搜索</span>' + esc(sessionsState.searchQuery) + '</span><span class="wbs-sess-group-count">' + searchItems.length + (sessionsState.searchTruncated ? '+' : '') + '</span></div>' +
+            searchItems.map(function (item) {
+              var account = sessionCopyAccountLabel(item.user_id);
+              var displayTitle = item.title || item.custom_title || '(无标题)';
+              var timeText = fmtHumanTime(item.last_activity_at || item.updated_at || '');
+              return '<div class="wbs-sess-row wbs-sess-search-result" data-id="' + escAttr(item.id) + '">' +
+                '<span class="wbs-sess-main"><span class="wbs-sess-title">' + esc(displayTitle) + '</span>' +
+                '<span class="wbs-sess-meta">' + esc(account) + ' · ' + esc(timeText) + '</span>' +
+                (item.snippet ? '<span class="wbs-sess-search-snippet">' + esc(item.snippet) + '</span>' : '') +
+                '</span></div>';
+            }).join('') + '</div>'
+          : '<div class="wbs-empty">没有找到匹配的会话</div>';
+        updateSessionSummary(countEl);
+        updateArchiveButtons();
+        return;
+      }
       if (!currentList.length) {
         listEl.innerHTML = '<div class="wbs-empty">' + (sessionsState.archivedView ? '还没有已归档的会话' : '当前筛选下没有会话') + '</div>';
         updateSessionSummary(countEl);
@@ -11145,10 +11878,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // [会话单条同步] 行内即时同步按钮：无需进批量模式，点击直接打开目标账号弹窗。
       // SVG 内联保持自包含（测试 VM 按 renderSessions 源码切片执行，闭包外变量不可见）。
       function sessSyncButton(s) {
+        if (sessionsState.sharedPool && sessionsState.sharedPool.enabled) return '';
         return '<button class="wbs-sess-sync" type="button" data-id="' + escAttr(s.id) + '" title="同步到其他账号" aria-label="同步到其他账号">' +
           '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4-4 4"/><path d="M20 7H8"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h12"/></svg></button>';
       }
       function autoCopyButton(kind, key, uid, enabled, inherited) {
+        if (sessionsState.sharedPool && sessionsState.sharedPool.enabled) return '';
+        if (sessionsState.syncMode === 'off') return '';
         if (sessionsState.autoCopyAll || !canEditAutoCopy(uid)) return '';
         var title = inherited ? '随空间自动同步' : (enabled ? '取消自动同步' : '切换账号时自动同步');
         var disabled = inherited ? ' disabled' : '';
@@ -11217,10 +11953,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var taskVis = tasks.slice(0, taskShown);
         var taskMore = tasks.length - taskVis.length;
         var taskAllChecked = tasks.every(function (s) { return sessionsState.selected[s.id]; });
+        var taskOwner = String((tasks[0] && tasks[0].user_id) || sessionsState.uid || '');
+        var taskMarked = tasks.some(function (s) { return !!s.autoCopyWorkspace; });
+        var autoTasks = (sessionsState.sharedPool && sessionsState.sharedPool.enabled) ? '' : autoCopyButton('workspace', '__TASKS__', taskOwner, taskMarked, false);
         html += '<div class="wbs-sess-group wbs-sess-tasks">' +
           '<div class="wbs-sess-group-head">' +
           (batch ? '<input type="checkbox" class="wbs-ws-check" data-ws="__TASKS__"' + (taskAllChecked ? ' checked' : '') + '>' : '') +
           '<span class="wbs-sess-group-name" title="未选择项目的一次性任务/临时会话"><span class="wbs-sess-group-type">任务</span></span>' +
+          (batch ? '' : autoTasks) +
           '<span class="wbs-sess-group-count">' + tasks.length + '</span>' +
           '</div>';
         taskVis.forEach(function (s) { html += sessionRowHtml(s); });
@@ -11237,7 +11977,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var more = arr.length - vis.length;
         var checkedAll = arr.every(function (s) { return sessionsState.selected[s.id]; });
         var workspaceMarked = arr.some(function (s) { return !!s.autoCopyWorkspace; });
-        var autoWorkspace = group.cwd === '(未指定空间)' ? '' : autoCopyButton('workspace', group.cwd, group.uid, workspaceMarked, false);
+        var autoWorkspace = (sessionsState.sharedPool && sessionsState.sharedPool.enabled) ? '' : (group.cwd === '(未指定空间)' ? '' : autoCopyButton('workspace', group.cwd, group.uid, workspaceMarked, false));
         // 全部账号视图会按账号拆出同名空间；组标题补账号名，避免看起来是三份重复数据。
         var accountLabel = allAccounts ? sessionCopyAccountLabel(group.uid) : '';
         var groupTitle = group.cwd + (accountLabel ? ' · 账号：' + accountLabel : '');
@@ -11287,8 +12027,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           '<span class="wbs-sess-summary-tag wbs-sess-summary-size" title="已归档会话的总大小，不受大小筛选影响">总大小 <strong>' + sessionCopySizeText(sessionsState.totalBytes) + '</strong></span>';
         return;
       }
+      var poolOn = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
       countEl.innerHTML = '<span class="wbs-sess-summary-tag">共 <strong>' + sessionCopyCountText(filteredSessions().length) + '</strong> 个会话</span>' +
-        '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">自动同步 <strong>' + sessionCopyCountText(activeAutoCopyCount()) + '</strong></span>' +
+        (sessionsState.syncMode === 'off' || poolOn ? '' : '<span class="wbs-sess-summary-tag wbs-sess-summary-auto">自动同步 <strong>' + sessionCopyCountText(activeAutoCopyCount()) + '</strong></span>') +
         '<span class="wbs-sess-summary-tag wbs-sess-summary-size" title="所选账号全部会话的大小，不受时间和大小筛选影响">总大小 <strong>' + sessionCopySizeText(sessionsState.totalBytes) + '</strong></span>';
     }
     function updateAutoCopyAllButton() {
@@ -11296,18 +12037,151 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var button = sessionsPane.querySelector('#wbs-sess-auto-all');
       if (!button) return;
       var enabled = !!sessionsState.autoCopyAll;
+      var poolOn = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
+      var off = sessionsState.syncMode === 'off';
       button.disabled = !!sessionsState.batchMode || !!sessionsState.autoCopyAllBusy;
+      button.style.display = (poolOn || off) ? 'none' : '';
       button.classList.toggle('active', enabled);
       button.setAttribute('aria-checked', enabled ? 'true' : 'false');
+      var knob = button.querySelector ? button.querySelector('.wbs-sess-auto-switch') : null;
+      if (knob && knob.classList) knob.classList.toggle('on', enabled);
     }
     function updateAutomationSyncButton() {
       if (!sessionsPane) return;
       var button = sessionsPane.querySelector('#wbs-sess-auto-automations');
-      if (!button) return;
-      var enabled = !!sessionsState.autoSyncAutomations;
-      button.disabled = !!sessionsState.batchMode || !!sessionsState.autoSyncAutomationsBusy;
-      button.classList.toggle('active', enabled);
-      button.setAttribute('aria-checked', enabled ? 'true' : 'false');
+      if (button) {
+        var enabled = !!sessionsState.autoSyncAutomations;
+        button.disabled = !!sessionsState.batchMode || !!sessionsState.autoSyncAutomationsBusy;
+        button.classList.toggle('active', enabled);
+        button.setAttribute('aria-checked', enabled ? 'true' : 'false');
+      }
+      updateOfficialScopeRow();
+    }
+    function updateOfficialScopeRow() {
+      if (!sessionsPane) return;
+      var row = sessionsPane.querySelector('#wbs-sess-official-scope');
+      var select = sessionsPane.querySelector('#wbs-sess-official-scope-select');
+      var supported = !!sessionsState.officialAutomations;
+      if (row) {
+        row.hidden = !supported || !sessionsState.autoSyncAutomations;
+        if (select) {
+          select.value = sessionsState.officialScope === 'once' ? 'once' : 'per-account';
+          select.disabled = !!sessionsState.officialScopeBusy || !!sessionsState.batchMode;
+        }
+      }
+    }
+    function setOfficialScope(scope) {
+      var next = scope === 'once' ? 'once' : 'per-account';
+      if (sessionsState.officialScopeBusy || next === sessionsState.officialScope) return;
+      var previous = sessionsState.officialScope;
+      sessionsState.officialScope = next;
+      sessionsState.officialScopeBusy = true;
+      updateOfficialScopeRow();
+      api('/api/automations/auto-sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ enabled: !!sessionsState.autoSyncAutomations, officialScope: next }),
+      }).then(function (response) {
+        sessionsState.autoSyncAutomations = !!(response && response.enabled);
+        sessionsState.officialScope = response && response.officialScope === 'once' ? 'once' : 'per-account';
+        sessionsState.officialScopeBusy = false;
+        updateAutomationSyncButton();
+        toast(sessionsState.officialScope === 'once' ? '已改为任一账号执行过就跳过' : '已改为每个账号各执行一次', false, root);
+      }).catch(function (e) {
+        sessionsState.officialScope = previous;
+        sessionsState.officialScopeBusy = false;
+        updateAutomationSyncButton();
+        toast('同步定时任务设置失败: ' + (e.message || e), true, root);
+      });
+    }
+    function formatOfficialTime(value) {
+      var ts = Number(value);
+      if (!isFinite(ts) || ts <= 0) return '未设置';
+      try { return new Date(ts).toLocaleString(); } catch (_) { return String(ts); }
+    }
+    function openOfficialAutomationsModal() {
+      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
+      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
+      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
+      titleEl.textContent = '定时任务列表';
+      body.innerHTML = '<div class="wbs-empty">加载中…</div>';
+      okBtn.textContent = '关闭';
+      okBtn.disabled = false;
+      okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      if (cancelBtn) cancelBtn.hidden = true;
+      showSessModal(true);
+      if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+      okBtn.onclick = function () { if (modalToken === sessionsState.modalSeq) showSessModal(false); };
+      function renderGroups(data) {
+        if (modalToken !== sessionsState.modalSeq) return;
+        var accountNames = {};
+        sessionsState.accounts.forEach(function (item) { accountNames[String(item.uid || '')] = item.nickname || item.uid; });
+        ((data && data.accounts) || []).forEach(function (item) { accountNames[String(item.uid || '')] = item.name || item.uid; });
+        var groups = (data && data.groups) || [];
+        if (!groups.length) {
+          body.innerHTML = '<div class="wbs-empty">还没有同步的定时任务</div>';
+          return;
+        }
+        body.innerHTML = groups.map(function (group) {
+          var scope = group.scope === 'once' ? 'once' : 'per-account';
+          var accountText = (group.accounts || []).map(function (item) { return accountNames[String(item.uid || '')] || item.uid; }).join('、');
+          return '<div class="wbs-sess-official-group" data-group-id="' + escAttr(group.id) + '">' +
+            '<div class="wbs-sess-official-head"><span class="wbs-sess-official-name">' + esc(group.name || '(未命名任务)') + '</span>' +
+            '<span class="wbs-sess-official-meta">' + esc(scope === 'once' ? '任一账号执行过就跳过' : '每个账号各执行一次') + '</span></div>' +
+            '<div class="wbs-sess-official-meta">下次执行：' + esc(formatOfficialTime(group.nextRunAt)) + ' · 账号：' + esc(accountText || '无') + (group.running ? ' · 运行中' : '') + (group.missed ? ' · 可能已错过' : '') + '</div>' +
+            '<div class="wbs-sess-official-actions">' +
+            '<button class="wbs-sess-bbtn' + (scope === 'per-account' ? ' active' : '') + '" type="button" data-official-scope="per-account" data-group-id="' + escAttr(group.id) + '">每账号</button>' +
+            '<button class="wbs-sess-bbtn' + (scope === 'once' ? ' active' : '') + '" type="button" data-official-scope="once" data-group-id="' + escAttr(group.id) + '">只跑一次</button>' +
+            '<button class="wbs-sess-bbtn" type="button" data-official-run="' + escAttr(group.id) + '">立即补跑</button>' +
+            '<button class="wbs-sess-bbtn wbs-sess-delbtn" type="button" data-official-delete="' + escAttr(group.id) + '">删除</button>' +
+            '</div></div>';
+        }).join('');
+      }
+      function load() {
+        api('/api/official-automations').then(function (data) {
+          if (modalToken !== sessionsState.modalSeq) return;
+          if (!data || data.supported === false) {
+            body.innerHTML = '<div class="wbs-empty">当前产品不支持官方定时任务</div>';
+            return;
+          }
+          sessionsState.officialAutomations = true;
+          sessionsState.officialScope = data.scope === 'once' ? 'once' : 'per-account';
+          renderGroups(data);
+          if (Number(data.newCount) > 0) api('/api/official-automations/ack', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(function () {});
+        }).catch(function (error) {
+          if (modalToken !== sessionsState.modalSeq) return;
+          body.innerHTML = '<div class="wbs-empty">加载失败: ' + esc(error.message || error) + '</div>';
+        });
+      }
+      body.onclick = function (event) {
+        var target = event.target;
+        var scopeBtn = target.closest ? target.closest('[data-official-scope]') : null;
+        var runBtn = target.closest ? target.closest('[data-official-run]') : null;
+        var delBtn = target.closest ? target.closest('[data-official-delete]') : null;
+        if (scopeBtn) {
+          var id = scopeBtn.getAttribute('data-group-id');
+          api('/api/official-automations/scope', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ groupId: id, scope: scopeBtn.getAttribute('data-official-scope') }) })
+            .then(load).catch(function (e) { toast('设置执行范围失败: ' + (e.message || e), true, root); });
+          return;
+        }
+        if (runBtn) {
+          api('/api/official-automations/run-now', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ groupId: runBtn.getAttribute('data-official-run'), confirm: true }) })
+            .then(function () { toast('已安排立即补跑', false, root); return load(); })
+            .catch(function (e) { toast('补跑失败: ' + (e.message || e), true, root); });
+          return;
+        }
+        if (delBtn) {
+          api('/api/official-automations/delete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ groupId: delBtn.getAttribute('data-official-delete') }) })
+            .then(function () { toast('已删除同步的定时任务', false, root); return load(); })
+            .catch(function (e) { toast('删除失败: ' + (e.message || e), true, root); });
+        }
+      };
+      load();
     }
     function toggleAutomationSync(enabled) {
       var button = sessionsPane && sessionsPane.querySelector('#wbs-sess-auto-automations');
@@ -11443,7 +12317,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var changedKey = kind === 'workspace' ? canonicalWorkspaceUI(key) : String(key);
       sessionsState.list.forEach(function (s) {
         if (kind === 'session' && String(s.id) === changedKey && String(s.user_id || '') === String(uid)) s.autoCopySession = enabled;
-        if (kind === 'workspace' && canonicalWorkspaceUI(s.cwd) === changedKey) s.autoCopyWorkspace = enabled;
+        if (kind === 'workspace' && (canonicalWorkspaceUI(s.cwd) === changedKey || (changedKey === '__TASKS__' && isTaskSessionRecordUI(s)))) s.autoCopyWorkspace = enabled;
       });
       updateAutoCopyButtons(listEl);
       api('/api/sessions/auto-copy', {
@@ -11473,7 +12347,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var state = false;
         var inherited = false;
         if (kind === 'workspace') {
-          state = sessionsState.list.some(function (s) { return canonicalWorkspaceUI(s.cwd) === canonicalWorkspaceUI(key) && !!s.autoCopyWorkspace; });
+          var workspaceKey = canonicalWorkspaceUI(key);
+          state = sessionsState.list.some(function (s) {
+            return (canonicalWorkspaceUI(s.cwd) === workspaceKey || (workspaceKey === '__TASKS__' && isTaskSessionRecordUI(s))) && !!s.autoCopyWorkspace;
+          });
         } else {
           var session = sessionsState.list.find(function (s) { return String(s.id) === String(key) && String(s.user_id || '') === String(uid); });
           if (session) {
@@ -11506,10 +12383,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var da = sessionsPane.querySelector('#wbs-sess-delete-all');
       var ar = sessionsPane.querySelector('#wbs-sess-archive-selected');
       var un = sessionsPane.querySelector('#wbs-sess-unarchive-selected');
-      if (cp) cp.style.display = (n && !sessionsState.archivedView) ? '' : 'none';
+      var poolOn = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
+      if (cp) cp.style.display = (n && !sessionsState.archivedView && !poolOn) ? '' : 'none';
       if (ex) ex.style.display = n ? '' : 'none';
       if (dl) dl.style.display = n ? '' : 'none';
-      if (da) da.style.display = (n && !sessionsState.archivedView) ? '' : 'none';
+      if (da) da.style.display = (n && !sessionsState.archivedView && !poolOn) ? '' : 'none';
       if (ar) ar.style.display = (n && !sessionsState.archivedView) ? '' : 'none';
       if (un) un.style.display = (n && sessionsState.archivedView) ? '' : 'none';
       if (typeof updateArchiveButtons === 'function') updateArchiveButtons();
@@ -11546,7 +12424,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 批量模式保留顶部筛选和工具栏，禁用控件并在下方显示批量操作。
     function setSessBatchBar(on) {
       var bar = sessionsPane.querySelector('#wbs-sess-batchbar');
-      sessionsPane.querySelectorAll('.wbs-sess-filters button,.wbs-sess-filters select,#wbs-sess-batch,#wbs-sess-import,#wbs-sess-archive-idle,#wbs-sess-archived-toggle,#wbs-sess-view-seg button').forEach(function (control) {
+      sessionsPane.querySelectorAll('.wbs-sess-filters button,.wbs-sess-filters select,#wbs-sess-batch,#wbs-sess-import,#wbs-sess-archive-idle,#wbs-sess-archived-toggle,#wbs-sess-view-seg button,#wbs-sess-official-scope-select,#wbs-sess-sync-mode-select').forEach(function (control) {
         control.disabled = !!on;
       });
       updateAutoCopyAllButton();
@@ -11596,16 +12474,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             .catch(function (error) { toast(error.message, true, root); });
         });
       }
-      var sizeSeg = sessionsPane.querySelector('#wbs-sess-size-seg');
-      if (sizeSeg) sizeSeg.addEventListener('click', function (e) {
-        var button = e.target.closest ? e.target.closest('.wbs-sess-seg-btn') : null;
-        if (!button || button.disabled || sessionsState.batchMode) return;
-        sizeSeg.querySelectorAll('.wbs-sess-seg-btn').forEach(function (item) {
-          var active = item === button;
-          item.classList.toggle('active', active);
-          item.setAttribute('aria-pressed', String(active));
-        });
-        sessionsState.minBytes = Number(button.getAttribute('data-min-bytes')) || 0;
+      var sizeSelect = sessionsPane.querySelector('#wbs-sess-size-select');
+      if (sizeSelect) sizeSelect.addEventListener('change', function () {
+        if (sizeSelect.disabled || sessionsState.batchMode) return;
+        sessionsState.minBytes = Number(sizeSelect.value) || 0;
         sessionsState.selected = {};
         sessionsState.wsExpanded = {};
         renderSessions();
@@ -11623,21 +12495,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           toggleAutomationSync(autoAutomationBtn.getAttribute('aria-checked') !== 'true');
         });
       }
-      // 时间 Segment 组件
-      var rangeSeg = sessionsPane.querySelector('#wbs-sess-range-seg');
-      if (rangeSeg) {
-        rangeSeg.addEventListener('click', function (e) {
-          var b = e.target.closest ? e.target.closest('.wbs-sess-seg-btn') : null;
-          if (!b || b.disabled || sessionsState.batchMode) return;
-          rangeSeg.querySelectorAll('.wbs-sess-seg-btn').forEach(function (x) {
-            var active = x === b;
-            x.classList.toggle('active', active);
-            x.setAttribute('aria-pressed', String(active));
-          });
-          sessionsState.range = b.getAttribute('data-range');
+      var syncModeSelect = sessionsPane.querySelector('#wbs-sess-sync-mode-select');
+      if (syncModeSelect) syncModeSelect.addEventListener('change', function () { changeSyncMode(syncModeSelect.value); });
+      var officialScopeSelect = sessionsPane.querySelector('#wbs-sess-official-scope-select');
+      if (officialScopeSelect) officialScopeSelect.addEventListener('change', function () { setOfficialScope(officialScopeSelect.value); });
+      // 时间筛选：Select 下拉
+      var rangeSelect = sessionsPane.querySelector('#wbs-sess-range-select');
+      if (rangeSelect) {
+        rangeSelect.addEventListener('change', function () {
+          if (rangeSelect.disabled || sessionsState.batchMode) return;
+          sessionsState.range = rangeSelect.value || 'all';
           sessionsState.selected = {};
           sessionsState.wsExpanded = {};
-          loadSessions();
+          loadSessions({ preserve: true });
         });
       }
       var viewSeg = sessionsPane.querySelector('#wbs-sess-view-seg');
@@ -11732,11 +12602,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           title: '导出会话',
           requirePassword: true,
           confirmText: '导出',
+          showAttachmentOption: true,
           hint: '导出会话会在后台完成，文件保存到下载目录。',
-          onConfirm: function (password) { return api('/api/sessions/export', {
+          onConfirm: function (password, selected, transferOptions) { return api('/api/sessions/export', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ids: ids, password: password, background: true }),
+            body: JSON.stringify({ ids: ids, password: password, background: true, includeAttachments: !transferOptions || transferOptions.includeAttachments !== false }),
           }).then(function (result) {
             sessionsState.exportReadSerial = (sessionsState.exportReadSerial || 0) + 1;
             renderSessionExport(result.job);
@@ -11808,6 +12679,49 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }).catch(function (error) { toast(error.message || '读取文件失败', true, root); });
         });
       }
+      var searchInput = sessionsPane.querySelector('#wbs-sess-search');
+      var searchClear = sessionsPane.querySelector('#wbs-sess-search-clear');
+      if (searchInput) {
+        var runSearch = function () {
+          var query = String(searchInput.value || '').trim();
+          sessionsState.searchQuery = query;
+          if (searchClear) searchClear.style.display = query ? '' : 'none';
+          if (!query) {
+            sessionsState.searchResults = null;
+            sessionsState.searchTruncated = false;
+            renderSessions();
+            return;
+          }
+          var serial = ++sessionsState.searchSerial;
+          api('/api/sessions/search?q=' + encodeURIComponent(query) + '&limit=30').then(function (result) {
+            if (!alive || serial !== sessionsState.searchSerial) return;
+            sessionsState.searchResults = (result && result.results) || [];
+            sessionsState.searchTruncated = !!(result && result.truncated);
+            renderSessions();
+          }).catch(function (error) {
+            if (!alive || serial !== sessionsState.searchSerial) return;
+            toast('搜索失败: ' + (error.message || error), true, root);
+          });
+        };
+        searchInput.addEventListener('input', function () {
+          if (sessionsState.searchTimer) clearTimeout(sessionsState.searchTimer);
+          sessionsState.searchTimer = setBuildTimeout(runSearch, 320);
+        });
+        searchInput.addEventListener('keydown', function (event) {
+          if (event.key === 'Enter') { event.preventDefault(); if (sessionsState.searchTimer) clearTimeout(sessionsState.searchTimer); runSearch(); }
+          if (event.key === 'Escape') { searchInput.value = ''; if (sessionsState.searchTimer) clearTimeout(sessionsState.searchTimer); runSearch(); }
+        });
+      }
+      if (searchClear) searchClear.addEventListener('click', function () {
+        if (!searchInput) return;
+        searchInput.value = '';
+        if (sessionsState.searchTimer) clearTimeout(sessionsState.searchTimer);
+        sessionsState.searchQuery = '';
+        sessionsState.searchResults = null;
+        sessionsState.searchTruncated = false;
+        searchClear.style.display = 'none';
+        renderSessions();
+      });
       // 删除选中（批量栏按钮）：直接弹删除确认框（真实删除，弹窗内已警示不可恢复）
       var delBtn = sessionsPane.querySelector('#wbs-sess-delete');
       if (delBtn) {
@@ -11936,27 +12850,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // 删除弹窗：确认框（真实删除，弹窗内警示不可恢复）
     function openDeleteModal(ids, allAccounts) {
       ids = ids.slice();
+      var poolOn = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
       var scope = allAccounts ? 'lineage' : 'selected';
       var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
       var body = sessionsPane.querySelector('#wbs-sess-modal-body');
       var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
       var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
-      var confirmed = !allAccounts;
+      var confirmed = !allAccounts && !poolOn;
       var pending = false;
       var previewToken = null;
       sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
-      titleEl.textContent = allAccounts ? '删除所有账号的同源会话？' : '删除 ' + ids.length + ' 个会话？';
-      okBtn.textContent = allAccounts ? '继续确认' : '确定';
+      titleEl.textContent = poolOn ? '删除共享会话？' : (allAccounts ? '删除所有账号的同源会话？' : '删除 ' + ids.length + ' 个会话？');
+      okBtn.textContent = (allAccounts || poolOn) ? '继续确认' : '确定';
       okBtn.disabled = true;
       okBtn.classList.remove('is-loading');
       okBtn.removeAttribute('aria-busy');
       showSessModal(true);
       function loadDeletePreview() {
         previewToken = null;
-        confirmed = !allAccounts;
-        titleEl.textContent = allAccounts ? '删除所有账号的同源会话？' : '删除 ' + ids.length + ' 个会话？';
+        confirmed = !allAccounts && !poolOn;
+        titleEl.textContent = poolOn ? '删除共享会话？' : (allAccounts ? '删除所有账号的同源会话？' : '删除 ' + ids.length + ' 个会话？');
         okBtn.disabled = true;
-        okBtn.textContent = allAccounts ? '继续确认' : '确定';
+        okBtn.textContent = (allAccounts || poolOn) ? '继续确认' : '确定';
         body.textContent = '正在核对删除范围…';
         api('/api/sessions/delete', {
           method: 'POST', headers: { 'content-type': 'application/json' },
@@ -11965,8 +12880,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (okBtn.onclick !== submit) return;
           previewToken = data.previewToken;
           body.textContent = '将删除 ' + data.total + ' 个会话，涉及 ' + data.accounts + ' 个账号。' +
-            (allAccounts ? '包含所选会话及其所有已关联副本，删除无法撤销。' :
-              '仅删除所选会话，保留其他副本。自动同步不会在这些账号重新生成已删除的副本；如需恢复，可手动同步。删除无法撤销。');
+            (poolOn ? '共享会话池已开启：所有账号共用这一份会话，删除后所有账号都会移除，删除无法撤销。' :
+              (allAccounts ? '包含所选会话及其所有已关联副本，删除无法撤销。' :
+                '仅删除所选会话，保留其他副本。自动同步不会在这些账号重新生成已删除的副本；如需恢复，可手动同步。删除无法撤销。'));
           okBtn.disabled = !previewToken || !data.total;
         }).catch(function (error) {
           if (okBtn.onclick !== submit) return;
@@ -12078,13 +12994,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (sessionsState.uid !== undefined) payload.uid = sessionsState.uid;
         return payload;
       }
-      function refreshPreview() {
+      function setPreviewText(previewEl, text) {
+        if (previewEl && previewEl.textContent !== text) previewEl.textContent = text;
+      }
+      function refreshPreview(initial) {
         var serial = (sessionsState.archivePreviewSerial || 0) + 1;
         sessionsState.archivePreviewSerial = serial;
         previewCount = 0;
         okBtn.disabled = true;
         var previewEl = body.querySelector('#wbs-sess-archive-preview');
-        if (previewEl) previewEl.textContent = '正在统计符合条件的会话…';
+        // 切换天数时保留上一行结果，直到新统计返回再替换，避免每点一次都闪一下“正在统计…”。
+        if (previewEl && (initial || !previewEl.textContent || previewEl.textContent === '正在统计…')) {
+          setPreviewText(previewEl, '正在统计符合条件的会话…');
+        }
         api('/api/sessions/archive-inactive', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -12093,9 +13015,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (serial !== sessionsState.archivePreviewSerial || modalToken !== sessionsState.modalSeq) return;
           previewCount = Number(d && d.count) || 0;
           var bytes = d && typeof d.bytes === 'number' ? d.bytes : null;
-          if (previewEl) previewEl.textContent = previewCount
+          setPreviewText(previewEl, previewCount
             ? '将归档 ' + previewCount + ' 个会话（' + sessionCopySizeText(bytes) + '）'
-            : '没有符合条件的会话';
+            : '没有符合条件的会话');
           okBtn.disabled = !previewCount;
         }).catch(function (e) {
           if (serial !== sessionsState.archivePreviewSerial || modalToken !== sessionsState.modalSeq) return;
@@ -12107,7 +13029,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         radio.addEventListener('change', function () {
           if (!radio.checked) return;
           days = Number(radio.value) || 90;
-          refreshPreview();
+          refreshPreview(false);
         });
       });
       showSessModal(true);
@@ -12134,14 +13056,216 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }
         });
       };
-      refreshPreview();
+      refreshPreview(true);
       if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+    }
+    function openPurgeDeletedModal() {
+      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
+      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
+      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
+      var allAccounts = sessionsState.uid === '';
+      var scopeUid = sessionsState.uid || sessionsState.currentUid || '';
+      titleEl.textContent = '清理已删除会话？';
+      body.textContent = '正在统计已删除会话…';
+      okBtn.textContent = '清理';
+      okBtn.disabled = true;
+      okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      showSessModal(true);
+      if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+      function payload(extra) {
+        var data = { uid: allAccounts ? '' : scopeUid, allAccounts: allAccounts };
+        if (extra) data.preview = true;
+        return data;
+      }
+      function loadPreview() {
+        okBtn.disabled = true;
+        api('/api/sessions/purge-deleted', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload(true)) }).then(function (data) {
+          if (modalToken !== sessionsState.modalSeq) return;
+          var total = Number(data && data.purged) || 0;
+          body.textContent = total
+            ? '将永久清理 ' + total + ' 个已删除会话' + (data && data.cascaded ? '（含同源已删副本 ' + data.cascaded + ' 个）' : '') + '，对应的数据库记录与本地消息文件会被删除，此操作不可恢复。'
+            : '没有需要清理的已删除会话。';
+          okBtn.disabled = !total;
+        }).catch(function (error) {
+          if (modalToken !== sessionsState.modalSeq) return;
+          body.textContent = '统计失败: ' + (error.message || error);
+          okBtn.disabled = true;
+        });
+      }
+      okBtn.onclick = function () {
+        if (modalToken !== sessionsState.modalSeq || okBtn.disabled || okBtn.classList.contains('is-loading')) return;
+        okBtn.disabled = true;
+        okBtn.textContent = '清理中…';
+        okBtn.classList.add('is-loading');
+        api('/api/sessions/purge-deleted', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload(false)) }).then(function (result) {
+          var n = Number(result && result.purged) || 0;
+          toast('已清理 ' + n + ' 个已删除会话', false, root);
+          if (modalToken === sessionsState.modalSeq) showSessModal(false);
+          loadSessions({ preserve: true });
+        }).catch(function (error) {
+          toast('清理失败: ' + (error.message || error), true, root);
+          if (modalToken === sessionsState.modalSeq) loadPreview();
+        });
+      };
+      loadPreview();
+    }
+    function openDuplicatesModal() {
+      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
+      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
+      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
+      titleEl.textContent = '重复副本与失效记录';
+      body.textContent = '正在检查…';
+      okBtn.textContent = '清理失效记录';
+      okBtn.disabled = true;
+      okBtn.classList.remove('is-loading');
+      showSessModal(true);
+      if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+      api('/api/sessions/duplicates').then(function (data) {
+        if (modalToken !== sessionsState.modalSeq) return;
+        var counts = (data && data.counts) || {};
+        var stale = (Number(counts.staleMembers) || 0) + (Number(counts.missingTargets) || 0) + (Number(counts.inconsistentMappings) || 0);
+        var duplicates = Number(counts.duplicateMembers) || 0;
+        body.textContent = '同步会话组 ' + (Number(counts.lineages) || 0) + ' 个，成员 ' + (Number(counts.members) || 0) + ' 个。' +
+          '同一账号重复副本 ' + duplicates + ' 组，失效成员 ' + (Number(counts.staleMembers) || 0) + ' 个，失效映射 ' + (Number(counts.missingTargets) || 0) + ' 个，映射不一致 ' + (Number(counts.inconsistentMappings) || 0) + ' 个。' +
+          (stale ? '可清理 ' + stale + ' 项失效记录（不会删除任何会话文件）。' : '没有需要清理的失效记录。');
+        okBtn.disabled = !stale;
+      }).catch(function (error) {
+        if (modalToken !== sessionsState.modalSeq) return;
+        body.textContent = '检查失败: ' + (error.message || error);
+        okBtn.disabled = true;
+      });
+      okBtn.onclick = function () {
+        if (modalToken !== sessionsState.modalSeq || okBtn.disabled || okBtn.classList.contains('is-loading')) return;
+        okBtn.disabled = true;
+        okBtn.textContent = '清理中…';
+        okBtn.classList.add('is-loading');
+        api('/api/sessions/duplicates/prune', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ confirm: true }) }).then(function (result) {
+          toast('已清理失效同步记录 ' + ((Number(result && result.removedMembers) || 0) + (Number(result && result.removedLineages) || 0) + (Number(result && result.removedCopies) || 0) + (Number(result && result.removedIndexes) || 0)) + ' 项', false, root);
+          if (modalToken === sessionsState.modalSeq) showSessModal(false);
+        }).catch(function (error) {
+          toast('清理失败: ' + (error.message || error), true, root);
+          if (modalToken === sessionsState.modalSeq) { okBtn.disabled = false; okBtn.classList.remove('is-loading'); okBtn.textContent = '清理失效记录'; }
+        });
+      };
+    }
+    function openSharedPoolConfirm(enabled) {
+      if (!sessionsPane || sessionsState.sharedPoolBusy) return;
+      var titleEl = sessionsPane.querySelector('#wbs-sess-modal-title');
+      var body = sessionsPane.querySelector('#wbs-sess-modal-body');
+      var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
+      var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+      if (!titleEl || !body || !okBtn) return;
+      sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+      var modalToken = sessionsState.modalSeq;
+      titleEl.textContent = enabled ? '开启共享会话池' : '关闭共享会话池';
+      var hasBackup = !!(sessionsState.sharedPool && sessionsState.sharedPool.backup && sessionsState.sharedPool.backup.exists);
+      body.innerHTML = (enabled
+        ? '<div class="wbs-modal-note">开启后所有账号共用同一套会话与工作区，切换账号只转移会话归属，不复制文件，磁盘只保留一份。</div>' +
+          '<div class="wbs-modal-note">开启前会先备份会话数据库和 meta.json，并合并历史同步产生的重复副本（每组保留一份）。</div>' +
+          '<div class="wbs-modal-note">开启后自动同步会话和手动跨账号同步会停用。</div>'
+        : '<div class="wbs-modal-note">关闭后所有会话只保留在当前账号，其他账号不再看到这些会话，会话文件不会删除。</div>') +
+        (hasBackup ? '<div class="wbs-modal-note">恢复备份需要退出并重启客户端。</div>' +
+          '<div class="wbs-modal-actions"><button class="wbs-modal-btn" type="button" id="wbs-shared-pool-restore">恢复备份</button></div>' : '');
+      okBtn.textContent = enabled ? '备份并开启' : '关闭并断开同步';
+      okBtn.disabled = false;
+      okBtn.classList.remove('is-loading');
+      okBtn.removeAttribute('aria-busy');
+      if (cancelBtn) cancelBtn.disabled = false;
+      showSessModal(true);
+      if (cancelBtn && cancelBtn.focus) cancelBtn.focus();
+      var restoreBtn = body.querySelector('#wbs-shared-pool-restore');
+      if (restoreBtn) restoreBtn.addEventListener('click', function () {
+        if (modalToken !== sessionsState.modalSeq || sessionsState.sharedPoolBusy) return;
+        restoreBtn.disabled = true;
+        restoreBtn.textContent = '正在恢复备份…';
+        api('/api/sessions/shared-pool', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'restore-backup', confirm: true }) })
+          .then(function (result) {
+            if (result && result.restarting) {
+              restoreBtn.textContent = '正在退出客户端并恢复备份…';
+              toast('正在退出客户端并恢复备份…', false, root);
+              return;
+            }
+            if (result && result.sharedPool) sessionsState.sharedPool = result.sharedPool;
+            sessionsState.syncMode = 'session';
+            updateSyncModeControl();
+            updateAutoCopyAllButton();
+            if (modalToken === sessionsState.modalSeq) showSessModal(false);
+            toast('已恢复共享池备份并关闭共享会话池', false, root);
+            loadSessions({ preserve: true });
+          }).catch(function (error) {
+            restoreBtn.disabled = false;
+            restoreBtn.textContent = '恢复备份';
+            toast('恢复备份失败: ' + (error.message || error), true, root);
+          });
+      });
+      okBtn.onclick = function () {
+        if (modalToken !== sessionsState.modalSeq || sessionsState.sharedPoolBusy || okBtn.disabled) return;
+        sessionsState.sharedPoolBusy = true;
+        updateSyncModeControl();
+        okBtn.disabled = true;
+        okBtn.textContent = enabled ? '正在开启共享会话池…' : '处理中…';
+        okBtn.classList.add('is-loading');
+        okBtn.setAttribute('aria-busy', 'true');
+        if (cancelBtn) cancelBtn.disabled = true;
+        api('/api/sessions/shared-pool', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ enabled: !!enabled, confirm: enabled === true }),
+        }).then(function (result) {
+          sessionsState.sharedPoolBusy = false;
+          sessionsState.sharedPool = (result && result.sharedPool) || { enabled: !!enabled };
+          if (enabled) {
+            sessionsState.autoCopyAll = false;
+            sessionsState.uid = undefined;
+            var accountSelect = sessionsPane && sessionsPane.querySelector('#wbs-sess-account-select');
+            if (accountSelect) accountSelect.value = '';
+            sessionsState.syncMode = 'pool';
+          } else {
+            sessionsState.syncMode = 'session';
+            api('/api/sessions/sync-mode', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'session' }) }).catch(function () {});
+          }
+          updateSyncModeControl();
+          updateAutoCopyAllButton();
+          if (modalToken === sessionsState.modalSeq) showSessModal(false);
+          if (cancelBtn) cancelBtn.disabled = false;
+          if (enabled) {
+            var deduped = (result && result.deduped) || {};
+            var removed = Number(deduped.removed) || 0;
+            var warning = String((result && result.warning) || '');
+            toast('已开启共享会话池' + (removed ? '，合并 ' + removed + ' 个重复副本' : '') + (warning ? ' · ' + warning : ''), !!warning, root);
+          } else {
+            toast('已关闭共享会话池', false, root);
+          }
+          loadSessions();
+          return result;
+        }).catch(function (e) {
+          sessionsState.sharedPoolBusy = false;
+          updateSyncModeControl();
+          if (cancelBtn) cancelBtn.disabled = false;
+          okBtn.disabled = false;
+          okBtn.classList.remove('is-loading');
+          okBtn.removeAttribute('aria-busy');
+          okBtn.textContent = enabled ? '备份并开启' : '关闭并断开同步';
+          toast((enabled ? '开启共享会话池失败: ' : '关闭共享会话池失败: ') + (e.message || e), true, root);
+        });
+      };
     }
     function showSessModal(show) {
       var mask = sessionsPane.querySelector('#wbs-sess-modal');
       if (mask) mask.style.display = show ? '' : 'none';
       if (!show) {
         sessionsState.modalSeq = (sessionsState.modalSeq || 0) + 1;
+        var cancelBtn = sessionsPane.querySelector('#wbs-sess-modal-cancel');
+        if (cancelBtn) { cancelBtn.disabled = false; cancelBtn.hidden = false; }
         var okBtn = sessionsPane.querySelector('#wbs-sess-modal-ok');
         if (okBtn) {
           okBtn.onclick = null;
@@ -12168,6 +13292,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<span class="wbs-model-count" id="wbs-model-count"></span>' +
         '<span class="wbs-model-imports" id="wbs-model-imports"></span>' +
         '<span class="wbs-model-toolbar-spacer"></span>' +
+        '<button class="wbs-sess-bbtn" type="button" id="wbs-model-quota" title="查看模型额度估算与剩余额度灯">模型额度</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-model-batch" style="display:none">批量管理</button>' +
         '<div class="wbs-model-batchbar" id="wbs-model-batchbar" style="display:none">' +
         '<button class="wbs-sess-bbtn wbs-model-check-all" type="button" id="wbs-model-check-all">全选</button>' +
@@ -12591,6 +13716,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           });
           return;
         }
+        var quotaButton = event.target.closest ? event.target.closest('#wbs-model-quota') : null;
+        if (quotaButton) { openModelQuotaModal(); return; }
         var batch = event.target.closest ? event.target.closest('#wbs-model-batch') : null;
         if (batch) { modelsState.batch = true; modelsState.selected = {}; renderModels(); return; }
         var checkAll = event.target.closest ? event.target.closest('#wbs-model-check-all') : null;
@@ -12705,6 +13832,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-ask-label" for="wbs-fab-auto-dock">自动贴边<span class="wbs-ask-hint">闲置 5 秒后收起，鼠标靠近即展开</span></label>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-fab-auto-dock"><span class="wbs-switch-slider"></span></label>' +
         '</div></div>' +
+        '<div class="wbs-pcard wbs-fab-settings"><div class="wbs-pcard-title">低负载模式</div>' +
+        '<div class="wbs-ask-row"><label class="wbs-ask-label" for="wbs-low-load">低负载模式<span class="wbs-ask-hint">关闭毛玻璃、动画与视频壁纸，降低后台刷新频率</span></label>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-low-load"><span class="wbs-switch-slider"></span></label></div></div>' +
         (codeBuddyTheme ? '<div class="wbs-pcard" id="wbs-native-theme-card">' +
         '<div class="wbs-pcard-title">主题外观</div>' +
         '<div class="wbs-theme-seg" id="wbs-theme-seg" role="radiogroup" aria-label="主题外观">' +
@@ -13553,6 +14683,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (dockSwitch) {
         dockSwitch.checked = fabQuietMode.isEnabled();
         dockSwitch.addEventListener('change', function () { fabQuietMode.setEnabled(this.checked); });
+      }
+      var lowLoadSwitch = themePane.querySelector('#wbs-low-load');
+      if (lowLoadSwitch) {
+        lowLoadSwitch.checked = lowLoadEnabled();
+        lowLoadSwitch.addEventListener('change', function () { setLowLoadEnabled(!!this.checked); });
       }
       wireWallpaperRotation();
       // 壁纸通过下方来源按钮管理，主题单选项使用 change 事件。
@@ -19243,7 +20378,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           // idempotent official endpoint for the current account only, then
           // patch that card in place. An enabled check-in task owns the ordered
           // queue; do not let this current-account request jump ahead of it.
-          if (!WBS_PROFILE_IS_AI && CAPS.checkin !== false && !data.checkinAutomationEnabled && data.current && data.current.uid) {
+          if (CAPS.checkin !== false && !data.checkinAutomationEnabled && data.current && data.current.uid) {
             api('/api/accounts/checkin-sync', {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
             }).then(function (sync) {
@@ -19972,6 +21107,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     } catch (e) {}
 
+
     return { destroy: lifecycle.destroy, alive: lifecycle.alive };
   }
 
@@ -20021,6 +21157,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-root{position:fixed;right:22px;bottom:22px;z-index:2147483647;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-size:13px;color:#1f1f1f;-webkit-font-smoothing:antialiased}',
     '.wbs-root,.wbs-status-popover,.wbs-credit-summary-popover,#wbs-token-stats-modal{--wbs-primary:#22c55e;--wbs-primary-rgb:34,197,94;--wbs-primary-ink:#22c55e;--wbs-primary-soft:rgba(34,197,94,.09);--wbs-primary-soft-hover:rgba(34,197,94,.14);--wbs-series-2:#2563eb;--wbs-series-3:#d2760f;--wbs-series-4:#c026d3;--wbs-series-5:#0d9488;--wbs-series-6:#dc2626;--wbs-series-7:#7c3aed;--wbs-series-8:#7a9c1e;--wbs-series-9:#0891b2;--wbs-series-10:#7c2d12;--wbs-series-11:#db2777;--wbs-series-12:#57534e}',
     'html[data-wbs-theme-id="dark"] .wbs-root,html[data-wbs-theme-id="dark"] .wbs-status-popover,html[data-wbs-theme-id="dark"] .wbs-credit-summary-popover,html[data-wbs-theme-id="dark"] #wbs-token-stats-modal,html[data-wbs-theme-id="cyber-purple"] .wbs-root,html[data-wbs-theme-id="cyber-purple"] .wbs-status-popover,html[data-wbs-theme-id="cyber-purple"] .wbs-credit-summary-popover,html[data-wbs-theme-id="cyber-purple"] #wbs-token-stats-modal,html[data-wbs-theme-id="nebula"] .wbs-root,html[data-wbs-theme-id="nebula"] .wbs-status-popover,html[data-wbs-theme-id="nebula"] .wbs-credit-summary-popover,html[data-wbs-theme-id="nebula"] #wbs-token-stats-modal,:is(html[data-theme="dark"],html.cb-dark,body[data-vscode-theme-name*="dark" i]) .wbs-root,:is(html[data-theme="dark"],html.cb-dark,body[data-vscode-theme-name*="dark" i]) .wbs-status-popover,:is(html[data-theme="dark"],html.cb-dark,body[data-vscode-theme-name*="dark" i]) .wbs-credit-summary-popover,:is(html[data-theme="dark"],html.cb-dark,body[data-vscode-theme-name*="dark" i]) #wbs-token-stats-modal{--wbs-primary:#7f77dd;--wbs-primary-rgb:127,119,221;--wbs-primary-ink:#7f77dd;--wbs-primary-soft:rgba(127,119,221,.12);--wbs-primary-soft-hover:rgba(127,119,221,.18);--wbs-series-2:#62a8ff;--wbs-series-3:#f0a347;--wbs-series-4:#d959e8;--wbs-series-5:#3ff3e3;--wbs-series-6:#e64c4c;--wbs-series-7:#9a63f7;--wbs-series-8:#b6de5a;--wbs-series-9:#38d4fa;--wbs-series-10:#c9805c;--wbs-series-11:#f071a8;--wbs-series-12:#9f9a93}',
+    '.wbs-hy4-quota{display:inline-flex;align-items:center;gap:4px;height:24px;flex:0 0 auto;margin-right:4px;padding:0 8px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:999px;background:var(--wb-bg-secondary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:11px;font-weight:600;line-height:1;white-space:nowrap}',
+    '.wbs-hy4-quota[hidden]{display:none!important}',
+    '.wbs-hy4-quota:before{content:"";width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#9ca3af}',
+    '.wbs-hy4-quota.is-green:before{background:#22c55e}',
+    '.wbs-hy4-quota.is-yellow:before{background:#f59e0b}',
+    '.wbs-hy4-quota.is-red:before{background:#ef4444}',
     '.wbs-session-usage-summary{position:fixed;z-index:20;display:flex;align-items:center;justify-content:flex-start;gap:10px;box-sizing:border-box;min-height:37px;padding:3px 0 2px;border:0;border-radius:0;background:transparent;color:var(--wb-color-text-primary,#1f1f1f);font-size:14px;font-weight:400;line-height:18px;outline:none;cursor:pointer}',
     '.wbs-session-usage-summary:hover,.wbs-session-usage-summary:focus-visible{background:transparent}',
     '.wbs-session-usage-summary.is-hidden{visibility:hidden;opacity:0;pointer-events:none}',
@@ -20043,6 +21185,35 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-session-usage-separator{flex:0 0 auto;color:var(--wb-icon-tertiary,#969aa3)}',
     '.wbs-session-usage-models{min-width:0;overflow:hidden;color:var(--wb-color-text-secondary,#5f6368);text-overflow:ellipsis;white-space:nowrap}',
     '.wbs-session-usage-loading{color:var(--wb-icon-secondary,#667085);font-weight:400}',
+    '.wbs-session-usage-quota{margin-top:8px;padding-top:8px;border-top:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));display:flex;flex-direction:column;gap:4px}',
+    '.wbs-session-usage-quota[hidden]{display:none}',
+    '.wbs-session-usage-quota-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#5f6368)}',
+    '.wbs-session-usage-quota-note{font-weight:400;font-size:10px;color:var(--wb-icon-tertiary,#7c818b)}',
+    '.wbs-session-usage-quota-body{display:flex;flex-direction:column;gap:4px;max-height:160px;overflow:auto;padding-right:2px}',
+    '.wbs-model-quota-row{display:flex;align-items:center;gap:6px;min-width:0;font-size:11px;line-height:1.4}',
+    '.wbs-quota-lamp{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#9aa0a6;box-shadow:0 0 0 2px color-mix(in srgb,#9aa0a6 20%,transparent)}',
+    '.wbs-quota-lamp.is-green{background:#22c55e;box-shadow:0 0 0 2px color-mix(in srgb,#22c55e 20%,transparent)}',
+    '.wbs-quota-lamp.is-yellow{background:#f59e0b;box-shadow:0 0 0 2px color-mix(in srgb,#f59e0b 20%,transparent)}',
+    '.wbs-quota-lamp.is-red{background:#ef4444;box-shadow:0 0 0 2px color-mix(in srgb,#ef4444 20%,transparent)}',
+    '.wbs-model-quota-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f)}',
+    '.wbs-model-quota-rate{flex:0 0 auto;font-size:10px;color:var(--wb-icon-tertiary,#7c818b)}',
+    '.wbs-model-quota-track{flex:0 0 72px;height:4px;border-radius:999px;background:color-mix(in srgb,var(--wb-color-text-primary,#1f1f1f) 10%,transparent);overflow:hidden}',
+    '.wbs-model-quota-track>i{display:block;height:100%;border-radius:inherit;background:#22c55e}',
+    '.wbs-model-quota-row.is-yellow .wbs-model-quota-track>i,.wbs-model-quota-card.is-yellow .wbs-model-quota-track>i{background:#f59e0b}',
+    '.wbs-model-quota-row.is-red .wbs-model-quota-track>i,.wbs-model-quota-card.is-red .wbs-model-quota-track>i{background:#ef4444}',
+    '.wbs-model-quota-value{flex:0 0 auto;font-size:10.5px;font-variant-numeric:tabular-nums;color:var(--wb-color-text-secondary,#5f6368)}',
+    '.wbs-model-quota-empty{flex:1 1 auto;min-width:0;font-size:10px;color:var(--wb-icon-tertiary,#7c818b);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+    '.wbs-model-quota-modal{width:min(520px,calc(100vw - 24px))}',
+    '.wbs-model-quota-modal-body{display:flex;flex-direction:column;gap:7px;max-height:min(60vh,460px);overflow:auto;padding-right:2px}',
+    '.wbs-model-quota-summary{display:flex;flex-wrap:wrap;gap:8px;font-size:11px;color:var(--wb-color-text-secondary,#5f6368)}',
+    '.wbs-model-quota-card{display:flex;flex-direction:column;gap:4px;padding:8px 10px;border:1px solid var(--wb-border-subtle,rgba(20,24,32,.1));border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#f6f7f8) 70%,transparent)}',
+    '.wbs-model-quota-card-head{display:flex;align-items:center;gap:6px;min-width:0}',
+    '.wbs-model-quota-badge{flex:0 0 auto;padding:1px 5px;border-radius:999px;background:color-mix(in srgb,var(--wb-accent,#4d6bfe) 12%,transparent);color:var(--wb-color-text-secondary,#5f6368);font-size:9.5px;line-height:1.5}',
+    '.wbs-model-quota-card-meter{display:flex;align-items:center;gap:8px;min-width:0}',
+    '.wbs-model-quota-card-meter .wbs-model-quota-track{flex:1 1 auto;height:5px}',
+    '.wbs-model-quota-card-meta{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:10.5px;color:var(--wb-icon-tertiary,#7c818b)}',
+    '.wbs-model-quota-hint{font-size:10.5px;color:var(--wb-icon-tertiary,#7c818b)}',
+    '.wbs-model-quota-card-desc{font-size:10.5px;line-height:1.5;color:var(--wb-color-text-secondary,#5f6368);white-space:pre-wrap}',
     '.wbs-session-usage-popover{position:fixed;z-index:21;width:min(440px,calc(100vw - 16px));box-sizing:border-box;padding:10px 12px;border:0;border-radius:8px;background:color-mix(in srgb,var(--wb-bg-popover,#fff) 90%,transparent);color:var(--wb-color-text-primary,#1f1f1f);box-shadow:0 6px 18px rgba(20,24,32,.16);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;pointer-events:none;transform:translateY(4px);transition:opacity .14s ease,transform .14s ease}',
     '.wbs-session-usage-popover.is-visible{opacity:1;pointer-events:auto;transform:translateY(0)}',
     '.wbs-session-usage-detail-title-row{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}',
@@ -20488,6 +21659,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-pcard-sub{font-size:11px;color:var(--wb-icon-tertiary,#999);font-weight:400}',
     '.wbs-auto-card{display:flex;flex:1;flex-direction:column;min-height:0;margin-bottom:0}',
     '.wbs-auto-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;flex-shrink:0}.wbs-auto-toolbar .wbs-pcard-title{margin-bottom:0}.wbs-auto-toolbar>.wbs-auto-toolbar-actions{flex-basis:100%;justify-content:flex-start}.wbs-auto-toolbar .wbs-sess-bbtn{font-size:11px;padding:5px 8px}',
+    '.wbs-auto-retention{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 0 100%;min-width:0;margin-top:2px;flex-shrink:0}.wbs-auto-retention .wbs-sess-flabel{width:auto;flex-shrink:0}.wbs-auto-retention .wbs-sess-select{flex:1 1 190px;min-width:0;max-width:230px;height:30px;padding:0 9px;font-size:11px;border-radius:8px}.wbs-auto-retention .wbs-sess-bbtn{height:30px;padding:0 10px;font-size:11px}',
     '.wbs-auto-toolbar-actions,.wbs-auto-editor-actions,.wbs-auto-normal-actions,.wbs-auto-batch-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.wbs-auto-toolbar-actions{justify-content:flex-end}.wbs-auto-normal-actions{width:100%;min-width:0}.wbs-auto-right-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:100%;margin-left:auto}.wbs-auto-log-head-actions{display:flex;align-items:center;gap:8px}',
     '.wbs-auto-normal-actions .wbs-auto-pick-btn{border-color:var(--wb-button-primary-bg,#1f1f1f);background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff)}.wbs-auto-normal-actions .wbs-auto-pick-btn:hover,.wbs-auto-normal-actions .wbs-auto-pick-btn:focus-visible{background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f));color:var(--wb-button-primary-fg,#fff)}',
     '.wbs-auto-list{display:flex;flex:1;min-height:0;flex-direction:column;gap:5px;overflow:auto;padding-right:2px;margin-top:10px}',
@@ -20527,10 +21699,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-nd-hint{font-size:11px;color:var(--wb-icon-tertiary,#999);text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
     /* 会话页：筛选 + 批量 + 列表 + 迁移/删除弹窗 */
     /* 筛选栏不能参与纵向压缩；切回全部时只让会话列表滚动。 */
-    '.wbs-sess-filters{display:flex;flex-shrink:0;flex-wrap:nowrap;align-items:center;gap:8px;margin-bottom:10px;min-width:0;overflow-x:auto;scrollbar-width:thin}',
-    '.wbs-sess-account-filter{flex:0 1 150px;min-width:120px}',
-    '.wbs-sess-size-filter{flex:1.1 1 230px;min-width:220px}',
-    '.wbs-sess-time-filter{flex:1 1 250px;min-width:240px}',
+    '.wbs-sess-filters{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.78fr) minmax(0,.78fr) minmax(0,1.29fr);align-items:center;gap:6px;flex-shrink:0;margin-bottom:10px;min-width:0}',
+    '.wbs-sess-filter-row{display:flex;align-items:center;gap:6px;min-width:0}',
+    '.wbs-sess-flabel{font-size:12px;color:var(--wb-icon-tertiary,#999);flex-shrink:0;width:auto;min-width:24px;white-space:nowrap}',
+    '.wbs-sess-filters .wbs-sess-flabel{min-width:22px;font-size:11px}',
+    '.wbs-sess-filters .wbs-sess-select{height:30px;padding:0 6px;font-size:11px;border-radius:8px}',
+    '.wbs-sess-filters .wbs-sess-search-input{height:30px;padding:0 7px}',
+    '.wbs-sess-filters .wbs-sess-search-row .wbs-sess-bbtn{height:30px;padding:0 8px;font-size:11px}',
     /* 会话页/模型页：卡片与列表贴底，减少底部留白 */
     '.wbs-pane[data-pane="sessions"]{padding-bottom:1px}',
     '.wbs-pane[data-pane="sessions"] > .wbs-pcard{margin-bottom:0;padding-bottom:4px}',
@@ -20541,19 +21716,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-toolbar .wbs-sess-bbtn,#wbs-sess-batchbar .wbs-sess-bbtn{height:30px;padding:0 12px}',
     /* 会话页卡片纵向撑满面板剩余高度，列表 flex 吸收多余空间 */
     '.wbs-pane[data-pane="sessions"] > .wbs-pcard{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}',
-    '.wbs-sess-filter-row{display:flex;align-items:center;gap:8px}',
-    '.wbs-sess-flabel{font-size:12px;color:var(--wb-icon-tertiary,#999);flex-shrink:0;width:28px}',
     /* 账号筛选：Select 下拉（尺寸参考主题页「更换头像」按钮） */
     '.wbs-sess-select{flex:1;min-width:0;padding:7px 10px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-popover,#fff);color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;cursor:pointer;transition:all .15s;font-family:inherit;line-height:1.2}',
     '.wbs-sess-select:hover{border-color:var(--wb-border-strong,#bbb)}',
     '.wbs-sess-select:focus{outline:none;border-color:var(--wb-accent-blue,#4f86ff)}',
-    /* 时间筛选：Segment 组件（容器灰底 + 激活黑块，与主题页 segmented 一致） */
-    ':is(.wbs-sess-time-filter,.wbs-sess-size-filter) .wbs-sess-seg{display:flex;flex:1 1 auto;width:auto;max-width:none;min-width:0}',
-    ':is(.wbs-sess-time-filter,.wbs-sess-size-filter) .wbs-sess-seg button{flex:1 1 0;min-width:0;padding:0 4px;font-size:11px}',
+    /* 筛选下拉：与账号筛选一致的 Select 组件 */
     '.wbs-sess-seg-btn{flex:0 0 auto;padding:6px 4px;border:none;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#666);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit;white-space:nowrap}',
     '.wbs-sess-seg-btn:hover{color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-seg-btn.active{background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);box-shadow:0 1px 4px rgba(0,0,0,.2)}',
-    '.wbs-sess-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px}',
+    '.wbs-sess-toolbar{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin-bottom:8px;min-width:0}',
+    '.wbs-sess-toolbar-row{display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0;min-height:30px}',
+    '.wbs-sess-toolbar-row-main{justify-content:space-between}',
+    '.wbs-sess-toolbar-row-main .wbs-sess-bbtn{padding:0 9px}',
+    '.wbs-sess-toolbar-row-main .wbs-sess-viewseg{margin-left:0}',
+    '.wbs-sess-auto-all-switch{gap:6px;padding:0 6px 0 8px}',
+    '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
+    '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
+    '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
+    '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
+    '.wbs-sess-search-row{flex-wrap:nowrap}.wbs-sess-search-input{flex:1 1 150px;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px;outline:none}.wbs-sess-search-input:focus{border-color:var(--wb-accent-blue,#4f86ff)}.wbs-sess-search-result{cursor:default;align-items:flex-start}.wbs-sess-search-snippet{display:block;margin-top:3px;font-size:11px;line-height:1.45;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-transfer-attachment-option{margin-bottom:8px}.wbs-account-pool-list{display:flex;flex-direction:column;gap:6px;max-height:270px;overflow:auto;margin:4px 0 10px}.wbs-account-pool-product{font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#666);margin-top:4px}.wbs-account-pool-empty{padding:14px 0;text-align:center;color:var(--wb-color-text-secondary,#666);font-size:12px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg{flex:0 0 auto;height:30px;box-sizing:border-box;padding:2px;gap:1px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg button{min-width:0;height:24px;padding:0 8px;font-size:11px}',
     '.wbs-sess-archived-badge{display:inline-block;margin-left:5px;padding:0 5px;border-radius:5px;font-size:10px;font-weight:600;line-height:16px;color:var(--wb-icon-secondary,#666);background:var(--wb-bg-tertiary,#f0f0f0);vertical-align:1px}',
@@ -20571,8 +21752,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-copy-progress.is-error .wbs-sess-copy-detail{white-space:normal;overflow-wrap:anywhere}',
     'html.cb-dark .wbs-sess-copy-progress,html[data-theme="dark"] .wbs-sess-copy-progress,body[data-vscode-theme-name*="dark" i] .wbs-sess-copy-progress{border-color:var(--wb-border-default,rgba(255,255,255,.14));background:color-mix(in srgb,var(--wb-bg-secondary,#25262a) 88%,transparent);box-shadow:0 3px 12px rgba(0,0,0,.18)}',
     ':is(html.cb-dark,html[data-theme="dark"],body[data-vscode-theme-name*="dark" i]) .wbs-sess-copy-title{color:var(--wb-color-text-primary,#f2f3f5)}',
-    '.wbs-sess-refresh{display:flex;align-items:center;justify-content:center;flex-shrink:0;padding:7px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-popover,#fff);color:var(--wb-icon-secondary,#555);font-size:12px;cursor:pointer;line-height:1;transition:all .15s}',
-    '.wbs-sess-refresh:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-bbtn{display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:7px 12px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:9px;background:var(--wb-bg-popover,#fff);color:var(--wb-icon-secondary,#555);font-size:12px;cursor:pointer;line-height:1;transition:all .15s}',
     '.wbs-sess-bbtn:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-bbtn.active{background:var(--wb-button-primary-bg,#141416);color:var(--wb-button-primary-fg,#fff);border-color:var(--wb-button-primary-bg,#141416)}',

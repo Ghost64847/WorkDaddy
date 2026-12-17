@@ -1,17 +1,18 @@
 {
   "schemaVersion": 3,
   "id": "keep-accounts-active-1-plus-1",
-  "revision": 6,
+  "revision": 7,
   "applyEnabledOnUpgrade": true,
   "applyEnabledSinceRevision": 5,
   "upgradeFromContentHashes": [
     "5da6eef70860f1d0893ab7490e92d16efcda607eaf34597fbd26f20c8bac7693",
     "202140a6fadb7facb4e707fe7a435660d860b2b778f6ac897a17c535a08e96f5",
     "6e85fb61ac121472947a305d3fc51b6af232a484def5e0a9cf64a7b8d28929c9",
-    "0f3ec99d53078c4b0a2bcc0bc800d2a5da59657c2d706274b6addd53bdbf4b58"
+    "0f3ec99d53078c4b0a2bcc0bc800d2a5da59657c2d706274b6addd53bdbf4b58",
+    "704a50ef689f9b3e3def7a93ed15130d543f822cd582884a868a88001600d2d4"
   ],
   "name": "逐账号自动保活",
-  "description": "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号切换并发送一条消息保活，客户端加载或打开面板时补跑当天漏掉的一次；模型自动选择菜单里第一个免费模型，会话统一收进「每日签到」分组，结束后恢复原账号。",
+  "description": "默认关闭自动运行，只在你手动运行时执行。打开任务列表的「自动运行」开关后，每天 09:00 检查各账号今日是否已活跃，仅对未活跃账号通过独立云端会话完成活跃探测，不切换当前账号、不修改登录态；客户端加载或打开面板时补跑当天漏掉的一次。",
   "enabled": false,
   "trigger": {
     "type": "clientLoaded",
@@ -30,56 +31,40 @@
     {
       "op": "account.forEach",
       "accounts": "all",
-      "switch": true,
-      "prepare": [
-        {
-          "op": "logic.catch",
-          "steps": [
-            {
-              "op": "account.status",
-              "fields": [
-                "activity.today"
-              ],
-              "saveAs": "status"
-            }
-          ],
-          "onError": [
-            {
-              "op": "log.write",
-              "message": "无法读取该账号的今日活跃状态，按未活跃处理"
-            }
-          ]
-        }
-      ],
-      "condition": {
-        "left": "{{vars.status.activity.is_active}}",
-        "operator": "falsy"
-      },
+      "switch": false,
       "steps": [
         {
-          "op": "logic.delay",
-          "ms": 1500
-        },
-        {
           "op": "logic.catch",
           "steps": [
             {
-              "op": "session.create",
-              "message": "1+1=",
-              "model": "auto:free",
-              "group": "每日签到",
-              "saveAs": "receipt"
+              "op": "account.activate",
+              "saveAs": "activation"
             },
             {
-              "op": "session.wait",
-              "timeoutMs": 180000,
-              "receipt": "{{vars.receipt}}"
+              "op": "logic.if",
+              "condition": {
+                "left": "{{vars.activation.activated}}",
+                "operator": "truthy"
+              },
+              "then": [
+                {
+                  "op": "log.write",
+                  "message": "账号 {account}：已通过独立会话激活今日活跃",
+                  "params": {
+                    "account": "{{account.uid}}"
+                  }
+                }
+              ]
             }
           ],
           "onError": [
             {
               "op": "log.write",
-              "message": "该账号保活未完成，已跳过"
+              "message": "账号 {account}：今日活跃激活失败：{reason}",
+              "params": {
+                "account": "{{account.uid}}",
+                "reason": "{{vars.error.message}}"
+              }
             }
           ]
         }
@@ -90,14 +75,14 @@
     {
       "op": "notify.toast",
       "level": "success",
-      "message": "今日未活跃的账号已逐个保活，已恢复开始时的账号"
+      "message": "今日未活跃的账号已逐个激活，未切换当前账号"
     }
   ],
   "onFailure": [
     {
       "op": "notify.toast",
       "level": "error",
-      "message": "保活过程中存在账号未完成，已尝试恢复开始时的账号"
+      "message": "保活过程中存在账号未完成，请查看运行记录"
     }
   ]
 }

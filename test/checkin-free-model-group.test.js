@@ -117,21 +117,22 @@ test('prepare 只允许只读步骤，logic.catch 内部也不得夹带会话发
   ])), /prepare 仅支持只读/);
 });
 
-test('内置保活任务改为每日定时、按活跃状态筛选并自动归组', () => {
+test('内置保活任务使用独立云端会话激活活跃，不切换账号也不发送消息', () => {
   validateTask(builtIn);
   assert.equal(builtIn.schemaVersion, 3);
-  assert.ok(builtIn.revision >= 3);
+  assert.ok(builtIn.revision >= 7);
   assert.deepEqual(builtIn.schedule, { type: 'daily', time: '09:00' });
   assert.ok(builtIn.trigger.types.includes('clientLoaded'));
   assert.ok(builtIn.trigger.types.includes('panelOpened'));
   const loop = builtIn.steps[0];
   assert.equal(loop.op, 'account.forEach');
-  assert.equal(loop.switch, true);
-  assert.ok(Array.isArray(loop.prepare) && loop.prepare.length, '缺少切换前活跃状态检查');
-  assert.deepEqual(loop.condition, { left: '{{vars.status.activity.is_active}}', operator: 'falsy' });
-  const create = loop.steps.flatMap((step) => step.steps || []).find((step) => step.op === 'session.create');
-  assert.equal(create.model, 'auto:free');
-  assert.equal(create.group, '每日签到');
+  assert.equal(loop.switch, false);
+  assert.equal(loop.condition, undefined, 'account.activate already checks today activity');
+  const nested = loop.steps.flatMap((step) => step.steps || []);
+  const activate = nested.find((step) => step.op === 'account.activate');
+  assert.ok(activate, '缺少账号活跃激活步骤');
+  assert.equal(nested.some((step) => step.op === 'session.create' || step.op === 'session.wait'), false);
+  assert.equal(JSON.stringify(builtIn).includes('1+1='), false);
 });
 
 test('侧栏分组支持会话成员并暴露登记钩子', () => {

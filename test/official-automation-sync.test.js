@@ -189,3 +189,27 @@ test('corrupt lineage records fail closed and accounts outside the saved set sta
   assert.deepEqual(await f.names('outside'), ['不参与同步']);
   for (const owner of ['a', 'b', 'h']) assert.deepEqual(await f.names(owner), ['AI 信息汇总']);
 });
+
+test('official task scope once aligns copies and runs only one account slot', async (t) => {
+  const f = await fixture(t);
+  await f.insert('a-task', 'a', { next_run_at: 100 });
+  const sync = f.buildSync({ scope: 'per-account' });
+  await sync('a', 'b');
+  const listed = await sync.list('a');
+  assert.equal(listed.groups.length, 1);
+  const groupId = listed.groups[0].id;
+  const changed = await sync.setGroupScope(groupId, 'once', 'a');
+  assert.equal(changed.scope, 'once');
+  await f.db.run('UPDATE automations SET next_run_at = 500 WHERE owner_user_id = ?', ['a']);
+  await f.db.run('UPDATE automations SET next_run_at = 500 WHERE owner_user_id = ?', ['b']);
+  const now = 900;
+  const runner = f.buildSync({ scope: 'once', now: () => now });
+  const run = await runner.runNow(groupId, 'a');
+  assert.equal(run.updated, 1, 'shared once scope only pushes one account copy');
+  const rows = await f.db.all('SELECT owner_user_id, next_run_at FROM automations ORDER BY owner_user_id');
+  assert.equal(rows.filter((row) => row.next_run_at === now).length, 1);
+  const after = await runner.list('a');
+  assert.equal(after.groups[0].scope, 'once');
+  const removed = await runner.removeGroup(groupId, 'a');
+  assert.ok(removed.deleted >= 1);
+});

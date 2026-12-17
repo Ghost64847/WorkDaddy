@@ -50,9 +50,10 @@ test('account task sync scopes source tasks and preserves target edits', () => {
 test('sync setting is explicit and disabled by default', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-automation-sync-setting-'));
   try {
-    assert.deepEqual(sync.readAutomationSyncSettings(dir), { enabled: false });
-    assert.deepEqual(sync.writeAutomationSyncSettings(dir, true), { enabled: true });
-    assert.deepEqual(sync.readAutomationSyncSettings(dir), { enabled: true });
+    assert.deepEqual(sync.readAutomationSyncSettings(dir), { enabled: false, officialScope: 'per-account', officialAckAt: 0 });
+    assert.deepEqual(sync.writeAutomationSyncSettings(dir, true), { enabled: true, officialScope: 'per-account', officialAckAt: 0 });
+    assert.deepEqual(sync.readAutomationSyncSettings(dir), { enabled: true, officialScope: 'per-account', officialAckAt: 0 });
+    assert.equal(sync.writeAutomationSyncSettings(dir, true, 'once').officialScope, 'once');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

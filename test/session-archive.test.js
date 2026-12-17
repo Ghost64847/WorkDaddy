@@ -117,7 +117,7 @@ test('one-click archive counts and archives only inactive sessions and validates
 
 test('archive controls use existing segmented/button/modal patterns', () => {
   assert.match(inject, /id="wbs-sess-view-seg"/);
-  assert.match(inject, /data-view="time" title="按最近活动时间倒序显示">时间倒序/);
+  assert.match(inject, /data-view="time" title="按最近活动时间显示">按时间/);
   assert.match(inject, /id="wbs-sess-archive-idle"/);
   assert.match(inject, /id="wbs-sess-archived-toggle"/);
   assert.match(inject, /id="wbs-sess-archive-selected"/);

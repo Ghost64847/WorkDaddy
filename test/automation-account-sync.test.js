@@ -68,4 +68,11 @@ test('daemon and sessions pane expose account task sync without coupling it to s
   assert.match(injectSource, /loadAutomationSyncSetting/);
   assert.match(injectSource, /\/api\/automations\/auto-sync/);
   assert.match(injectSource, /同步定时任务/);
+  const actionsStart = injectSource.indexOf('<div class="wbs-sess-toolbar-row wbs-sess-toolbar-row-actions">');
+  const autoAllStart = injectSource.indexOf('id="wbs-sess-auto-all"', actionsStart);
+  const scopeStart = injectSource.indexOf('<div class="wbs-sess-official-scope" id="wbs-sess-official-scope" hidden>');
+  const countStart = injectSource.indexOf('id="wbs-sess-count"', actionsStart);
+  assert.ok(actionsStart > 0 && autoAllStart > actionsStart && scopeStart > autoAllStart && scopeStart < countStart, 'execution scope must sit next to the auto-sync switch in the actions row');
+  assert.match(injectSource.slice(scopeStart, countStart), /id="wbs-sess-official-scope-select"/);
+  assert.match(injectSource, /\.wbs-sess-toolbar-row-actions \.wbs-sess-official-scope\{flex:0 0 auto/);
 });

@@ -662,9 +662,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.11.3：恢复三档同步方式（不同步/同步会话/共享会话池）与「任务」分组整组自动同步；
 //         移除独立额度小窗与定时任务列表入口，Hy4 flash 额度改为对话输入区徽标。
 // 1.11.4：不同步/共享会话池只切换模式，不再清空同步会话的自动同步规则，切回同步会话后恢复。
+// 1.12.0：会话页「时间倒序」视图改为「按时间」，默认正序（最新在前），列表头部可点击切换倒序（最早在前）；
+//         修复勾选「同步定时任务」后执行范围下拉挤进工具栏导致按钮换行错位，改为紧跟第二行自动同步开关右侧。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.11.4';
-const DAEMON_BUILD_ID = 'release-1.11.4-preserve-sync-rules';
+const DAEMON_VERSION = '1.12.0';
+const DAEMON_BUILD_ID = 'release-1.12.0-session-time-order';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

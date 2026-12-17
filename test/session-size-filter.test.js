@@ -186,6 +186,30 @@ test('time-descending view sorts globally newest first and paginates large sessi
   assert.equal((list.innerHTML.match(/class="wbs-sess-row/g) || []).length, 120);
 });
 
+test('time view exposes a clickable ascending/descending order toggle', () => {
+  const { ctx, control } = harness();
+  ctx.sessionsState.minBytes = 0;
+  ctx.sessionsState.sortMode = 'time';
+  ctx.sessionsState.list = [
+    { id: 'older', cwd: '/repo', title: 'older', totalBytes: 1, last_activity_at: 1000 },
+    { id: 'newer', cwd: '/repo', title: 'newer', totalBytes: 1, last_activity_at: 2000 },
+  ];
+  ctx.renderSessions();
+  const list = control('#wbs-sess-list');
+  const toggle = { getAttribute: name => name === 'data-action' ? 'toggle-time-order' : null };
+  assert.match(list.innerHTML, /data-action="toggle-time-order"/);
+  assert.match(list.innerHTML, /wbs-sess-group-type">按时间</);
+  assert.match(list.innerHTML, /wbs-sess-sort-label">正序</);
+  assert.ok(list.innerHTML.indexOf('newer') < list.innerHTML.indexOf('older'));
+  list.onclick({ target: { closest: selector => selector === '[data-action="toggle-time-order"]' ? toggle : null } });
+  assert.equal(ctx.sessionsState.sortOrder, 'asc');
+  assert.match(list.innerHTML, /wbs-sess-sort-label">倒序</);
+  assert.ok(list.innerHTML.indexOf('older') < list.innerHTML.indexOf('newer'));
+  list.onclick({ target: { closest: selector => selector === '[data-action="toggle-time-order"]' ? toggle : null } });
+  assert.equal(ctx.sessionsState.sortOrder, 'desc');
+  assert.ok(list.innerHTML.indexOf('newer') < list.innerHTML.indexOf('older'));
+});
+
 test('archived view marks rows, hides sync controls and reports archived totals', () => {
   const { ctx, control } = harness();
   ctx.sessionsState.minBytes = 0;

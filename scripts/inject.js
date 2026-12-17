@@ -3180,7 +3180,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // —— 第十六批：自动化「新建任务」指定工作区（daemon 侧校验/报错文案） ——
     '工作区': 'Workspace', '(无)': '(none)',
     // —— 第十七批：会话排序/归档与更新线路测速 ——
-    '按空间': 'Space', '时间倒序': 'Newest first', '按工作空间分组显示': 'Group by workspace', '按最近活动时间倒序显示': 'Sort by latest activity, newest first',
+    '按空间': 'Space', '时间倒序': 'Newest first', '按工作空间分组显示': 'Group by workspace', '按最近活动时间倒序显示': 'Sort by latest activity, oldest first',
+    '按时间': 'By time', '按最近活动时间显示': 'Sort by latest activity', '按最近活动时间正序显示': 'Sort by latest activity, newest first',
+    '正序': 'Newest first', '倒序': 'Oldest first', '点击切换为正序': 'Click to switch to newest first', '点击切换为倒序': 'Click to switch to oldest first',
     '全部会话': 'All sessions', '已归档': 'Archived', '返回会话': 'Back to sessions', '查看或返回已归档会话': 'View or return from archived sessions',
     '还没有已归档的会话': 'No archived sessions yet', '一键归档': 'Archive inactive', '归档长期未活动的会话': 'Archive long-inactive sessions',
     '归档选中会话': 'Archive selected sessions', '还原选中会话': 'Restore selected sessions', '取消归档': 'Unarchive',
@@ -11374,7 +11376,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
-    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null };
+    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null, sortOrder: 'desc' };
     function isTaskSessionRecordUI(s) {
       // 任务（未选择项目/一次性）会话：以官方 is_playground=1 为准。
       // 普通工作区也用 WorkBuddy\\YYYY-MM-DD-HH-MM-SS 命名，仅凭 cwd 无法区分。
@@ -11479,15 +11481,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-archived-toggle" title="查看或返回已归档会话">已归档</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-batch">批量操作</button>' +
         '<button class="wbs-sess-bbtn" type="button" id="wbs-sess-import" title="从加密文件导入会话">' + IMPORT_ICON + '<span>导入</span></button>' +
-        '<div class="wbs-sess-official-scope" id="wbs-sess-official-scope" hidden>' +
-        '<span class="wbs-sess-flabel">执行范围</span>' +
-        '<select class="wbs-sess-select wbs-sess-scope-select" id="wbs-sess-official-scope-select" aria-label="定时任务执行范围" title="定时任务的执行范围">' +
-        '<option value="per-account">每个账号各执行一次</option>' +
-        '<option value="once">任一账号执行过就跳过</option>' +
-        '</select></div>' +
         '<div class="wbs-usage-segment wbs-sess-viewseg" id="wbs-sess-view-seg" role="group" aria-label="会话视图">' +
         '<button class="wbs-sess-seg-btn active" type="button" aria-pressed="true" data-view="space" title="按工作空间分组显示">按空间</button>' +
-        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-view="time" title="按最近活动时间倒序显示">时间倒序</button>' +
+        '<button class="wbs-sess-seg-btn" type="button" aria-pressed="false" data-view="time" title="按最近活动时间显示">按时间</button>' +
         '</div>' +
         '</div>' +
         '<div class="wbs-sess-toolbar-row wbs-sess-toolbar-row-actions">' +
@@ -11495,6 +11491,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<span class="wbs-sess-auto-all-label">自动同步所有会话</span>' +
         '<span class="wbs-sess-auto-switch" aria-hidden="true"><span></span></span>' +
         '</button>' +
+        '<div class="wbs-sess-official-scope" id="wbs-sess-official-scope" hidden>' +
+        '<span class="wbs-sess-flabel">执行范围</span>' +
+        '<select class="wbs-sess-select wbs-sess-scope-select" id="wbs-sess-official-scope-select" aria-label="定时任务执行范围" title="定时任务的执行范围">' +
+        '<option value="per-account">每个账号各执行一次</option>' +
+        '<option value="once">任一账号执行过就跳过</option>' +
+        '</select></div>' +
         '<span class="wbs-sess-count" id="wbs-sess-count"></span>' +
         '</div>' +
         '<div class="wbs-sess-batchbar" id="wbs-sess-batchbar" style="display:none">' +
@@ -11840,7 +11842,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // 按空间分组渲染：每个空间默认显示 INIT 条，可一次展开全部。
-    // 「时间倒序」视图按最近活动时间全局倒序平铺，默认分批显示，避免一次渲染几百行卡顿。
+    // 「按时间」视图按最近活动时间全局平铺（默认正序：最新在前；可点击切换倒序：最早在前），默认分批显示，避免一次渲染几百行卡顿。
     function renderSessions() {
       var listEl = sessionsPane.querySelector('#wbs-sess-list');
       var countEl = sessionsPane.querySelector('#wbs-sess-count');
@@ -11916,14 +11918,18 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var batch = sessionsState.batchMode;
       var html = '';
       if (sessionsState.sortMode === 'time') {
-        var ordered = currentList.slice().sort(function (a, b) { return activityMs(b) - activityMs(a); });
+        var ascending = sessionsState.sortOrder === 'asc';
+        var ordered = currentList.slice().sort(function (a, b) { return ascending ? activityMs(a) - activityMs(b) : activityMs(b) - activityMs(a); });
         var limit = Math.max(20, Number(sessionsState.flatLimit) || 100);
         var visible = ordered.slice(0, limit);
         var remaining = ordered.length - visible.length;
         var flatLabel = sessionsState.archivedView ? '已归档' : '全部会话';
+        var orderTitle = ascending ? '按最近活动时间倒序显示' : '按最近活动时间正序显示';
+        var toggleTitle = ascending ? '点击切换为正序' : '点击切换为倒序';
         html += '<div class="wbs-sess-group wbs-sess-flat">' +
           '<div class="wbs-sess-group-head">' +
-          '<span class="wbs-sess-group-name" title="按最近活动时间倒序显示"><span class="wbs-sess-group-type">时间倒序</span>' + esc(flatLabel) + '</span>' +
+          '<span class="wbs-sess-group-name" title="' + escAttr(orderTitle) + '"><span class="wbs-sess-group-type">按时间</span>' + esc(flatLabel) + '</span>' +
+          '<button class="wbs-sess-sort-toggle" type="button" data-action="toggle-time-order" aria-label="' + escAttr(toggleTitle) + '" title="' + escAttr(toggleTitle) + '"><span class="wbs-sess-sort-label">' + (ascending ? '倒序' : '正序') + '</span><span class="wbs-sess-sort-arrow" aria-hidden="true">' + (ascending ? '↓' : '↑') + '</span></button>' +
           '<span class="wbs-sess-group-count">' + ordered.length + '</span>' +
           '</div>';
         visible.forEach(function (s) { html += sessionRowHtml(s); });
@@ -12265,6 +12271,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           arr.forEach(function (s) { sessionsState.selected[s.id] = on; });
           renderSessions();
           updateSessCount(); // 组头全选后同步刷新计数与「复制/删除」按钮显隐
+          return;
+        }
+        // 切换时间视图正序/倒序
+        var orderToggle = t.closest ? t.closest('[data-action="toggle-time-order"]') : null;
+        if (orderToggle) {
+          sessionsState.sortOrder = sessionsState.sortOrder === 'asc' ? 'desc' : 'asc';
+          sessionsState.flatLimit = 100;
+          renderSessions();
           return;
         }
         // 展开/收起按钮
@@ -21733,7 +21747,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch{background:var(--wb-button-primary-bg,#1f1f1f)}',
     '.wbs-sess-auto-all.active .wbs-sess-auto-switch span{transform:translateX(10px);background:var(--wb-button-primary-fg,#fff)}',
     '.wbs-low-load .wbs-panel,.wbs-low-load .wbs-modal,.wbs-low-load .wbs-login-modal,.wbs-low-load .wbs-password-modal{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}.wbs-low-load *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.wbs-low-load .wbs-bg-video,.wbs-low-load .wbs-video-wallpaper{display:none!important}',
-    '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
+    '.wbs-sess-official-scope{display:inline-flex;align-items:center;gap:4px;height:30px}.wbs-sess-toolbar-row-actions .wbs-sess-official-scope{flex:0 0 auto;max-width:100%}.wbs-sess-official-scope[hidden]{display:none!important}.wbs-sess-official-scope .wbs-sess-scope-select{height:30px;padding:0 8px;font-size:11px;border-radius:8px}.wbs-sess-official-group{border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:10px;padding:9px 10px;margin-bottom:8px;background:var(--wb-bg-secondary,#fff)}.wbs-sess-official-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.wbs-sess-official-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow-wrap:anywhere}.wbs-sess-official-meta{margin-top:4px;font-size:11px;line-height:1.5;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-sess-official-actions{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin-top:6px}',
     '.wbs-sess-search-row{flex-wrap:nowrap}.wbs-sess-search-input{flex:1 1 150px;min-width:0;height:28px;box-sizing:border-box;padding:0 9px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:7px;background:var(--wb-bg-secondary,#fff);color:var(--wb-color-text-primary,#1f1f1f);font:inherit;font-size:11px;outline:none}.wbs-sess-search-input:focus{border-color:var(--wb-accent-blue,#4f86ff)}.wbs-sess-search-result{cursor:default;align-items:flex-start}.wbs-sess-search-snippet{display:block;margin-top:3px;font-size:11px;line-height:1.45;color:var(--wb-color-text-secondary,#666);overflow-wrap:anywhere}.wbs-transfer-attachment-option{margin-bottom:8px}.wbs-account-pool-list{display:flex;flex-direction:column;gap:6px;max-height:270px;overflow:auto;margin:4px 0 10px}.wbs-account-pool-product{font-size:11px;font-weight:600;color:var(--wb-color-text-secondary,#666);margin-top:4px}.wbs-account-pool-empty{padding:14px 0;text-align:center;color:var(--wb-color-text-secondary,#666);font-size:12px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg{flex:0 0 auto;height:30px;box-sizing:border-box;padding:2px;gap:1px}',
     '.wbs-sess-toolbar .wbs-sess-viewseg button{min-width:0;height:24px;padding:0 8px;font-size:11px}',
@@ -21889,6 +21903,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-sess-group-type{flex-shrink:0;font-size:10px;font-weight:600;color:var(--wb-icon-secondary,#666);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:5px;padding:2px 6px;margin-right:6px;letter-spacing:.5px}',
     '.wbs-sess-group-account{flex:0 1 auto;min-width:0;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;font-weight:500;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
     '.wbs-sess-group-count{font-size:10px;color:var(--wb-icon-tertiary,#999);background:var(--wb-bg-tertiary,#f0f0f0);border-radius:9px;padding:1px 7px}',
+    '.wbs-sess-sort-toggle{display:inline-flex;align-items:center;gap:2px;flex:0 0 auto;height:20px;padding:0 7px;border:1px solid var(--wb-border-default,#e5e5e5);border-radius:999px;background:var(--wb-bg-popover,#fff);color:var(--wb-icon-secondary,#666);font-size:10px;font-weight:600;line-height:1;font-family:inherit;cursor:pointer;transition:background .15s,color .15s,border-color .15s}',
+    '.wbs-sess-sort-toggle:hover{background:var(--wb-bg-hover,#f5f5f5);color:var(--wb-color-text-primary,#1f1f1f);border-color:var(--wb-border-strong,#bbb)}',
+    '.wbs-sess-sort-toggle:focus-visible{outline:2px solid color-mix(in srgb,var(--wb-color-text-primary,#1f1f1f) 50%,transparent);outline-offset:1px}',
+    '.wbs-sess-sort-arrow{font-size:10px;line-height:1}',
     '.wbs-sess-more{width:100%;padding:5px 8px;margin-top:4px;border:1px dashed var(--wb-border-default,#e5e5e5);border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#555);font-size:11px;cursor:pointer;transition:all .15s;line-height:1}',
     '.wbs-sess-more:hover{border-color:var(--wb-border-strong,#bbb);color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-sess-row{display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid transparent;border-radius:8px;cursor:pointer;transition:background .15s}',

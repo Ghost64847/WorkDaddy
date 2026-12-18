@@ -105,6 +105,7 @@ const {
   wdCompatText, // [wd-compat]
   wdCompatContainsEncryptedFields, // [wd-compat]
   wdCompatDecryptAuthJson, // [wd-compat] WorkBuddy 5.6+ 字段信封解密
+  prefetchWdCompatKey, // [wd-compat] 后台预热字段信封取钥缓存
   wdCompatEncryptAuthJson, // [wd-compat] 刷新凭据按原信封加密落盘
   wdCompatAuthToken, // [wd-compat] 仅返回可直接发送的明文 token
   normalizeAccountImportJson, // [wd-compat] 明文/信封账号导入归一化
@@ -148,6 +149,7 @@ const {
   readSessionSyncMode,
   writeSessionSyncMode,
   pruneAutoCopyStaleEntries,
+  ensureAutoCopyDeletionSyncBaseline,
   clearAutoCopyDeletionExclusions,
   workbuddyModelsFile,
   listOfficialModels,
@@ -245,11 +247,15 @@ const {
 } = require('./automation.js');
 const {
   ACCOUNT_SCOPE_KEY: AUTOMATION_ACCOUNT_SCOPE_KEY,
+  taskAccountUids,
   readAccountAutomations,
+  readAccountAutomationsForDisplay,
+  selectScheduledTaskAccount,
   readAutomationSyncSettings,
   writeAutomationSyncSettings,
   markOfficialAutomationsSeen,
   syncAutomationsToAccount,
+  moveAutomationsToAccount,
   scopeTaskToAccount,
 } = require('./automation-account-sync.js');
 
@@ -664,9 +670,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.11.4：不同步/共享会话池只切换模式，不再清空同步会话的自动同步规则，切回同步会话后恢复。
 // 1.12.0：会话页「时间倒序」视图改为「按时间」，默认正序（最新在前），列表头部可点击切换倒序（最早在前）；
 //         修复勾选「同步定时任务」后执行范围下拉挤进工具栏导致按钮换行错位，改为紧跟第二行自动同步开关右侧。
+// 1.12.1：升级后不再把历史软删副本当成新的官方删除级联删除活会话（修复 issue #20 会话丢失）；
+//         会话导出/导入上限提升到 10000 个并支持 Shift 连选；账号上下文暂时不可用时仍展示并调度
+//         已按账号绑定的自动化任务；后台预热字段信封取钥缓存减少切号/更新后的账号加载等待；
+//         大目录树的临时文件清理不再被 30000 条目扫描上限卡住；侧边栏分组映射失败快速重试。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.12.0';
-const DAEMON_BUILD_ID = 'release-1.12.0-session-time-order';
+const DAEMON_VERSION = '1.12.1';
+const DAEMON_BUILD_ID = 'release-1.12.1-stability-fixes';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -859,6 +869,13 @@ function loadApiToken() {
 }
 
 const API_TOKEN = loadApiToken();
+let startupPrefetchPromise = null;
+try {
+  if (typeof prefetchWdCompatKey === 'function') {
+    startupPrefetchPromise = prefetchWdCompatKey();
+    if (startupPrefetchPromise && typeof startupPrefetchPromise.catch === 'function') startupPrefetchPromise.catch(() => false);
+  }
+} catch (_) {}
 const handleRendererApiBinding = createRendererApiBridge({token: API_TOKEN, port: () => ACTUAL_PORT, send: cdpSend});
 
 // 仅用于本地日志脱敏，不再有远程上报或本地诊断快照。
@@ -2856,6 +2873,12 @@ async function switchAccountForProfile(uid) {
         switched.sharedPoolMigrationError = error.message;
         log('[shared-pool-switch] 会话归属迁移失败: ' + error.message);
       }
+      try {
+        const moved = typeof moveAutomationsToAccount === 'function' ? moveAutomationsToAccount(DATA_DIR, uid) : null;
+        if (moved && moved.moved) log(`[shared-pool-switch] 定时任务归属迁移 -> ${String(uid).slice(0, 8)} tasks=${moved.moved}`);
+      } catch (error) {
+        log('[shared-pool-switch] 定时任务归属迁移失败: ' + error.message);
+      }
     }
     return switched;
   }
@@ -3334,12 +3357,19 @@ function dispatchAutomationEvent(type, detail = {}) {
     automationEventKeys.add(key);
     while (automationEventKeys.size > 40) automationEventKeys.delete(automationEventKeys.values().next().value);
   }
-  const tasks = (typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR)).filter((task) => taskMatchesEvent(task, canonicalType, detail));
-  if (!tasks.length) return;
+  const pool = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
+  const allTasks = typeof automationEntriesForTasks === 'function'
+    ? automationEntriesForTasks(readAutomations(DATA_DIR), pool)
+    : (typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR))
+      .map((task) => ({ task, run: true, account: null }));
+  const entries = allTasks.filter((entry) => entry.run && taskMatchesEvent(entry.task, canonicalType, detail));
+  if (!entries.length) return;
   const account = detail.account || currentAccount();
-  tasks.forEach((task) => {
+  entries.forEach((entry) => {
+    const task = entry.task;
     try {
-      const event = { type: canonicalType, navigationSerial: detail.navigationSerial == null ? mainFrameNavigationSerial : detail.navigationSerial, pageSessionId, source: detail.source || 'cdp', account: account ? { uid: account.uid, nickname: account.nickname } : null };
+      const eventAccount = detail.account || entry.account || account;
+      const event = { type: canonicalType, navigationSerial: detail.navigationSerial == null ? mainFrameNavigationSerial : detail.navigationSerial, pageSessionId, source: detail.source || 'cdp', account: eventAccount ? { uid: eventAccount.uid, nickname: eventAccount.nickname } : null };
       const run = Array.from(automationRuns.values()).find((item) => item.taskId === task.id && item.status === 'running');
       if (run) {
         if (task.trigger.restartOnNavigation && (run.navigationSerial !== event.navigationSerial || run.pageSessionId !== event.pageSessionId)) {
@@ -5860,7 +5890,7 @@ function resumeAutomationAfterNavigation(run) {
   const next = run.pendingEvent;
   run.pendingEvent = null;
   if (!next || next.navigationSerial !== mainFrameNavigationSerial || next.pageSessionId !== cdpPageSessionId) return;
-  const task = (typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR)).find((item) => item.id === run.taskId && item.enabled && item.trigger.restartOnNavigation);
+  const task = readAutomations(DATA_DIR).find((item) => item.id === run.taskId && item.enabled && item.trigger.restartOnNavigation);
   if (task) startAutomationRun(task, next);
 }
 
@@ -6780,6 +6810,7 @@ async function yieldAutoCopyToRenderer(options = {}) {
 }
 
 const MAX_SESSION_EXPORT_FILES = 20000;
+const MAX_SESSION_EXPORT_SESSIONS = 10000;
 const MAX_SESSION_IMPORT_ERRORS = 20;
 const MAX_SESSION_IMPORT_ERROR_LENGTH = 240;
 
@@ -7013,7 +7044,7 @@ function isSessionTranscriptArchivePath(relativePath, id) {
 }
 
 async function prepareSessionExport(ids, options = {}) {
-  const selectedIds = normalizeSessionIdBatch(ids);
+  const selectedIds = normalizeSessionIdBatch(ids, { maxBatch: null });
   if (!selectedIds.length) throw new Error('未选择会话');
   const includeAttachments = options.includeAttachments !== false;
   const rows = await sqliteQuery(
@@ -7059,7 +7090,7 @@ async function importSessions(content, password, targetUid) {
 async function importSessionArchives(payload, targetUid, staged = false) {
   const archives = Array.isArray(payload.sessions) ? payload.sessions : [];
   if (!archives.length) throw new Error('导入文件中没有会话数据');
-  if (archives.length > 100) throw new Error('单次最多导入 100 个会话');
+  if (archives.length > MAX_SESSION_EXPORT_SESSIONS) throw new Error('单次最多导入 10000 个会话');
   const overrideUid = typeof targetUid === 'string' && targetUid.trim() ? validImportedSessionUid(targetUid) : '';
   const currentUid = String((currentAccount() || {}).uid || '').trim();
   const imported = [];
@@ -8344,6 +8375,11 @@ async function reconcileOfficialSessionDeletions() {
   const lineages = config.sessions || {};
   if (!Object.keys(lineages).length) return { deleted: 0, cleared: 0 };
   const logLine = (message) => { if (typeof log === 'function') log(message); };
+  // 旧版本留下的软删副本（例如升级前用户手动删掉的重复会话）不能触发跨账号级联：
+  // 只把基线之后新出现的官方软删当成一次新的删除事件。
+  const deletionBaselineAt = Number(config.deletionSyncBaselineAt) > 0
+    ? Number(config.deletionSyncBaselineAt)
+    : (typeof ensureAutoCopyDeletionSyncBaseline === 'function' ? Number(ensureAutoCopyDeletionSyncBaseline(DATA_DIR)) || 0 : 0);
   // 定位物理会话所属 lineage。只查 sessionIndex 会漏掉旧数据里只登记在别的账号、
   // 或者仅存在于成员表 / 旧 copies 映射的同源关系，导致官方删除无法级联。
   const lineageIdsForSession = (uid, id) => {
@@ -8421,6 +8457,10 @@ async function reconcileOfficialSessionDeletions() {
     const cascadeLineages = new Set();
     const cleanupIds = new Set();
     for (const row of deletedRows) {
+      const rawDeletedAt = Number(row.deleted_at);
+      if (!Number.isFinite(rawDeletedAt) || rawDeletedAt <= 0) continue;
+      const deletedAtValue = rawDeletedAt < 1e11 ? rawDeletedAt * 1000 : rawDeletedAt;
+      if (deletionBaselineAt > 0 && deletedAtValue <= deletionBaselineAt) continue;
       const hits = lineagesOf(row.user_id, row.id);
       if (!hits.length) continue;
       for (const hit of hits) {
@@ -10732,6 +10772,44 @@ function readCurrentAutomations() {
   if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return readAutomations(DATA_DIR);
   const uid = String((currentAccount() || {}).uid || '').trim();
   return readAccountAutomations(DATA_DIR, uid);
+}
+// 账号上下文暂时不可用时（登录文件正在切换、WorkBuddy 更新后取钥失败等），
+// 面板仍要列出全部任务而不是让带账号范围的定时任务「消失」。
+function automationTasksForDisplay() {
+  if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) {
+    return { tasks: readAutomations(DATA_DIR), accountContextUnknown: false, unscoped: 0, scoped: 0 };
+  }
+  const uid = String((currentAccount() || {}).uid || '').trim();
+  return readAccountAutomationsForDisplay(DATA_DIR, uid);
+}
+function automationAccountPool() {
+  try { return listAccounts(DATA_DIR).filter((account) => account && account.authValid !== false); }
+  catch (_) { return []; }
+}
+// 返回任务是否应在当前客户端运行，以及任务上下文账号。当前账号已确认且在
+// 任务范围内时沿用当前账号；上下文未知时按任务范围挑选一个已备份账号作为
+// 执行上下文，而不是把任务静默跳过；已确认是其它账号独占的任务仍不越权运行。
+function automationRunSelection(task, currentUid, accounts, pool) {
+  if (pool || !PROFILE.capabilities.accounts) return { run: true, account: null };
+  const scope = taskAccountUids(task);
+  if (!scope || !scope.length) return { run: true, account: null };
+  const uid = String(currentUid || '').trim();
+  if (uid && scope.includes(uid)) return { run: true, account: null };
+  if (uid) return { run: false, account: null, reason: 'account-not-in-scope' };
+  const selected = selectScheduledTaskAccount(task, uid, accounts);
+  if (!selected.uid) return { run: false, account: null, reason: selected.reason || 'no-scoped-account-backup' };
+  const account = accounts.find((item) => String(item.uid || '') === selected.uid) || { uid: selected.uid, nickname: '' };
+  return { run: true, account: { uid: String(account.uid), nickname: String(account.nickname || '') } };
+}
+function automationEntriesForTasks(tasks, pool) {
+  const currentUid = activeAccountUid();
+  // 仅在账号上下文未知且确有账号范围任务时才读取账号备份，避免调度器每秒
+  // 轮询都同步解密所有账号备份拖慢 /api/accounts。
+  const accounts = !pool && PROFILE.capabilities.accounts && !currentUid ? automationAccountPool() : [];
+  return (Array.isArray(tasks) ? tasks : []).map((task) => {
+    const selection = automationRunSelection(task, currentUid, accounts, pool);
+    return { task, run: selection.run, account: selection.account, reason: selection.reason || '' };
+  });
 }
 
 function automationSyncEnabled() {
@@ -13412,7 +13490,10 @@ function handleApi(req, res) {
 
   if (req.method === 'POST' && p === '/api/automations/export') {
     return readTransferBody(req).then(body => {
-      return exportTasks(typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR), body && body.ids);
+      const display = typeof automationTasksForDisplay === 'function'
+        ? automationTasksForDisplay()
+        : { tasks: readAutomations(DATA_DIR) };
+      return exportTasks(display.tasks, body && body.ids);
     }).then(result => json(res, 200, { ok: true, ...result }))
       .catch(error => json(res, 400, { ok: false, error: error.message }));
   }
@@ -13574,11 +13655,14 @@ function handleApi(req, res) {
   if (req.method === 'GET' && p === '/api/automations') {
     const imported = importAgentInbox(DATA_DIR, { profileId: PROFILE.id });
     imported.forEach((item) => log(`[automation-agent] request=${item.requestId} ${item.ok ? 'imported=' + item.taskId : 'rejected=' + item.error}`));
-    const tasks = typeof readCurrentAutomations === 'function' ? readCurrentAutomations() : readAutomations(DATA_DIR);
+    const display = typeof automationTasksForDisplay === 'function'
+      ? automationTasksForDisplay()
+      : { tasks: readAutomations(DATA_DIR), accountContextUnknown: false, unscoped: 0, scoped: 0 };
+    const tasks = display.tasks;
     let builtinMarkers = {};
     try { builtinMarkers = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'automation-builtins.json'), 'utf8')) || {}; } catch (_) {}
     const runs = Array.from(automationRuns.values()).slice(-50).map(automationPublicRun);
-    return json(res, 200, { ok: true, tasks: tasks.map((task) => ({ ...task, manualRunnable: canManuallyRunTask(task), compatible: isTaskCompatible(task), builtinManaged: builtinMarkers[task.id] === true || builtinMarkers[task.id] && builtinMarkers[task.id].managed === true })), runs });
+    return json(res, 200, { ok: true, tasks: tasks.map((task) => ({ ...task, manualRunnable: canManuallyRunTask(task), compatible: isTaskCompatible(task), builtinManaged: builtinMarkers[task.id] === true || builtinMarkers[task.id] && builtinMarkers[task.id].managed === true })), runs, accountContextUnknown: display.accountContextUnknown === true, unscopedTasks: display.unscoped || 0, scopedTasks: display.scoped || 0 });
   }
 
   if (req.method === 'POST' && p === '/api/automations/logs/clear') {
@@ -16015,7 +16099,7 @@ function handleApi(req, res) {
       let result;
       try {
         if (body && body.background === true) {
-          const ids = normalizeSessionIdBatch(body.ids);
+          const ids = normalizeSessionIdBatch(body.ids, { maxBatch: null });
           if (!ids.length) throw new Error('未选择会话');
           const job = sessionExportJobs.start(ids, body.password, { includeAttachments: body.includeAttachments !== false });
           return json(res, 202, { ok: true, job });
@@ -17402,11 +17486,14 @@ const automationRetiredPurgeStartup = setTimeout(() => {
   purgeRetiredAutomationSessions('启动清理').catch((error) => log('[automation-retention] 回收站清理失败: ' + error.message));
 }, 90 * 1000);
 automationRetiredPurgeStartup.unref && automationRetiredPurgeStartup.unref();
-log(`登录信息文件: ${currentAuthFile() || '(未唯一确认)'}`);
-const authOverrideNotice = authFileOverrideNotice();
-if (authOverrideNotice) log(authOverrideNotice);
-log(`备份目录: ${DATA_DIR}`);
-updateDebug('daemon-start', { authFile: currentAuthFile(), dataDir: DATA_DIR, appPath: IS_WIN ? WORKDADDY_DIR_WIN : macWorkDaddyAppPath(), apiPort: UI_PORT_BASE });
+const startupKeyReady = Promise.resolve(startupPrefetchPromise).catch(() => false);
+startupKeyReady.then(() => {
+  log(`登录信息文件: ${currentAuthFile() || '(未唯一确认)'}`);
+  const authOverrideNotice = authFileOverrideNotice();
+  if (authOverrideNotice) log(authOverrideNotice);
+  log(`备份目录: ${DATA_DIR}`);
+  updateDebug('daemon-start', { authFile: currentAuthFile(), dataDir: DATA_DIR, appPath: IS_WIN ? WORKDADDY_DIR_WIN : macWorkDaddyAppPath(), apiPort: UI_PORT_BASE });
+});
 
 if (PROFILE.capabilities.builtinAutomations === false) {
   // 国际版不安装国内桌面客户端的旧内置任务，但仍为支持签到的 profile（WorkBuddy AI）
@@ -17438,7 +17525,7 @@ if (codeBuddyNative) setInterval(() => { if (!accountSwitchInProgress) scheduleB
 // metadata-only repair and does not read any session payload files.
 setTimeout(() => { migrateAutoCopyTargetRevisionBaselines().catch(() => {}); }, 0);
 scheduleOfficialAlignmentAfterStartup();
-setTimeout(() => {
+startupKeyReady.then(() => {
   if (!(typeof sharedSessionPoolSupported === 'function' && sharedSessionPoolSupported()) || !(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return;
   const account = currentAccount() || {};
   const uid = String(account.uid || '').trim();
@@ -17450,15 +17537,24 @@ setTimeout(() => {
       }
     })
     .catch((error) => log('[shared-pool] 启动归属对齐失败: ' + error.message));
-}, 0);
+});
 // All automatic check-in entry points are owned by the visible automation task.
 const tickAutomationSchedules = createScheduleTicker(DATA_DIR);
+let automationSchedulerReady = !startupPrefetchPromise;
 function runAutomationSchedules() {
+  if (!automationSchedulerReady) return;
   if (PROFILE.capabilities.automations === false) return;
-  tickAutomationSchedules(readCurrentAutomations(), startAutomationRun,
-    (id) => Array.from(automationRuns.values()).some((run) => run.taskId === id && run.status === 'running'));
+  const pool = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
+  const entries = automationEntriesForTasks(readAutomations(DATA_DIR), pool).filter((entry) => entry.run);
+  const tasks = entries.map((entry) => entry.task);
+  const accountByTask = new Map();
+  for (const entry of entries) if (entry.account) accountByTask.set(entry.task.id, entry.account);
+  tickAutomationSchedules(tasks, (task, event) => {
+    const account = accountByTask.get(task.id);
+    startAutomationRun(task, account && !(event && event.account) ? { ...event, account } : event);
+  }, (id) => Array.from(automationRuns.values()).some((run) => run.taskId === id && run.status === 'running'));
 }
-runAutomationSchedules();
+startupKeyReady.then(() => { automationSchedulerReady = true; runAutomationSchedules(); });
 const automationScheduleTimer = setInterval(runAutomationSchedules, 1000);
 automationScheduleTimer.unref && automationScheduleTimer.unref();
 // CodeDaddy 的聊天界面在 webview iframe 内，渲染进程观察不到限流错误；

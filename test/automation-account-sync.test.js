@@ -76,3 +76,55 @@ test('daemon and sessions pane expose account task sync without coupling it to s
   assert.match(injectSource.slice(scopeStart, countStart), /id="wbs-sess-official-scope-select"/);
   assert.match(injectSource, /\.wbs-sess-toolbar-row-actions \.wbs-sess-official-scope\{flex:0 0 auto/);
 });
+
+test('display keeps scoped tasks visible when the current account context is unknown', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-automation-display-'));
+  try {
+    writeAutomations(dir, [
+      task('global'),
+      task('scoped', { [sync.ACCOUNT_SCOPE_KEY]: ['account-a'] }),
+    ]);
+    const unknown = sync.readAccountAutomationsForDisplay(dir, '');
+    assert.equal(unknown.accountContextUnknown, true);
+    assert.deepEqual(unknown.tasks.map((item) => item.id).sort(), ['global', 'scoped']);
+    assert.equal(unknown.unscoped, 1);
+    assert.equal(unknown.scoped, 1);
+    const known = sync.readAccountAutomationsForDisplay(dir, 'account-b');
+    assert.equal(known.accountContextUnknown, false);
+    assert.deepEqual(known.tasks.map((item) => item.id), ['global']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scheduled task account selection falls back to a scoped backup and shared pool moves ownership', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-automation-scope-'));
+  try {
+    const scoped = task('scoped', { [sync.ACCOUNT_SCOPE_KEY]: ['account-b'] });
+    const accounts = [{ uid: 'account-a', isPrimary: true, authValid: true }, { uid: 'account-b', isPrimary: false, authValid: true }];
+    assert.deepEqual(sync.selectScheduledTaskAccount(scoped, 'account-a', accounts), {
+      uid: 'account-b', scoped: true, switched: true, reason: 'account-not-in-scope',
+    });
+    assert.deepEqual(sync.selectScheduledTaskAccount(scoped, '', accounts), {
+      uid: 'account-b', scoped: true, switched: true, reason: 'account-context-unknown',
+    });
+    assert.equal(sync.selectScheduledTaskAccount(scoped, '', [{ uid: 'account-a', authValid: true }]).uid, '');
+    writeAutomations(dir, [task('global'), scoped]);
+    assert.equal(sync.moveAutomationsToAccount(dir, 'account-c').moved, 1);
+    const tasks = readAutomations(dir);
+    assert.equal(tasks.find((item) => item.id === 'global')[sync.ACCOUNT_SCOPE_KEY], undefined);
+    assert.deepEqual(tasks.find((item) => item.id === 'scoped')[sync.ACCOUNT_SCOPE_KEY], ['account-c']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('daemon display and scheduler wire the account-scoped helpers instead of silently hiding tasks', () => {
+  assert.match(daemonSource, /readAccountAutomationsForDisplay\(DATA_DIR, uid\)/);
+  assert.match(daemonSource, /selectScheduledTaskAccount\(task, uid, accounts\)/);
+  assert.match(daemonSource, /moveAutomationsToAccount\(DATA_DIR, uid\)/);
+  assert.match(daemonSource, /accountContextUnknown: display\.accountContextUnknown === true/);
+  assert.match(daemonSource, /automationEntriesForTasks\(readAutomations\(DATA_DIR\), pool\)/);
+  assert.match(injectSource, /id="wbs-auto-context-note"/);
+  assert.match(injectSource, /automationState\.accountContextUnknown = result\.accountContextUnknown === true/);
+});

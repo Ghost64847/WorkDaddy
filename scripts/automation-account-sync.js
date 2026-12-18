@@ -118,7 +118,8 @@ function readAccountAutomationsForDisplay(dataDir, uid) {
   const tasks = readAutomations(dataDir);
   const accountUid = cleanUid(uid);
   if (!accountUid) {
-    return { tasks, accountContextUnknown: true, unscoped: tasks.length, scoped: countScopedTasks(tasks) };
+    const scoped = countScopedTasks(tasks);
+    return { tasks, accountContextUnknown: true, unscoped: Math.max(0, tasks.length - scoped), scoped };
   }
   return {
     tasks: tasks.filter((task) => taskVisibleToAccount(task, accountUid)),

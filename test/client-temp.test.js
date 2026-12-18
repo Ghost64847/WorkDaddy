@@ -47,6 +47,28 @@ test('#507 cleanup is opt-in, survives restart, and stays inside the current pro
   assert.equal((await f.inspect()).pending, false);
 });
 
+test('cleanup completes for a single directory tree larger than the panel scan budget', { timeout: 180000 }, async t => {
+  const f = fixture(t);
+  const root = path.join(f.root, 'large-tree');
+  fs.mkdirSync(root, { recursive: true });
+  const old = new Date(Date.now() - 14 * 86400000);
+  const files = [];
+  for (let i = 0; i < 31000; i += 1) {
+    const file = path.join(root, 'entry-' + i);
+    fs.writeFileSync(file, '');
+    files.push(file);
+  }
+  for (const file of files) fs.utimesSync(file, old, old);
+  fs.utimesSync(root, old, old);
+  const inspected = await f.inspect();
+  assert.equal(inspected.incomplete, true, 'panel inspection budget must report incomplete');
+  f.request(true);
+  const result = await f.run();
+  assert.equal(result.incomplete, false);
+  assert.equal(result.removedEntries, 1);
+  assert.equal(fs.existsSync(root), false);
+});
+
 test('recent trees and official updater caches are retained as whole entries', async t => {
   const f = fixture(t);
   const oldInActive = f.file('active/old');

@@ -307,6 +307,7 @@ function createSidebarGroups(options) {
   var mountTimer = null;
   var applyTimer = null;
   var refreshTimer = null;
+  var mapsRetryTimer = null;
   var disposed = false;
   var groupAction = '';
   var pendingTap = null;
@@ -482,7 +483,8 @@ function createSidebarGroups(options) {
     var content = contentEl();
     if (!content) return;
     var selection = selectionOf();
-    if (selection.mode === 'all' || !state.ready) {
+    var hasMaps = !!(state.cwdById && Object.keys(state.cwdById).length) || Object.keys(state.spacePath || {}).length > 0;
+    if (selection.mode === 'all' || !state.ready || !hasMaps) {
       renderIndexed([]);
       clearHidden();
       return;
@@ -558,8 +560,10 @@ function createSidebarGroups(options) {
     schedule();
   }
 
-  function refreshMaps() {
+  function refreshMaps(attempt) {
     var request = ++mapsRequest;
+    var retry = Number(attempt) || 0;
+    if (mapsRetryTimer) { clearTimeout(mapsRetryTimer); mapsRetryTimer = null; }
     return api('/api/sidebar-groups/maps?titles=1').then(function (data) {
       if (disposed || request !== mapsRequest) return;
       if (!data || !Array.isArray(data.sessions) || !Array.isArray(data.spaces)) throw new Error('invalid maps');
@@ -587,6 +591,14 @@ function createSidebarGroups(options) {
       state.ready = false;
       state.mapsFailed = true;
       clearHidden();
+      // 刚热更新/重连时 daemon 可能还在初始化，快速重试几次，避免要等 30 秒
+      // 甚至强制重启客户端后才能看到分组内的会话。
+      if (retry < 3) {
+        mapsRetryTimer = setTimeout(function () {
+          mapsRetryTimer = null;
+          if (!disposed) refreshMaps(retry + 1);
+        }, 1200 * (retry + 1));
+      }
     });
   }
 
@@ -1059,7 +1071,7 @@ function createSidebarGroups(options) {
     injectStyle();
     ensureBar();
     observe();
-    refreshMaps();
+    refreshMaps(0);
     mountTimer = setInterval(function () { if (!disposed && doc.visibilityState === 'visible') { ensureBar(); observe(); } }, 1000);
     // 分组条会被 React 重建，事件挂在 document 上按节点判断
     doc.addEventListener('click', onDocClick, true);
@@ -1069,7 +1081,7 @@ function createSidebarGroups(options) {
     refreshTimer = setInterval(function () {
       if (doc.visibilityState === 'visible') refreshMaps();
     }, 30000);
-    var onVis = function () { if (doc.visibilityState === 'visible') { ensureBar(); observe(); } };
+    var onVis = function () { if (doc.visibilityState === 'visible') { ensureBar(); observe(); refreshMaps(0); } };
     doc.addEventListener('visibilitychange', onVis);
     return function teardownVisibility() { doc.removeEventListener('visibilitychange', onVis); };
   }
@@ -1121,6 +1133,7 @@ function createSidebarGroups(options) {
     disposed = true;
     try { if (window.__wbsSidebarGroups && window.__wbsSidebarGroups.version === 1) delete window.__wbsSidebarGroups; } catch (e) {}
     if (applyTimer) { clearTimeout(applyTimer); applyTimer = null; }
+    if (mapsRetryTimer) { clearTimeout(mapsRetryTimer); mapsRetryTimer = null; }
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     if (mountTimer) { clearInterval(mountTimer); mountTimer = null; }
     if (observer) { observer.disconnect(); observer = null; }
@@ -2781,7 +2794,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '连续登录奖励已领取': 'Streak reward claimed', '连续登录奖励领取失败': 'Could not claim the streak reward', '领取该档连续登录奖励': 'Claim this streak reward', '本月已领取奖励': 'Reward already claimed this month', '每日积分趋势': 'Daily Credits trend', '每日 Token 趋势': 'Daily Token trend',
     '停止运行': 'Stop running',
     '账号': 'Accounts', '主题': 'Theme', '会话': 'Sessions', '模型': 'Models', '增强': 'Enhance', '自动化': 'Automation', '电脑': 'Computer', '关于': 'About', '设置': 'Settings',
-    '导出': 'Export', '导入': 'Import', '删除': 'Delete', '编辑': 'Edit', '保存': 'Save', '内置': 'Built-in', '取消': 'Cancel', '确定': 'Confirm', '确认': 'Confirm', '复制': 'Copy', '切换': 'Switch', '启用': 'Enable', '停用': 'Disable', '停止': 'Stop', '立即运行': 'Run now', '新建任务': 'New task', '刷新': 'Refresh', '步骤 JSON': 'Steps JSON', '任务说明': 'Task description', '任务名称': 'Task name', '调度': 'Schedule', '手动运行': 'Manual', '手动': 'Manual', '每小时': 'Hourly', '每天': 'Daily', '选择任务': 'Select tasks', '查看接口': 'View capabilities', '拾取元素': 'Pick element', '复制 XPath': 'Copy XPath', '运行中': 'Running', '已成功': 'Succeeded', '失败': 'Failed', '未运行': 'Not run', '页面加载完成': 'Page loaded', '账号切换完成': 'Account switched', '新自动化任务': 'New automation task', '任务已保存': 'Task saved', '任务已开始运行': 'Task started', '步骤 JSON 格式无效': 'Invalid steps JSON', '步骤 JSON 必须是数组': 'Steps JSON must be an array', '查看接口说明': 'View interface docs', '自动化接口协议': 'Automation interface protocol', '复制全部': 'Copy all', '接口协议已复制': 'Interface protocol copied', '暂无自动化任务': 'No automations yet', '编辑任务': 'Edit task', '触发方式': 'Trigger', '插入点击步骤': 'Insert click step', 'XPath 已复制': 'XPath copied', '点击步骤已插入': 'Click step inserted', '请先拾取元素': 'Pick an element first', '加载自动化失败': 'Failed to load automations', '读取接口失败': 'Failed to read interfaces', '批量操作失败': 'Batch operation failed', '删除失败': 'Delete failed', '确认删除该任务？': 'Delete this task?', '执行': 'Apply', '已拾取': 'Picked', '运行失败': 'Run failed', '（副本）': ' (copy)', '查看提示词': 'View prompt', '交给 WorkBuddy 创建': 'Ask WorkBuddy to create', '正在打开新任务…': 'Opening a new task…', '已创建新会话，WorkBuddy 完成后任务会自动出现': 'New session created. The task will appear after WorkBuddy finishes.', 'WorkBuddy 创建失败': 'WorkBuddy creation failed', '加载示例失败': 'Failed to load examples', '暂无示例': 'No examples available', '运行日志': 'Run logs', '暂无运行日志': 'No run logs yet', '开始时间': 'Started', '结束时间': 'Finished', '捕获错误': 'Caught error', '暂无执行日志': 'No execution log entries', '执行日志': 'Execution log', '尚未结束': 'Still running',
+    '导出': 'Export', '导入': 'Import', '删除': 'Delete', '编辑': 'Edit', '保存': 'Save', '内置': 'Built-in', '取消': 'Cancel', '确定': 'Confirm', '确认': 'Confirm', '复制': 'Copy', '切换': 'Switch', '启用': 'Enable', '停用': 'Disable', '停止': 'Stop', '立即运行': 'Run now', '新建任务': 'New task', '刷新': 'Refresh', '步骤 JSON': 'Steps JSON', '任务说明': 'Task description', '任务名称': 'Task name', '调度': 'Schedule', '手动运行': 'Manual', '手动': 'Manual', '每小时': 'Hourly', '每天': 'Daily', '选择任务': 'Select tasks', '查看接口': 'View capabilities', '拾取元素': 'Pick element', '复制 XPath': 'Copy XPath', '运行中': 'Running', '已成功': 'Succeeded', '失败': 'Failed', '未运行': 'Not run', '页面加载完成': 'Page loaded', '账号切换完成': 'Account switched', '新自动化任务': 'New automation task', '任务已保存': 'Task saved', '任务已开始运行': 'Task started', '步骤 JSON 格式无效': 'Invalid steps JSON', '步骤 JSON 必须是数组': 'Steps JSON must be an array', '查看接口说明': 'View interface docs', '自动化接口协议': 'Automation interface protocol', '复制全部': 'Copy all', '接口协议已复制': 'Interface protocol copied', '暂无自动化任务': 'No automations yet', '当前账号未就绪，已显示全部账号的定时任务；账号恢复后自动按账号过滤。': 'The current account is not ready yet, so scheduled tasks from all accounts are shown; filtering resumes automatically when the account is back.', '编辑任务': 'Edit task', '触发方式': 'Trigger', '插入点击步骤': 'Insert click step', 'XPath 已复制': 'XPath copied', '点击步骤已插入': 'Click step inserted', '请先拾取元素': 'Pick an element first', '加载自动化失败': 'Failed to load automations', '读取接口失败': 'Failed to read interfaces', '批量操作失败': 'Batch operation failed', '删除失败': 'Delete failed', '确认删除该任务？': 'Delete this task?', '执行': 'Apply', '已拾取': 'Picked', '运行失败': 'Run failed', '（副本）': ' (copy)', '查看提示词': 'View prompt', '交给 WorkBuddy 创建': 'Ask WorkBuddy to create', '正在打开新任务…': 'Opening a new task…', '已创建新会话，WorkBuddy 完成后任务会自动出现': 'New session created. The task will appear after WorkBuddy finishes.', 'WorkBuddy 创建失败': 'WorkBuddy creation failed', '加载示例失败': 'Failed to load examples', '暂无示例': 'No examples available', '运行日志': 'Run logs', '暂无运行日志': 'No run logs yet', '开始时间': 'Started', '结束时间': 'Finished', '捕获错误': 'Caught error', '暂无执行日志': 'No execution log entries', '执行日志': 'Execution log', '尚未结束': 'Still running',
     '暂存提示词': 'Stash prompt', '暂存': 'Stashed', '引用文本': 'Quote text', '快捷短语': 'Quick phrases', '点击后发送': 'Send on click', '仅插入到对话框': 'Insert into dialog only', '拖动排序': 'Drag to reorder', '排序失败:': 'Reorder failed:', '插入失败:': 'Insert failed:', '编辑 →': 'Edit →', '新增': 'Add', '批量操作': 'Batch actions', '批量管理': 'Batch manage', '全选': 'Select all', '取消全选': 'Deselect all', '已选 0': 'Selected 0',
     '分支到新会话': 'Start a new conversation here', '从这里开始新会话': 'Start a new conversation here', '复制到这条回复为止的聊天内容，在当前工作区继续聊；原会话不变。': 'Copy the conversation up to this reply into a new conversation in the current workspace. The original stays unchanged.', '正在创建分支会话…': 'Creating branch session…', '分支会话已创建，正在打开…': 'Branch created. Opening…', '分支会话已创建，但无法自动打开，请在会话列表中查找。': 'Branch created but could not open automatically. Check the sessions list.', '新会话未出现在列表中，请在会话列表中查找。': 'The new session is not listed yet. Check the sessions list.', '无法确认所选消息的分支位置，请稍后重试': 'Cannot confirm this reply position. Try again shortly.', '分支失败: ': 'Branch failed: ',
     '账号汇总': 'Account summary', '账号数': 'Accounts', '总积分': 'Total credits', '手机': 'Phone', '有效期至': 'Expires', '当前使用中': 'Currently active', '隐藏敏感信息': 'Mask sensitive info', '显示明文': 'Show plaintext', '登录新账号': 'Log in a new account', '没有可导出的账号备份': 'No account backups to export', '还没有备份账号。打开/登录一次 WorkBuddy 后会自动备份，稍后再来查看。': 'No account backups yet. Open or log in to WorkBuddy once and check again later.',
@@ -3119,7 +3132,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '会话附件发生变化，请重新导出': 'Session attachments changed; please export again',
     '会话归档元数据过大': 'Session archive metadata is too large', '会话归档元数据无效': 'Invalid session archive metadata',
     '会话归档不完整或已损坏': 'Session archive is incomplete or corrupted', '不是有效的 WorkDaddy 会话归档': 'Not a valid WorkDaddy session archive',
-    '会话归档包含多余数据': 'Session archive contains unexpected trailing data', '单次最多导出 100 个会话': 'Export at most 100 sessions at a time',
+    '会话归档包含多余数据': 'Session archive contains unexpected trailing data', '单次最多导出 10000 个会话': 'Export at most 10000 sessions at a time', '单次最多导入 10000 个会话': 'Import at most 10000 sessions at a time',
     '无效的账号归属': 'Invalid account ownership',
     '会话附件文件过多，无法导出': 'Too many session attachment files; cannot export',
     '会话归档包含无效 ID': 'Session archive contains an invalid ID', '会话归档包含无效附件': 'Session archive contains an invalid attachment',
@@ -10667,7 +10680,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function buildAutomationPane() {
       if (!automationPane) return;
       automationPane.dataset.built = '1';
-      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, discovery: null, discoveryLoading: true, discoveryError: '', retention: { enabled: false, keep: 1, tracked: 0, maxKeep: 5 }, retentionBusy: false };
+      var automationState = { tasks: [], runs: [], examples: [], selected: {}, batchMode: false, editingId: null, pollTimer: null, reviewPollTimer: null, reviewingId: null, stopping: {}, agentDraft: '', agentCreating: false, discovery: null, discoveryLoading: true, discoveryError: '', retention: { enabled: false, keep: 1, tracked: 0, maxKeep: 5 }, retentionBusy: false, accountContextUnknown: false };
       function comparePackageVersions(left, right) {
         var a = String(left || '').split('.').map(Number), b = String(right || '').split('.').map(Number);
         for (var i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0) ? 1 : -1; }
@@ -10751,6 +10764,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var list = automationPane.querySelector('#wbs-auto-list');
         var count = automationPane.querySelector('#wbs-auto-count');
         if (!list) return;
+        var contextNote = automationPane.querySelector('#wbs-auto-context-note');
+        if (contextNote) {
+          contextNote.hidden = !automationState.accountContextUnknown;
+          var contextCopy = automationState.accountContextUnknown ? t('当前账号未就绪，已显示全部账号的定时任务；账号恢复后自动按账号过滤。') : '';
+          if (contextNote.textContent !== contextCopy) contextNote.textContent = contextCopy;
+        }
         if (count) count.textContent = automationState.tasks.length ? String(automationState.tasks.length) : '';
         var scrollTop = list.scrollTop;
         list.innerHTML = '';
@@ -10787,7 +10806,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         syncBatchControls();
       }
       function load() {
-        return api('/api/automations').then(function (result) { automationState.tasks = result.tasks || []; automationState.runs = result.runs || []; render(); }).catch(function (e) { toast(e.message || '加载自动化失败', true, root); });
+        return api('/api/automations').then(function (result) { automationState.tasks = result.tasks || []; automationState.runs = result.runs || []; automationState.accountContextUnknown = result.accountContextUnknown === true; render(); }).catch(function (e) { toast(e.message || '加载自动化失败', true, root); });
       }
       function renderExamples() {
         var list = (panel || root).querySelector('#wbs-auto-examples');
@@ -11302,7 +11321,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (typeof window.__wbsStartAutomationPicker === 'function') window.__wbsStartAutomationPicker();
         else toast('元素拾取器尚未加载', true, root);
       }
-      automationPane.innerHTML = '<div class="wbs-pcard wbs-auto-card"><div class="wbs-auto-toolbar"><div class="wbs-pcard-title">自动化<span class="wbs-pcard-sub" id="wbs-auto-count"></span></div><button type="button" class="wbs-auto-textbtn" id="wbs-auto-cap">自动化接口协议 V3</button><div class="wbs-auto-toolbar-actions"><div class="wbs-auto-normal-actions" id="wbs-auto-normal-actions"><button class="wbs-sess-bbtn wbs-auto-pick-btn is-loading" type="button" id="wbs-auto-discover" disabled>' + AUTO_DISCOVER_SVG + '<span>正在发现…</span></button><button class="wbs-sess-bbtn wbs-auto-pick-btn" type="button" id="wbs-auto-pick">' + AUTO_PICK_SVG + '<span>拾取元素</span></button><div class="wbs-auto-right-actions"><button class="wbs-sess-bbtn" type="button" id="wbs-auto-create">让 WorkBuddy 帮我创建</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch">批量操作</button></div></div><div class="wbs-auto-batch-actions" id="wbs-auto-batch-actions" style="display:none"><span class="wbs-auto-batch-count" id="wbs-auto-batch-count">已选 0</span><button class="wbs-sess-bbtn" type="button" id="wbs-auto-select-all">全选</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-export" disabled>' + EXPORT_ICON + '<span>导出</span></button><button class="wbs-sess-bbtn wbs-sess-delbtn" type="button" id="wbs-auto-batch-apply">' + TRASH_SVG + '<span>删除选中</span></button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch-cancel">取消</button></div></div><div class="wbs-auto-retention" id="wbs-auto-retention"><span class="wbs-sess-flabel">自动化会话</span><select class="wbs-sess-select wbs-sess-scope-select" id="wbs-auto-retention-select" aria-label="自动化会话保留次数" title="自动化任务新建的会话只保留最近几次：更早的移到回收站（没有回收站的客户端直接删除）；最近一次、运行中与失败的会话不自动清理"><option value="off">不自动清理</option><option value="0">保留最近 0 次（仅清成功旧会话）</option><option value="1">保留最近 1 次</option><option value="2">保留最近 2 次</option><option value="3">保留最近 3 次</option><option value="4">保留最近 4 次</option><option value="5">保留最近 5 次</option></select><button class="wbs-sess-bbtn" type="button" id="wbs-auto-clean-empty" title="清理没有标题也没有实际消息的会话（仅处理创建超过 24 小时的会话）">清理空壳会话</button></div></div><div class="wbs-auto-list" id="wbs-auto-list"></div></div>';
+      automationPane.innerHTML = '<div class="wbs-pcard wbs-auto-card"><div class="wbs-auto-toolbar"><div class="wbs-pcard-title">自动化<span class="wbs-pcard-sub" id="wbs-auto-count"></span></div><button type="button" class="wbs-auto-textbtn" id="wbs-auto-cap">自动化接口协议 V3</button><div class="wbs-auto-toolbar-actions"><div class="wbs-auto-normal-actions" id="wbs-auto-normal-actions"><button class="wbs-sess-bbtn wbs-auto-pick-btn is-loading" type="button" id="wbs-auto-discover" disabled>' + AUTO_DISCOVER_SVG + '<span>正在发现…</span></button><button class="wbs-sess-bbtn wbs-auto-pick-btn" type="button" id="wbs-auto-pick">' + AUTO_PICK_SVG + '<span>拾取元素</span></button><div class="wbs-auto-right-actions"><button class="wbs-sess-bbtn" type="button" id="wbs-auto-create">让 WorkBuddy 帮我创建</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch">批量操作</button></div></div><div class="wbs-auto-batch-actions" id="wbs-auto-batch-actions" style="display:none"><span class="wbs-auto-batch-count" id="wbs-auto-batch-count">已选 0</span><button class="wbs-sess-bbtn" type="button" id="wbs-auto-select-all">全选</button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-export" disabled>' + EXPORT_ICON + '<span>导出</span></button><button class="wbs-sess-bbtn wbs-sess-delbtn" type="button" id="wbs-auto-batch-apply">' + TRASH_SVG + '<span>删除选中</span></button><button class="wbs-sess-bbtn" type="button" id="wbs-auto-batch-cancel">取消</button></div></div><div class="wbs-auto-retention" id="wbs-auto-retention"><span class="wbs-sess-flabel">自动化会话</span><select class="wbs-sess-select wbs-sess-scope-select" id="wbs-auto-retention-select" aria-label="自动化会话保留次数" title="自动化任务新建的会话只保留最近几次：更早的移到回收站（没有回收站的客户端直接删除）；最近一次、运行中与失败的会话不自动清理"><option value="off">不自动清理</option><option value="0">保留最近 0 次（仅清成功旧会话）</option><option value="1">保留最近 1 次</option><option value="2">保留最近 2 次</option><option value="3">保留最近 3 次</option><option value="4">保留最近 4 次</option><option value="5">保留最近 5 次</option></select><button class="wbs-sess-bbtn" type="button" id="wbs-auto-clean-empty" title="清理没有标题也没有实际消息的会话（仅处理创建超过 24 小时的会话）">清理空壳会话</button></div></div><div class="wbs-auto-context-note" id="wbs-auto-context-note" role="status" hidden></div><div class="wbs-auto-list" id="wbs-auto-list"></div></div>';
       automationPane.querySelector('#wbs-auto-export').addEventListener('click', exportAutomationTasks);
       automationPane.querySelector('#wbs-auto-pick').addEventListener('click', startPicker);
       automationPane.querySelector('#wbs-auto-cap').addEventListener('click', showCapabilities);
@@ -11376,7 +11395,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
-    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null, sortOrder: 'desc' };
+    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null, sortOrder: 'desc', lastSessCheckId: null };
     function isTaskSessionRecordUI(s) {
       // 任务（未选择项目/一次性）会话：以官方 is_playground=1 为准。
       // 普通工作区也用 WorkBuddy\\YYYY-MM-DD-HH-MM-SS 命名，仅凭 cwd 无法区分。
@@ -12307,10 +12326,31 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           renderSessions();
           return;
         }
-        // 单条勾选
+        // 单条勾选；按住 Shift 时从上次点击的会话连续勾选到当前会话
         var check = t.closest ? t.closest('.wbs-sess-check') : null;
         if (check) {
-          sessionsState.selected[check.getAttribute('data-id')] = check.checked;
+          var checkId = check.getAttribute('data-id');
+          if (e.shiftKey && sessionsState.lastSessCheckId && sessionsState.lastSessCheckId !== checkId) {
+            var boxes = Array.prototype.slice.call(listEl.querySelectorAll('.wbs-sess-check'));
+            var anchorIndex = -1, targetIndex = -1;
+            for (var bi = 0; bi < boxes.length; bi++) {
+              var boxId = boxes[bi].getAttribute('data-id');
+              if (boxId === sessionsState.lastSessCheckId) anchorIndex = bi;
+              if (boxId === checkId) targetIndex = bi;
+            }
+            if (anchorIndex >= 0 && targetIndex >= 0) {
+              var rangeStart = Math.min(anchorIndex, targetIndex), rangeEnd = Math.max(anchorIndex, targetIndex);
+              for (var bj = rangeStart; bj <= rangeEnd; bj++) {
+                var rangeId = boxes[bj].getAttribute('data-id');
+                sessionsState.selected[rangeId] = check.checked;
+                boxes[bj].checked = check.checked;
+              }
+              updateSessCount();
+              return;
+            }
+          }
+          sessionsState.lastSessCheckId = checkId;
+          sessionsState.selected[checkId] = check.checked;
           updateSessCount();
         }
       };
@@ -12582,6 +12622,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (sessionsState.batchMode) return; // 已在批量模式：仅「取消」可退出
           sessionsState.batchMode = true;
           sessionsState.selected = {};
+          sessionsState.lastSessCheckId = null;
           setSessBatchBar(true);
           renderSessions();
           updateSessCount();
@@ -12594,6 +12635,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           var selectable = filteredSessions();
           var allSel = selectable.length > 0 && selectable.every(function (s) { return sessionsState.selected[s.id]; });
           sessionsState.selected = {};
+          sessionsState.lastSessCheckId = null;
           if (!allSel) selectable.forEach(function (s) { sessionsState.selected[s.id] = true; });
           renderSessions();
           updateSessCount();
@@ -21676,6 +21718,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-auto-retention{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 0 100%;min-width:0;margin-top:2px;flex-shrink:0}.wbs-auto-retention .wbs-sess-flabel{width:auto;flex-shrink:0}.wbs-auto-retention .wbs-sess-select{flex:1 1 190px;min-width:0;max-width:230px;height:30px;padding:0 9px;font-size:11px;border-radius:8px}.wbs-auto-retention .wbs-sess-bbtn{height:30px;padding:0 10px;font-size:11px}',
     '.wbs-auto-toolbar-actions,.wbs-auto-editor-actions,.wbs-auto-normal-actions,.wbs-auto-batch-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.wbs-auto-toolbar-actions{justify-content:flex-end}.wbs-auto-normal-actions{width:100%;min-width:0}.wbs-auto-right-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:6px;max-width:100%;margin-left:auto}.wbs-auto-log-head-actions{display:flex;align-items:center;gap:8px}',
     '.wbs-auto-normal-actions .wbs-auto-pick-btn{border-color:var(--wb-button-primary-bg,#1f1f1f);background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff)}.wbs-auto-normal-actions .wbs-auto-pick-btn:hover,.wbs-auto-normal-actions .wbs-auto-pick-btn:focus-visible{background:var(--wb-button-primary-bg-hover,var(--wb-button-primary-bg,#1f1f1f));color:var(--wb-button-primary-fg,#fff)}',
+    '.wbs-auto-context-note{margin-top:6px;padding:6px 8px;border:1px solid var(--wb-border-subtle,#e5e5e5);border-radius:8px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:11px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}.wbs-auto-context-note[hidden]{display:none!important}',
     '.wbs-auto-list{display:flex;flex:1;min-height:0;flex-direction:column;gap:5px;overflow:auto;padding-right:2px;margin-top:10px}',
     '.wbs-auto-row{display:flex;flex:0 0 auto;flex-direction:column;align-items:stretch;gap:7px;min-height:48px;padding:10px;border:1px solid var(--wb-border-subtle,#ececec);border-radius:9px;background:color-mix(in srgb,var(--wb-bg-secondary,#fff) 22%,transparent)}',
     '.wbs-auto-row-head{display:flex;align-items:center;gap:8px;min-width:0}.wbs-auto-enabled{flex-shrink:0}.wbs-auto-enabled[hidden]{display:none!important}.wbs-auto-description{color:var(--wb-color-text-secondary,#666);font-size:11px;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}.wbs-auto-row-foot{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px}.wbs-auto-details{min-width:0}.wbs-auto-triggers{display:flex;flex-wrap:wrap;gap:4px}.wbs-auto-trigger-chip{display:inline-flex;max-width:100%;padding:2px 6px;border:1px solid var(--wb-border-subtle,#e7e7e7);border-radius:6px;background:var(--wb-bg-tertiary,#f5f5f5);color:var(--wb-color-text-secondary,#666);font-size:10px;line-height:1.4;overflow-wrap:anywhere}.wbs-auto-state-line{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-height:16px;margin-top:5px;color:var(--wb-icon-tertiary,#888);font-size:10px}.wbs-auto-state{display:inline-flex;align-items:center;gap:4px}.wbs-auto-state:before{content:"";width:4px;height:4px;flex:0 0 4px;border-radius:50%;background:currentColor}.wbs-auto-state.running{color:var(--wb-button-primary-bg,#1f1f1f)}.wbs-auto-state.off{opacity:.65}.wbs-auto-last-run.failed{color:var(--wb-color-text-primary,#222)}.wbs-auto-icon:focus-visible{outline:2px solid var(--wb-button-primary-bg,#1f1f1f);outline-offset:1px}',

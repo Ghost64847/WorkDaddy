@@ -202,3 +202,20 @@ test('cancelling an active streaming archive closes input and removes partial ou
   assert.ok(read > 0 && read < fs.statSync(file).size);
   assert.equal(fs.existsSync(out), false);
 });
+
+test('more than 100 sessions export and import without hitting the old selection cap', async t => {
+  const dir = fixture(t), out = path.join(dir, 'many.wds');
+  const sessions = Array.from({ length: 120 }, (_, index) => ({
+    record: { id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`, user_id: 'fixture-owner', title: 'fixture ' + index },
+    files: [],
+  }));
+  await writeSessionTransfer(out, sessions, 'password');
+  const restored = await readSessionTransfer(out, 'password', path.join(dir, 'staged'));
+  assert.equal(restored.sessions.length, 120);
+  assert.equal(restored.sessions[119].record.id, sessions[119].record.id);
+  const daemon = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  assert.match(daemon, /const MAX_SESSION_EXPORT_SESSIONS = 10000;/);
+  assert.match(daemon, /normalizeSessionIdBatch\(ids, \{ maxBatch: null \}\)/);
+  assert.match(daemon, /normalizeSessionIdBatch\(body\.ids, \{ maxBatch: null \}\)/);
+  assert.match(daemon, /archives\.length > MAX_SESSION_EXPORT_SESSIONS/);
+});

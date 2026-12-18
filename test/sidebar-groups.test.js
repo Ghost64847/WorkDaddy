@@ -328,3 +328,11 @@ test('选中分组时补出未挂载的索引会话，按 ID 去重并限定当�
   assert.deepEqual(Array.from(result, item => item.id), ['one', 'two']);
   assert.equal(ctx.sgMissingSessions(items, { mode: 'all' }, new Set()).length, 0);
 });
+
+test('分组映射请求失败后快速重试，映射为空时不隐藏任何行', () => {
+  const module = slice('function createSidebarGroups(', 'function createBuildLifecycle(');
+  assert.match(module, /mapsRetryTimer = setTimeout\(function \(\) \{[\s\S]*refreshMaps\(retry \+ 1\)/);
+  assert.match(module, /var hasMaps = /);
+  assert.match(module, /!state\.ready \|\| !hasMaps/);
+  assert.match(module, /if \(mapsRetryTimer\) \{ clearTimeout\(mapsRetryTimer\); mapsRetryTimer = null; \}/);
+});

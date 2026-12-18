@@ -243,7 +243,7 @@ function wdCompatWindowsExeCandidates(options = {}) {
   return [...new Set(candidates.filter(Boolean))];
 }
 
-function wdCompatExeCandidates() {
+function wdCompatExeCandidates(options = {}) {
   // 用户显式指定的 WorkBuddy 可执行文件仍然最优先；但历史遗留的环境变量可能指向
   // 已删除的 versions 目录（issue #5：取钥无候选可用，全部账号降级「(已加密)」）。
   // 路径不存在时忽略该变量、回落自动探测，并在 daemon.log 留痕。
@@ -268,6 +268,9 @@ function wdCompatExeCandidates() {
       localAppData: process.env.LOCALAPPDATA || '',
       profileId: process.env.WBSWITCH_PROFILE || 'workbuddy-cn',
       configured,
+      // 后台预热跳过同步进程枚举（PowerShell/原生 helper 可能耗数秒），
+      // 只使用配置与常见目录；未命中时由首次同步取钥路径补齐。
+      ...(options.skipRunning ? { runningExe: '' } : {}),
     });
   }
   return ['/opt/WorkBuddy/workbuddy', '/opt/WorkBuddy/workbuddy-ai'];
@@ -277,6 +280,30 @@ function wdCompatStaticKey() {
   if (WD_COMPAT.key) return WD_COMPAT.key;
   if (WD_COMPAT.keyFailAt && Date.now() - WD_COMPAT.keyFailAt < WD_COMPAT_KEY_RETRY_MS) {
     throw new Error(WD_COMPAT.keyFailReason || '取钥暂不可用');
+  }
+  // 后台预热在 Worker 线程里取钥；同步调用方通过共享内存等待同一轮结果，
+  // 既不会重复启动第二个 Electron 子进程，也不会让后台任务被同步路径饿死。
+  const shared = WD_COMPAT.prefetchShared;
+  if (shared) {
+    const state = new Int32Array(shared, 0, 2);
+    if (Atomics.load(state, 0) === 0) {
+      try { Atomics.wait(state, 0, 0, 20000); } catch (_) {}
+    }
+    const result = wdCompatReadPrefetchShared(shared);
+    if (result && result.ok) {
+      WD_COMPAT.key = result.key;
+      WD_COMPAT.keyFailAt = 0;
+      WD_COMPAT.keyFailReason = '';
+      return WD_COMPAT.key;
+    }
+    if (result && !result.ok) {
+      if (!(WD_COMPAT.keyFailAt && Date.now() - WD_COMPAT.keyFailAt < 1000)) {
+        WD_COMPAT.keyFailAt = Date.now();
+        WD_COMPAT.keyFailReason = result.error;
+        wdCompatLog(`取钥失败（60s 后重试）: ${result.error}`);
+      }
+      throw new Error(result.error);
+    }
   }
   let lastErr = '未找到 WorkBuddy 可执行文件';
   for (const exe of wdCompatExeCandidates()) {
@@ -298,6 +325,104 @@ function wdCompatStaticKey() {
   WD_COMPAT.keyFailReason = lastErr;
   wdCompatLog(`取钥失败（60s 后重试）: ${lastErr}`);
   throw new Error(lastErr);
+}
+
+function wdCompatReadPrefetchShared(shared) {
+  if (!shared) return null;
+  const state = new Int32Array(shared, 0, 2);
+  const status = Atomics.load(state, 0);
+  if (status === 0) return null;
+  const length = Math.max(0, Math.min(Atomics.load(state, 1), 4096));
+  const text = Buffer.from(new Uint8Array(shared, 8, length)).toString('utf8');
+  if (status === 1) return { ok: true, key: Buffer.from(text, 'base64'), error: '' };
+  return { ok: false, key: null, error: text || '取钥暂不可用' };
+}
+
+const WD_COMPAT_PREFETCH_WORKER = `
+  const { workerData, parentPort } = require('node:worker_threads');
+  const { spawnSync } = require('node:child_process');
+  const state = new Int32Array(workerData.shared, 0, 2);
+  const bytes = new Uint8Array(workerData.shared, 8, 4096);
+  const finish = (ok, text) => {
+    const data = Buffer.from(String(text || ''), 'utf8');
+    bytes.set(data.subarray(0, 4096), 0);
+    Atomics.store(state, 1, Math.min(data.length, 4096));
+    Atomics.store(state, 0, ok ? 1 : 2);
+    Atomics.notify(state, 0);
+    if (parentPort) parentPort.postMessage({ ok });
+  };
+  let lastErr = '未找到 WorkBuddy 可执行文件';
+  for (const exe of workerData.candidates) {
+    const r = spawnSync(exe, [workerData.libPath, '--wd-compat-print-key'], {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      timeout: 15000, encoding: 'utf8', windowsHide: true,
+    });
+    const m = r.stdout && r.stdout.match(/WD_COMPAT_KEY ([A-Za-z0-9+/=]+)/);
+    if (m) { finish(true, m[1]); process.exit(0); }
+    lastErr = (r.stderr && String(r.stderr).trim().slice(0, 120)) || ('exit=' + r.status);
+  }
+  finish(false, lastErr);
+`;
+
+// 守护进程启动后在 Worker 线程预热取钥缓存：主线程继续完成启动和提供 HTTP 服务，
+// 首次打开面板/切号时 /api/accounts 直接复用已就绪的内存缓存，不再同步等待
+// Electron 子进程启动。取钥失败仍按 60 秒退避记录；密钥只存在共享内存 / 进程内存中。
+function prefetchWdCompatKey() {
+  if (WD_COMPAT.key) return Promise.resolve(true);
+  if (WD_COMPAT.prefetchPromise) return WD_COMPAT.prefetchPromise;
+  if (WD_COMPAT.keyFailAt && Date.now() - WD_COMPAT.keyFailAt < WD_COMPAT_KEY_RETRY_MS) return Promise.resolve(false);
+  let candidates = [];
+  try { candidates = wdCompatExeCandidates({ skipRunning: true }).filter((exe) => exe && fs.existsSync(exe)); } catch (_) { candidates = []; }
+  if (!candidates.length) return Promise.resolve(false);
+  const shared = new SharedArrayBuffer(8 + 4096);
+  const state = new Int32Array(shared, 0, 2);
+  let worker;
+  try {
+    const { Worker } = require('node:worker_threads');
+    worker = new Worker(WD_COMPAT_PREFETCH_WORKER, { eval: true, workerData: { shared, candidates, libPath: __filename } });
+  } catch (error) {
+    const message = String(error && error.message || error).slice(0, 120);
+    WD_COMPAT.keyFailAt = Date.now();
+    WD_COMPAT.keyFailReason = message;
+    wdCompatLog(`取钥失败（60s 后重试）: ${message}`);
+    return Promise.resolve(false);
+  }
+  WD_COMPAT.prefetchShared = shared;
+  let settled = false;
+  let resolvePrefetch;
+  const promise = new Promise((resolve) => { resolvePrefetch = resolve; });
+  const finish = (fallbackError) => {
+    if (settled) return;
+    settled = true;
+    if (WD_COMPAT.prefetchShared === shared) WD_COMPAT.prefetchShared = null;
+    let ok = false;
+    if (WD_COMPAT.key) {
+      ok = true;
+    } else {
+      const result = wdCompatReadPrefetchShared(shared);
+      if (result && result.ok) {
+        WD_COMPAT.key = result.key;
+        WD_COMPAT.keyFailAt = 0;
+        WD_COMPAT.keyFailReason = '';
+        ok = true;
+      } else {
+        const error = (result && result.error) || fallbackError || '取钥暂不可用';
+        if (!(WD_COMPAT.keyFailAt && Date.now() - WD_COMPAT.keyFailAt < 1000)) {
+          WD_COMPAT.keyFailAt = Date.now();
+          WD_COMPAT.keyFailReason = error;
+          wdCompatLog(`取钥失败（60s 后重试）: ${error}`);
+        }
+      }
+    }
+    try { worker.terminate(); } catch (_) {}
+    resolvePrefetch(ok);
+  };
+  worker.once('message', () => finish());
+  worker.once('error', (error) => finish(String(error && error.message || error).slice(0, 120)));
+  worker.once('exit', (code) => { if (!settled) finish(code === 0 ? '' : 'exit=' + code); });
+  WD_COMPAT.prefetchPromise = promise;
+  promise.finally(() => { if (WD_COMPAT.prefetchPromise === promise) WD_COMPAT.prefetchPromise = null; });
+  return promise;
 }
 
 function wdCompatEnvelopeAAD(env) {
@@ -1069,7 +1194,14 @@ function readAutoCopyConfig(dataDir) {
   const meta = readMeta(dataDir);
   const wasCurrent = !!(meta.autoCopy && meta.autoCopy.version === 2);
   const autoCopy = ensureAutoCopyMeta(meta);
-  if (!wasCurrent) {
+  let changed = !wasCurrent;
+  // 第一次读取（升级后的首次运行）固定删除核对的基线时间；已有用户的历史软删
+  // 副本不会被误认为是升级后新发生的官方删除事件。
+  if (!(Number(autoCopy.deletionSyncBaselineAt) > 0)) {
+    autoCopy.deletionSyncBaselineAt = Date.now();
+    changed = true;
+  }
+  if (changed) {
     writeMeta(dataDir, meta);
     try { const stat = fs.statSync(metaFile(dataDir)); fingerprint = stat.mtimeMs + ':' + stat.size; } catch (_) { fingerprint = null; }
   }
@@ -1080,6 +1212,7 @@ function readAutoCopyConfig(dataDir) {
     sessionIndex: autoCopy.sessionIndex,
     workspaces: autoCopy.workspaces,
     copies: autoCopy.copies,
+    deletionSyncBaselineAt: Number(autoCopy.deletionSyncBaselineAt) || 0,
   };
   autoCopyConfigCache.set(dataDir, { fingerprint, value });
   return value;
@@ -1525,6 +1658,19 @@ function recordSessionDeletion(dataDir, rows, options = {}) {
   return rows.length;
 }
 
+// 第一次运行官方删除核对时记下时间基线：此前已经软删的历史重复副本属于旧数据，
+// 不能被当成「用户刚刚在官方侧删除的会话」去级联删除其它账号仍在使用的活副本。
+function ensureAutoCopyDeletionSyncBaseline(dataDir, now = Date.now()) {
+  const existing = Number(readAutoCopyConfig(dataDir).deletionSyncBaselineAt);
+  if (Number.isFinite(existing) && existing > 0) return existing;
+  const meta = readMeta(dataDir);
+  const config = ensureAutoCopyMeta(meta);
+  const baseline = Number.isFinite(Number(now)) && Number(now) > 0 ? Number(now) : Date.now();
+  config.deletionSyncBaselineAt = baseline;
+  writeMeta(dataDir, meta);
+  return baseline;
+}
+
 function pruneAutoCopyStaleEntries(dataDir, existingIds, options = {}) {
   const meta = readMeta(dataDir);
   const config = ensureAutoCopyMeta(meta);
@@ -1960,6 +2106,16 @@ function migrateAccountIdentities(dataDir) {
   let meta = null;
   for (const name of names) {
     const file = path.join(dir, name);
+    // 个人账号备份的文件名就是原始 uid，直接读明文 uid/type/enterpriseId 即可判定
+    // 无需迁移，避免每次 /api/accounts 都把所有加密字段完整解密一遍。
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const acct = firstAuthAccount(raw);
+      const plain = !!acct && typeof acct.uid === 'string' && acct.uid
+        && (acct.type == null || typeof acct.type === 'string')
+        && (acct.enterpriseId == null || typeof acct.enterpriseId === 'string');
+      if (plain && name === acct.uid + '.info' && accountIdentity(acct) === acct.uid) continue;
+    } catch (_) { /* fall through to the full parser for damaged/encrypted legacy files */ }
     const info = parseAuthFile(file, { strict: false });
     if (!info || name !== info.uid + '.info' || info.accountId === info.uid) continue;
     const target = path.join(dir, info.accountId + '.info');
@@ -2599,6 +2755,7 @@ module.exports = {
   wdCompatHasAuthCredential, // [wd-compat]
   normalizeAccountImportJson, // [wd-compat]
   wdCompatDecryptAuthJson, // [wd-compat]
+  prefetchWdCompatKey, // [wd-compat]
   wdCompatEncryptAuthJson, // [wd-compat]
   getAccountOrder,
   setAccountOrder,
@@ -2687,6 +2844,7 @@ module.exports = {
   readSessionSyncMode,
   writeSessionSyncMode,
   pruneAutoCopyStaleEntries,
+  ensureAutoCopyDeletionSyncBaseline,
   clearAutoCopyDeletionExclusions,
   backupCurrent,
   listAccounts,

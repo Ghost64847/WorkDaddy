@@ -501,3 +501,33 @@ test('Windows key lookup finds the versioned -app.exe when the client lives on a
   // 顶层启动器不转发 --wd-compat-print-key，真正的 *-app.exe 必须排在它前面。
   assert.equal(candidates[0], appExe, 'versioned -app.exe precedes the launcher');
 });
+
+test('background key prefetch warms the in-memory cache without a synchronous request-path lookup',
+  { skip: process.platform === 'win32' }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workdaddy-prefetch-'));
+  try {
+    const helper = path.join(root, 'fake-workbuddy');
+    fs.writeFileSync(helper, '#!/bin/sh\nprintf "WD_COMPAT_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\\n"\n');
+    fs.chmodSync(helper, 0o755);
+    const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))});`
+      + ` lib.prefetchWdCompatKey().then((ok)=>{ process.stdout.write(JSON.stringify({ ok })); });`
+      + ` process.stdout.write('started');`;
+    const scriptFile = path.join(root, 'prefetch.js');
+    fs.writeFileSync(scriptFile, script);
+    const result = spawnSync(process.execPath, [scriptFile], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        HOME: root,
+        LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
+        APPDATA: path.join(root, 'AppData', 'Roaming'),
+        WORKDADDY_WB_EXE: helper,
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /^started/);
+    assert.match(result.stdout, /\{"ok":true/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

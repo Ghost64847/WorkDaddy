@@ -7,6 +7,7 @@ const { replaceFileWithRetry } = require('./atomic-file-write');
 const RETENTION_DAYS = 7;
 const MAX_ENTRIES = 30000;
 const SCAN_TIMEOUT_MS = 10000;
+const CLEANUP_TIMEOUT_MS = 10 * 60 * 1000;
 
 function supported(profile, platform) {
   return platform === 'win32' && !profile.customTarget && ['workbuddy-cn', 'workbuddy-ai'].includes(profile.id);
@@ -73,7 +74,8 @@ async function assertRoot(locations) {
 // No file contents or names leave this module. Never follow links or remove
 // updater caches: cached Setup.exe may be a pending official client update.
 async function scanEntry(file, cutoff, budget, depth = 0) {
-  if (++budget.count > MAX_ENTRIES || Date.now() > budget.deadline || depth > 64) throw new Error('临时文件统计未完成，请稍后重试');
+  budget.count++;
+  if ((budget.maxEntries != null && budget.count > budget.maxEntries) || Date.now() > budget.deadline || depth > 64) throw new Error('临时文件统计未完成，请稍后重试');
   const stat = await fs.promises.lstat(file);
   let safe = !stat.isSymbolicLink() && !/^workbuddy-update(?:-|$)/i.test(path.basename(file));
   let bytes = stat.isFile() ? stat.size : 0;
@@ -91,10 +93,13 @@ async function scanEntry(file, cutoff, budget, depth = 0) {
   return { bytes, old, safe, signature: digest.digest('hex') };
 }
 
-async function scan(locations, cutoff) {
+async function scan(locations, cutoff, options = {}) {
   const result = { bytes: 0, cleanableBytes: 0, incomplete: false, entries: [] };
   if (!await assertRoot(locations)) return result;
-  const budget = { count: 0, deadline: Date.now() + SCAN_TIMEOUT_MS };
+  const maxEntries = options.maxEntries === null ? null
+    : (Number.isInteger(options.maxEntries) && options.maxEntries > 0 ? options.maxEntries : MAX_ENTRIES);
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0 ? options.timeoutMs : SCAN_TIMEOUT_MS;
+  const budget = { count: 0, maxEntries, deadline: Date.now() + timeoutMs };
   for (const name of await fs.promises.readdir(locations.root)) {
     try {
       const entry = await scanEntry(path.join(locations.root, name), cutoff, budget);
@@ -104,7 +109,7 @@ async function scan(locations, cutoff) {
         result.entries.push({ name, ...entry });
       }
     } catch (_) { result.incomplete = true; }
-    if (budget.count > MAX_ENTRIES || Date.now() > budget.deadline) break;
+    if ((budget.maxEntries != null && budget.count > budget.maxEntries) || Date.now() > budget.deadline) break;
   }
   return result;
 }
@@ -145,10 +150,12 @@ async function runPendingClientTempCleanup(dataDir, profile, { platform = proces
   const result = { removedBytes: 0, removedEntries: 0, skippedEntries: 0, incomplete: false };
   try {
     const cutoff = state.requestedAt - RETENTION_DAYS * 86400000;
-    const planned = await scan(locations, cutoff);
+    // 面板统计仍受 MAX_ENTRIES / 10 秒限制以免卡界面；清理阶段必须能跑完整棵
+    // 目录树，因此只保留整体 10 分钟上限，逐条删除前再用同一截止时间重算签名。
+    const deadline = Date.now() + CLEANUP_TIMEOUT_MS;
+    const planned = await scan(locations, cutoff, { maxEntries: null, timeoutMs: Math.max(1, deadline - Date.now()) });
     result.incomplete = planned.incomplete;
     let lastProcessCheck = 0;
-    const deadline = Date.now() + 30000;
     for (const entry of planned.entries) {
       if (Date.now() > deadline) { result.incomplete = true; break; }
       const current = readState(locations.state);
@@ -160,7 +167,7 @@ async function runPendingClientTempCleanup(dataDir, profile, { platform = proces
       try {
         if (!await assertRoot(locations)) break;
         const target = path.join(locations.root, entry.name);
-        const fresh = await scanEntry(target, cutoff, { count: 0, deadline: Date.now() + SCAN_TIMEOUT_MS });
+        const fresh = await scanEntry(target, cutoff, { count: 0, maxEntries: null, deadline });
         if (!fresh.safe || !fresh.old || fresh.signature !== entry.signature) { result.skippedEntries++; continue; }
         if (!await assertRoot(locations)) break;
         await fs.promises.rm(target, { recursive: true, force: false, maxRetries: 0 });

@@ -64,3 +64,17 @@ test('export dialog is a WorkDaddy panel overlay rather than a body overlay',()=
  assert.match(wire,/panel\.appendChild\(exportCard\)/);
  assert.doesNotMatch(wire,/mountPersistentOverlay\(exportCard\)/);
 });
+
+test('session batch selection supports Shift range selection and resets the anchor on select-all',()=>{
+ const start=source.indexOf('    function bindSessEvents(listEl) {');
+ const end=source.indexOf('    function toggleAutoCopyRule(',start);
+ assert.ok(start>0&&end>start);
+ const body=source.slice(start,end);
+ assert.match(body,/e\.shiftKey && sessionsState\.lastSessCheckId/);
+ assert.match(body,/rangeStart = Math\.min\(anchorIndex, targetIndex\)/);
+ assert.match(body,/sessionsState\.selected\[rangeId\] = check\.checked/);
+ assert.match(body,/boxes\[bj\]\.checked = check\.checked/);
+ const selectAllStart=source.indexOf("var checkAll = sessionsPane.querySelector('#wbs-sess-check-all')");
+ const selectAll=source.slice(selectAllStart,selectAllStart+900);
+ assert.match(selectAll,/sessionsState\.lastSessCheckId = null/);
+});

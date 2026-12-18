@@ -48,3 +48,11 @@ test('Hy4 quota chip detector only activates for Hy4 flash', () => {
   const hidden = loadModelDetector({ '.cr-model-selector__trigger-label': [empty], '.cr-model-selector__trigger': [] });
   assert.equal(hidden.currentSelectedModelIsHy4Flash(), false);
 });
+
+
+test('Hy4 quota chip label includes Flash to match the selected model name', () => {
+  assert.match(source, /'Hy4 Flash 额度 ':/);
+  assert.match(source, /wbsTranslateString\('Hy4 Flash 额度 ', WBS_LANGUAGE\)/);
+  assert.doesNotMatch(source, /'Hy4 额度 ':/);
+  assert.doesNotMatch(source, /wbsTranslateString\('Hy4 额度 ', WBS_LANGUAGE\)/);
+});

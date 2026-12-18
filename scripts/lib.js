@@ -283,11 +283,13 @@ function wdCompatStaticKey() {
   }
   // 后台预热在 Worker 线程里取钥；同步调用方通过共享内存等待同一轮结果，
   // 既不会重复启动第二个 Electron 子进程，也不会让后台任务被同步路径饿死。
+  // 等待必须有短上限：设备服务（杀软/更新占用）异常时不能把整个 daemon 事件循环
+  // 阻塞 20 秒，否则面板/账号加载会表现为完全卡死。
   const shared = WD_COMPAT.prefetchShared;
   if (shared) {
     const state = new Int32Array(shared, 0, 2);
     if (Atomics.load(state, 0) === 0) {
-      try { Atomics.wait(state, 0, 0, 20000); } catch (_) {}
+      try { Atomics.wait(state, 0, 0, 2500); } catch (_) {}
     }
     const result = wdCompatReadPrefetchShared(shared);
     if (result && result.ok) {
@@ -373,6 +375,11 @@ function prefetchWdCompatKey() {
   if (WD_COMPAT.keyFailAt && Date.now() - WD_COMPAT.keyFailAt < WD_COMPAT_KEY_RETRY_MS) return Promise.resolve(false);
   let candidates = [];
   try { candidates = wdCompatExeCandidates({ skipRunning: true }).filter((exe) => exe && fs.existsSync(exe)); } catch (_) { candidates = []; }
+  // 版本化主程序存在时不要再把顶层启动器放进预热队列：启动器不转发
+  // --wd-compat-print-key，会一直挂到 15 秒超时，拖慢首屏账号加载。
+  if (candidates.some((exe) => /-app\.exe$/i.test(path.basename(exe)))) {
+    candidates = candidates.filter((exe) => /-app\.exe$/i.test(path.basename(exe)));
+  }
   if (!candidates.length) return Promise.resolve(false);
   const shared = new SharedArrayBuffer(8 + 4096);
   const state = new Int32Array(shared, 0, 2);
@@ -2047,6 +2054,7 @@ function normalizeSharedSessionPool(raw) {
     enabledAt: count(value.enabledAt) || null,
     disabledAt: count(value.disabledAt) || null,
     backupDir: typeof value.backupDir === 'string' ? value.backupDir : '',
+    dedupeRevision: Math.max(0, Math.floor(Number(value.dedupeRevision) || 0)),
     deduped: {
       removed: count(deduped.removed),
       kept: count(deduped.kept),

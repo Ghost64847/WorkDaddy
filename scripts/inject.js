@@ -3294,7 +3294,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '共享估算': 'Shared estimate', '官方额度': 'Official quota', '暂无模型额度数据': 'No model quota data', '账号剩余 ': 'Account remaining ', '不限额度': 'Unlimited',
     '今日消耗 ': 'Used today ', '模型额度': 'Model quota', '正在读取模型额度…': 'Loading model quota…', '额度查询失败': 'Quota query failed', '暂无额度数据': 'No quota data',
     '该模型额度需使用一天后达到限额后估算。': 'The model quota is estimated after it reaches its limit following a day of usage.', '经典': 'Classic', '海洋': 'Ocean', '落日': 'Sunset',
-    '赛博': 'Cyber', '极简': 'Mono', 'Hy4 额度 ': 'Hy4 quota ', 'Hy4 频率限制': 'Hy4 rate limited', 'Hy4 已达上限': 'Hy4 limit reached', '本会话 Token': 'Session tokens', '本会话积分': 'Session credits', '今日积分': 'Today credits',
+    '赛博': 'Cyber', '极简': 'Mono', 'Hy4 Flash 额度 ': 'Hy4 Flash quota ', 'Hy4 Flash 频率限制': 'Hy4 Flash rate limited', 'Hy4 Flash 已达上限': 'Hy4 Flash limit reached', '本会话 Token': 'Session tokens', '本会话积分': 'Session credits', '今日积分': 'Today credits',
     '刷新间隔 ': 'Refresh interval ', '液面预警阈值': 'Liquid warning threshold', '小窗刷新间隔': 'Window refresh interval', '小窗主题样式': 'Window theme style',
     '模型额度液面计': 'Model quota liquid gauge', '刷新小窗': 'Refresh window', '关闭小窗': 'Close window',
     '自动化会话': 'Automation sessions', '自动化会话保留次数': 'Automation session retention',
@@ -4312,10 +4312,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var activeUsage = reason === 6000 && (!limitResetAt || limitResetAt > Date.now());
       var activeRate = reason === 6004 && (!limitResetAt || limitResetAt > Date.now());
       var label;
-      if (activeRate) label = wbsTranslateString('Hy4 频率限制', WBS_LANGUAGE);
-      else if (activeUsage) label = wbsTranslateString('Hy4 已达上限', WBS_LANGUAGE);
-      else if (percent !== null) label = wbsTranslateString('Hy4 额度 ', WBS_LANGUAGE) + percent + '%';
-      else label = wbsTranslateString('Hy4 额度 ', WBS_LANGUAGE) + '--';
+      if (activeRate) label = wbsTranslateString('Hy4 Flash 频率限制', WBS_LANGUAGE);
+      else if (activeUsage) label = wbsTranslateString('Hy4 Flash 已达上限', WBS_LANGUAGE);
+      else if (percent !== null) label = wbsTranslateString('Hy4 Flash 额度 ', WBS_LANGUAGE) + percent + '%';
+      else label = wbsTranslateString('Hy4 Flash 额度 ', WBS_LANGUAGE) + '--';
       var nextClass = 'wbs-hy4-quota is-' + (row ? quotaLevelOf(row) : 'gray');
       var nextTitle = row ? ('Hy4 flash · ' + wbsTranslateString(quotaStatusText(row) || '', WBS_LANGUAGE)) : 'Hy4 flash';
       if (chip.textContent !== label) chip.textContent = label;

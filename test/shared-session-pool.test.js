@@ -130,10 +130,10 @@ test('enabling the shared pool backs up, merges identical copies and moves owner
       copies: { '["lineage","two"]': { targetId: 'b' } },
     },
   }));
-  await h.db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, updated_at INTEGER, deleted_at INTEGER);');
+  await h.db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, updated_at INTEGER, deleted_at INTEGER, title TEXT, custom_title TEXT, created_at INTEGER, cwd TEXT);');
   await h.db.run('CREATE TABLE spaces (id TEXT PRIMARY KEY, user_id TEXT);');
   await h.db.run('CREATE TABLE session_model_switch_events (id TEXT PRIMARY KEY, session_id TEXT, user_id TEXT);');
-  await h.db.run("INSERT INTO sessions VALUES ('a','one',10,NULL),('b','two',20,NULL);");
+  await h.db.run("INSERT INTO sessions VALUES ('a','one',10,NULL,NULL,NULL,NULL,NULL),('b','two',20,NULL,NULL,NULL,NULL,NULL);");
   await h.db.run("INSERT INTO spaces VALUES ('space-b','two');");
   await h.db.run("INSERT INTO session_model_switch_events VALUES ('event-1','a','two');");
   const result = await h.ctx.enableSharedSessionPool();
@@ -216,4 +216,49 @@ test('restoring a shared pool backup quits, restores and relaunches a running cl
   assert.match(daemonSource, /action === 'restore-backup'[\s\S]{0,700}restarting: true/);
   assert.match(injectSource, /恢复备份需要退出并重启客户端。/);
   assert.match(injectSource, /正在退出客户端并恢复备份…/);
+});
+
+
+test('shared pool merges unlinked identical copies by exact copy metadata even without lineage records', async (t) => {
+  const h = gatewayHarness(t);
+  fs.writeFileSync(path.join(h.root, 'meta.json'), JSON.stringify({ accounts: {}, autoCopy: { version: 2, allSessions: false, sessions: {}, sessionIndex: {}, workspaces: {}, copies: {} } }));
+  await h.db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, updated_at INTEGER, deleted_at INTEGER, title TEXT, custom_title TEXT, created_at INTEGER, cwd TEXT);');
+  await h.db.run('CREATE TABLE spaces (id TEXT PRIMARY KEY, user_id TEXT);');
+  await h.db.run("INSERT INTO sessions VALUES ('a','one',10,NULL,'same title','',100,'/repo'),('b','two',20,NULL,'same title','',100,'/repo'),('c','three',30,NULL,'same title','',100,'/repo'),('d','one',40,NULL,'other','',200,'/repo'),('e','two',50,NULL,'other','',200,'/repo');");
+  const writeSession = (id, text, artifactStamp) => {
+    const message = JSON.stringify({ type: 'message', sessionId: id, text });
+    fs.mkdirSync(path.join(h.root, 'projects', 'p'), { recursive: true });
+    fs.writeFileSync(path.join(h.root, 'projects', 'p', id + '.jsonl'), message + '\n');
+    fs.mkdirSync(path.join(h.root, 'artifact-index'), { recursive: true });
+    fs.writeFileSync(path.join(h.root, 'artifact-index', id + '.json'), JSON.stringify({ version: 1, lastUpdated: artifactStamp, artifacts: [] }));
+  };
+  writeSession('a', 'hello', 1);
+  writeSession('b', 'hello', 2);
+  writeSession('c', 'hello', 3);
+  writeSession('d', 'other content', 4);
+  writeSession('e', 'different content', 5);
+  const result = await h.ctx.enableSharedSessionPool();
+  assert.equal(result.deduped.removed, 2, JSON.stringify(result.deduped));
+  assert.equal(result.conflicts, 1, 'different content with same metadata must stay as conflict');
+  assert.deepEqual((await h.db.all('SELECT id FROM sessions ORDER BY id')).map((row) => row.id), ['a', 'd', 'e']);
+  assert.equal(fs.existsSync(h.file('b')), false);
+  assert.equal(fs.existsSync(h.file('c')), false);
+  assert.ok(fs.existsSync(h.file('d')) && fs.existsSync(h.file('e')));
+  assert.equal(h.ctx.sharedSessionPoolEnabled(), true);
+});
+
+test('one-time shared pool startup healing removes unlinked copies, backs up and is idempotent', async (t) => {
+  const h = gatewayHarness(t);
+  fs.writeFileSync(path.join(h.root, 'meta.json'), JSON.stringify({ accounts: {}, sharedSessionPool: { enabled: true, enabledAt: 10 } }));
+  await h.db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, updated_at INTEGER, deleted_at INTEGER, title TEXT, custom_title TEXT, created_at INTEGER, cwd TEXT);');
+  await h.db.run("INSERT INTO sessions VALUES ('a','one',10,NULL,'same','',100,'/repo'),('b','one',20,NULL,'same','',100,'/repo');");
+  fs.mkdirSync(path.join(h.root, 'projects', 'p'), { recursive: true });
+  for (const id of ['a', 'b']) fs.writeFileSync(path.join(h.root, 'projects', 'p', id + '.jsonl'), JSON.stringify({ type: 'message', sessionId: id, text: 'hello' }) + '\n');
+  const first = await h.ctx.healSharedPoolDuplicatesOnce('test');
+  assert.equal(first.removed, 1);
+  assert.deepEqual((await h.db.all('SELECT id FROM sessions')).map((row) => row.id), ['b'], 'newest updated copy is kept');
+  assert.ok(fs.existsSync(path.join(h.root, 'shared-pool-dedupe-backup', 'workbuddy.db')), 'healing must keep its own database snapshot');
+  assert.equal(lib.readSharedSessionPool(h.root).dedupeRevision, 2);
+  const second = await h.ctx.healSharedPoolDuplicatesOnce('test');
+  assert.equal(second, null, 'revision marker must prevent repeat scans on every startup');
 });

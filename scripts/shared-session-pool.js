@@ -27,14 +27,17 @@ function sessionSnapshotFingerprint(snapshot) {
   const entries = [];
   for (const [logicalPath, entry] of snapshot.files) {
     const relative = text(logicalPath);
+    // artifact-index 是会话的派生索引（含 lastUpdated/重建时间等非消息元数据），
+    // 不同账号副本可能内容一致但索引重建时间不同；去重只比较会话内容与附件。
+    if (!relative || relative === 'artifact-index/__session__.json') continue;
     const hash = text(entry && (entry.semantic || entry.hash));
     if (!relative || !hash) return null;
     entries.push([relative, hash]);
   }
+  if (!entries.length) return null;
   entries.sort((left, right) => left[0].localeCompare(right[0]));
   return crypto.createHash('sha256').update(JSON.stringify(entries)).digest('hex');
 }
-
 function pickCanonicalMember(candidates, context) {
   if (!Array.isArray(candidates) || !candidates.length) return null;
   return candidates.slice().sort((left, right) => {
@@ -55,6 +58,93 @@ function pickCanonicalMember(candidates, context) {
   })[0];
 }
 
+function autoCopyMetadataGroupKey(row) {
+  const title = text(row && (row.custom_title || row.title));
+  const cwd = text(row && row.cwd);
+  const created = Number(row && row.created_at);
+  if (!title || !cwd || !Number.isFinite(created) || created <= 0) return '';
+  return JSON.stringify([cwd, title, created]);
+}
+
+// Build dedupe groups from persisted auto-copy lineages AND exact historical
+// copy metadata (same workspace/title/creation time) for users whose old
+// lineage metadata is missing or was restored from an older backup.
+function sharedPoolGroups(sessions, rows) {
+  const rowById = new Map();
+  const parent = new Map();
+  const branchIds = new Set();
+  const labelsById = new Map();
+  const metadataGroups = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const id = text(row && row.id);
+    if (!validId(id)) continue;
+    if (row.deleted_at !== null && row.deleted_at !== undefined && Number(row.deleted_at) > 0) continue;
+    if (!rowById.has(id)) {
+      rowById.set(id, { id, uid: text(row.user_id), updatedAt: Number(row.updated_at) || 0 });
+    }
+    const key = autoCopyMetadataGroupKey(row);
+    if (key) {
+      if (!metadataGroups.has(key)) metadataGroups.set(key, []);
+      metadataGroups.get(key).push(id);
+    }
+  }
+  const find = (id) => {
+    let root = id;
+    while (parent.get(root) !== root) root = parent.get(root);
+    let current = id;
+    while (parent.get(current) !== current) {
+      const next = parent.get(current);
+      parent.set(current, root);
+      current = next;
+    }
+    return root;
+  };
+  const ensure = (id) => {
+    if (!parent.has(id)) parent.set(id, id);
+    return find(id);
+  };
+  const union = (ids) => {
+    const roots = ids.filter((id) => rowById.has(id)).map(ensure);
+    if (roots.length < 2) return;
+    const target = roots[0];
+    for (let i = 1; i < roots.length; i += 1) {
+      const root = find(roots[i]);
+      if (root !== target) parent.set(root, target);
+    }
+  };
+  for (const lineageId of Object.keys(sessions || {})) {
+    const lineage = sessions[lineageId];
+    const members = Array.isArray(lineage && lineage.members) ? lineage.members : [];
+    const ids = [];
+    const seen = new Set();
+    for (const member of members) {
+      const id = text(member && member.id);
+      if (!id || !rowById.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      ids.push(id);
+      ensure(id);
+      if (!labelsById.has(id)) labelsById.set(id, String(lineageId));
+      if (member.branchCopy === true) branchIds.add(id);
+    }
+    union(ids);
+  }
+  for (const ids of metadataGroups.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) {
+      ensure(id);
+      if (!labelsById.has(id)) labelsById.set(id, 'unlinked:' + ids[0]);
+    }
+    union(ids);
+  }
+  const byRoot = new Map();
+  for (const id of parent.keys()) {
+    const root = find(id);
+    if (!byRoot.has(root)) byRoot.set(root, []);
+    byRoot.get(root).push(id);
+  }
+  return { groups: Array.from(byRoot.values()).map((ids) => ids.slice().sort()), rowById, branchIds, labelsById };
+}
+
 function planSharedPoolDedupe(options = {}) {
   const sessions = options.sessions && typeof options.sessions === 'object' ? options.sessions : {};
   const rows = Array.isArray(options.rows) ? options.rows : [];
@@ -62,31 +152,19 @@ function planSharedPoolDedupe(options = {}) {
   const sizeById = options.sizeById && typeof options.sizeById.get === 'function' ? options.sizeById : new Map();
   const currentUid = text(options.currentUid);
   const keepSessionId = text(options.keepSessionId);
-  const rowById = new Map();
-  for (const row of rows) {
-    const id = text(row && row.id);
-    if (!id) continue;
-    if (row.deleted_at !== null && row.deleted_at !== undefined && Number(row.deleted_at) > 0) continue;
-    rowById.set(id, { id, uid: text(row.user_id), updatedAt: Number(row.updated_at) || 0 });
-  }
+  const { groups, rowById, branchIds, labelsById } = sharedPoolGroups(sessions, rows);
   const keep = [], remove = [], branches = [], conflicts = [];
-  for (const lineageId of Object.keys(sessions)) {
-    const lineage = sessions[lineageId];
-    const members = Array.isArray(lineage && lineage.members) ? lineage.members : [];
-    const seenIds = new Set();
-    const candidates = [], branchMembers = [];
-    for (const member of members) {
-      const id = text(member && member.id);
-      const uid = text(member && member.uid);
-      if (!id || !uid || seenIds.has(id)) continue;
-      seenIds.add(id);
+  for (const ids of groups) {
+    if (ids.length < 2) continue;
+    const lineageLabels = Array.from(new Set(ids.map((id) => labelsById.get(id)).filter(Boolean)));
+    const lineageId = lineageLabels[0] || ('unlinked:' + ids[0]);
+    const items = ids.map((id) => {
       const row = rowById.get(id);
-      if (!row) continue;
-      const item = { lineageId, uid: row.uid, id, updatedAt: row.updatedAt };
-      if (member.branchCopy === true) branchMembers.push(item);
-      else candidates.push(item);
-    }
+      return { lineageId, uid: row.uid, id: row.id, updatedAt: row.updatedAt };
+    });
+    const branchMembers = items.filter((item) => branchIds.has(item.id));
     for (const item of branchMembers) branches.push(item);
+    const candidates = items.filter((item) => !branchIds.has(item.id));
     if (candidates.length < 2) continue;
     const fingerprints = candidates.map((item) => {
       const value = fingerprintById.get(item.id);
@@ -112,29 +190,20 @@ function planSharedPoolDedupe(options = {}) {
 }
 
 function sharedPoolFingerprintTargets(sessions, rows) {
-  const liveIds = new Set();
-  for (const row of Array.isArray(rows) ? rows : []) {
-    const id = text(row && row.id);
-    if (!id) continue;
-    if (row.deleted_at !== null && row.deleted_at !== undefined && Number(row.deleted_at) > 0) continue;
-    liveIds.add(id);
-  }
+  const { groups, rowById } = sharedPoolGroups(sessions, rows);
+  const candidateIds = [];
   const membersById = new Map();
-  for (const lineageId of Object.keys(sessions || {})) {
-    const lineage = sessions[lineageId];
-    const members = Array.isArray(lineage && lineage.members) ? lineage.members : [];
-    const ids = Array.from(new Set(members
-      .map((member) => text(member && member.id))
-      .filter((id) => validId(id) && liveIds.has(id))));
-    if (ids.length < 2) continue;
-    for (const id of ids) {
+  for (const ids of groups) {
+    const liveIds = ids.filter((id) => validId(id) && rowById.has(id));
+    if (liveIds.length < 2) continue;
+    for (const id of liveIds) {
+      candidateIds.push(id);
       const existing = membersById.get(id);
-      membersById.set(id, existing ? Array.from(new Set(existing.concat(ids))) : ids.slice());
+      membersById.set(id, existing ? Array.from(new Set(existing.concat(liveIds))) : liveIds.slice());
     }
   }
-  return { candidateIds: Array.from(membersById.keys()), membersById };
+  return { candidateIds: Array.from(new Set(candidateIds)), membersById };
 }
-
 function sqliteQuote(value) {
   return "'" + String(value || '').replace(/'/g, "''") + "'";
 }
@@ -176,8 +245,9 @@ function backupSharedPoolState(options = {}) {
   const metaPath = text(options.metaPath);
   if (!appDataDir || !sessionDbPath || !metaPath) throw new Error('Missing shared pool backup arguments');
   const dbFileName = text(options.dbFileName) || 'workbuddy.db';
+  const backupName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(text(options.backupName)) ? text(options.backupName) : 'shared-pool-backup';
   const now = options.now instanceof Date ? options.now : new Date();
-  const backupDir = path.join(appDataDir, 'shared-pool-backup');
+  const backupDir = path.join(appDataDir, backupName);
   const tempDir = path.join(appDataDir, '.shared-pool-backup.tmp-' + process.pid + '-' + now.getTime());
   fs.mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
   fs.rmSync(tempDir, { recursive: true, force: true });

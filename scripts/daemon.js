@@ -674,9 +674,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         会话导出/导入上限提升到 10000 个并支持 Shift 连选；账号上下文暂时不可用时仍展示并调度
 //         已按账号绑定的自动化任务；后台预热字段信封取钥缓存减少切号/更新后的账号加载等待；
 //         大目录树的临时文件清理不再被 30000 条目扫描上限卡住；侧边栏分组映射失败快速重试。
+// 1.12.2：共享会话池合并副本时同时识别缺失 lineage 的历史同源副本（同工作区/标题/创建时间且
+//         会话内容与附件一致，忽略派生 artifact-index），已开启池的用户下次启动自动受控清理并备份；
+//         Hy4 额度标签补全 Flash；Windows 启动器并行启动 WorkBuddy 与后台服务，手动注入立即触发
+//         CDP 连接，取钥预热缩短主线程等待，修复更新后打开/加载特别慢。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.12.1';
-const DAEMON_BUILD_ID = 'release-1.12.1-stability-fixes';
+const DAEMON_VERSION = '1.12.2';
+const DAEMON_BUILD_ID = 'release-1.12.2-shared-pool-dedupe-fast-startup';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3250,6 +3254,16 @@ function cdpActivatePage() {
   return raw().then(() => new Promise((r) => setTimeout(r, 60)));
 }
 
+let cdpConnectPromise = null;
+function ensureCdpConnected() {
+  if (cdp.connected) return Promise.resolve(true);
+  if (cdpConnectPromise) return cdpConnectPromise;
+  let task = null;
+  task = connectCdp().finally(() => { if (cdpConnectPromise === task) cdpConnectPromise = null; });
+  cdpConnectPromise = task;
+  return task;
+}
+
 async function connectCdp() {
   if (!WebSocketCtor) throw new Error('当前 Node 运行时没有 WebSocket，且未找到内置 ws 模块');
   cdp.port = await findCdpEndpoint();
@@ -3823,7 +3837,7 @@ async function cdpLoop() {
   for (;;) {
     if (!cdp.connected) {
       try {
-        await connectCdp();
+        await ensureCdpConnected();
       } catch (e) {
         log(`[cdp] 连接异常: ${e.message}`);
       }
@@ -6414,7 +6428,14 @@ function buildInjectScript() {
 
 function injectWidgetManual() {
   if (manualInjectPromise) return manualInjectPromise;
-  manualInjectPromise = injectWidget('manual').finally(() => {
+  manualInjectPromise = (async () => {
+    // 启动器/CDP 轮询可能还在 5 秒重连间隔中；手动注入请求到来时立即尝试连接，
+    // 避免刚启动的 WorkBuddy 已经开放调试端口却仍显示「CDP 未连接」并反复超时。
+    if (!cdp.connected) {
+      try { await ensureCdpConnected(); } catch (_) {}
+    }
+    return injectWidget('manual');
+  })().finally(() => {
     manualInjectPromise = null;
   });
   return manualInjectPromise;
@@ -7887,6 +7908,42 @@ async function migrateCodeBuddyPoolOwnership(targetUid, reason = 'shared-pool') 
   return { sessions: moved, spaces: 0, events: 0 };
 }
 
+const SHARED_POOL_DEDUPE_REVISION = 2;
+async function computeSharedPoolDedupePlan(uid, lineages, rows, keepSessionId) {
+  const { candidateIds, membersById } = sharedPoolFingerprintTargets(lineages, rows);
+  let sizeById = new Map();
+  try { sizeById = await sessionSync.readSessionSizes(PROFILE.dataRoot, candidateIds, { cacheMs: 0 }); } catch (_) {}
+  const fingerprintById = new Map();
+  for (const id of candidateIds) {
+    try {
+      await yieldAutoCopyToRenderer();
+      const snapshot = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, id, membersById.get(id) || [], getSessionSyncCache());
+      fingerprintById.set(id, sessionSnapshotFingerprint(snapshot));
+    } catch (error) {
+      fingerprintById.set(id, null);
+      log('[shared-pool] 读取会话指纹失败 ' + String(id).slice(0, 8) + ': ' + error.message);
+    }
+  }
+  const plan = planSharedPoolDedupe({ sessions: lineages, rows, fingerprintById, currentUid: uid, keepSessionId, sizeById });
+  return { plan, sizeById };
+}
+async function removeSharedPoolDuplicates(plan, sizeById) {
+  const removeIds = Array.from(new Set((plan && plan.remove || []).map(item => item.id))).filter(isValidSessionId);
+  if (!removeIds.length) return { removed: 0, freedBytes: 0 };
+  const removeStatements = [];
+  for (let offset = 0; offset < removeIds.length; offset += 80) {
+    const chunk = removeIds.slice(offset, offset + 80);
+    removeStatements.push({ sql: 'DELETE FROM sessions WHERE id IN (' + sqlPlaceholders(chunk) + ');', params: chunk });
+  }
+  await SESSION_DB.transaction(removeStatements);
+  let freedBytes = 0;
+  for (const id of removeIds) {
+    freedBytes += Number(sizeById && sizeById.get(id)) || 0;
+    try { deleteSessionFiles(PROFILE.dataRoot, id); }
+    catch (fileError) { log('[shared-pool] 删除重复副本文件失败 ' + String(id).slice(0, 8) + ': ' + fileError.message); }
+  }
+  return { removed: removeIds.length, freedBytes };
+}
 async function enableSharedSessionPool(options = {}) {
   if (!(typeof sharedSessionPoolSupported === 'function' && sharedSessionPoolSupported())) throw new Error('当前客户端不支持共享会话池');
   const account = currentAccount() || {};
@@ -7906,23 +7963,11 @@ async function enableSharedSessionPool(options = {}) {
     if (typeof assertAccountSwitchIdle === 'function') release = await assertAccountSwitchIdle();
     const isCodeBuddyPool = PROFILE.kind === 'codebuddy';
     const lineages = isCodeBuddyPool ? {} : readAutoCopyLineages(DATA_DIR);
-    const rows = isCodeBuddyPool ? [] : await sqliteQuery('SELECT id, user_id, updated_at, deleted_at FROM sessions WHERE deleted_at IS NULL;');
-    const { candidateIds, membersById } = sharedPoolFingerprintTargets(lineages, rows);
-    let sizeById = new Map();
-    try { sizeById = await sessionSync.readSessionSizes(PROFILE.dataRoot, candidateIds, { cacheMs: 0 }); } catch (_) {}
-    const fingerprintById = new Map();
-    for (const id of candidateIds) {
-      try {
-        await yieldAutoCopyToRenderer();
-        const snapshot = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, id, membersById.get(id) || [], getSessionSyncCache());
-        fingerprintById.set(id, sessionSnapshotFingerprint(snapshot));
-      } catch (error) {
-        fingerprintById.set(id, null);
-        log('[shared-pool] 读取会话指纹失败 ' + String(id).slice(0, 8) + ': ' + error.message);
-      }
-    }
+    const rows = isCodeBuddyPool ? [] : await sqliteQuery('SELECT id, user_id, updated_at, deleted_at, title, custom_title, created_at, cwd FROM sessions WHERE deleted_at IS NULL;');
     const keepSessionId = isValidSessionId(String(options.keepSessionId || '').trim()) ? String(options.keepSessionId).trim() : '';
-    const plan = planSharedPoolDedupe({ sessions: lineages, rows, fingerprintById, currentUid: uid, keepSessionId, sizeById });
+    const { plan, sizeById } = isCodeBuddyPool
+      ? { plan: { keep: [], remove: [], branches: [], conflicts: [] }, sizeById: new Map() }
+      : await computeSharedPoolDedupePlan(uid, lineages, rows, keepSessionId);
     const backup = backupSharedPoolState({
       appDataDir: DATA_DIR,
       sessionDbPath: PROFILE.sessionDb,
@@ -7934,6 +7979,7 @@ async function enableSharedSessionPool(options = {}) {
       enabledAt: Date.now(),
       disabledAt: null,
       backupDir: backup.dir,
+      dedupeRevision: SHARED_POOL_DEDUPE_REVISION,
       deduped: { removed: 0, kept: 0, branches: 0, conflicts: plan.conflicts.length, freedBytes: 0, at: Date.now() },
     });
     let warning = '';
@@ -7946,21 +7992,11 @@ async function enableSharedSessionPool(options = {}) {
     }
     let removed = 0;
     let freedBytes = 0;
-    const removeIds = isCodeBuddyPool ? [] : Array.from(new Set(plan.remove.map(item => item.id))).filter(isValidSessionId);
-    if (removeIds.length) {
+    if (!isCodeBuddyPool) {
       try {
-        const removeStatements = [];
-        for (let offset = 0; offset < removeIds.length; offset += 80) {
-          const chunk = removeIds.slice(offset, offset + 80);
-          removeStatements.push({ sql: 'DELETE FROM sessions WHERE id IN (' + sqlPlaceholders(chunk) + ');', params: chunk });
-        }
-        await SESSION_DB.transaction(removeStatements);
-        for (const id of removeIds) {
-          freedBytes += Number(sizeById.get(id)) || 0;
-          try { deleteSessionFiles(PROFILE.dataRoot, id); }
-          catch (fileError) { log('[shared-pool] 删除重复副本文件失败 ' + String(id).slice(0, 8) + ': ' + fileError.message); }
-        }
-        removed = removeIds.length;
+        const removal = await removeSharedPoolDuplicates(plan, sizeById);
+        removed = removal.removed;
+        freedBytes = removal.freedBytes;
       } catch (error) {
         warning += (warning ? '；' : '') + '共享会话池合并重复副本失败: ' + error.message;
         log('[shared-pool] 合并重复副本失败: ' + error.message);
@@ -7976,12 +8012,52 @@ async function enableSharedSessionPool(options = {}) {
         at: Date.now(),
       },
     });
+    if (removed) log(`[shared-pool] 已合并重复会话 removed=${removed} kept=${plan.keep.length} branches=${plan.branches.length} conflicts=${plan.conflicts.length} freedBytes=${freedBytes}`);
     return { settings, alreadyEnabled: false, deduped: settings.deduped, migrated, backupDir: backup.dir, warning, conflicts: plan.conflicts.length };
   } finally {
     if (release) { try { release(); } catch (_) {} }
   }
 }
 
+// 升级到支持“未登记 lineage 的同源副本”合并后，已处于共享池模式的用户
+// 在下次启动时做一次受控清理；只合并工作区/标题/创建时间相同且会话内容
+// （忽略派生 artifact-index）完全一致的副本，删除前单独备份数据库。
+async function healSharedPoolDuplicatesOnce(reason = 'shared-pool-startup') {
+  if (PROFILE.kind !== 'workbuddy') return null;
+  const settings = readSharedSessionPool(DATA_DIR);
+  if (!settings.enabled || settings.dedupeRevision >= SHARED_POOL_DEDUPE_REVISION) return null;
+  const uid = String((currentAccount() || {}).uid || '').trim();
+  if (!uid) return null;
+  const lineages = readAutoCopyLineages(DATA_DIR);
+  const rows = await sqliteQuery('SELECT id, user_id, updated_at, deleted_at, title, custom_title, created_at, cwd FROM sessions WHERE deleted_at IS NULL;');
+  const { plan, sizeById } = await computeSharedPoolDedupePlan(uid, lineages, rows, '');
+  let removal = { removed: 0, freedBytes: 0 };
+  if (plan.remove.length) {
+    backupSharedPoolState({
+      appDataDir: DATA_DIR,
+      sessionDbPath: PROFILE.sessionDb,
+      metaPath: path.join(DATA_DIR, 'meta.json'),
+      dbFileName: sharedSessionPoolDbFileName(),
+      backupName: 'shared-pool-dedupe-backup',
+    });
+    removal = await removeSharedPoolDuplicates(plan, sizeById);
+  }
+  const next = { dedupeRevision: SHARED_POOL_DEDUPE_REVISION };
+  if (removal.removed) {
+    next.deduped = {
+      removed: removal.removed,
+      kept: plan.keep.length,
+      branches: plan.branches.length || 0,
+      conflicts: plan.conflicts.length,
+      freedBytes: removal.freedBytes,
+      at: Date.now(),
+    };
+  }
+  writeSharedSessionPool(DATA_DIR, next);
+  if (removal.removed) log(`[${reason}] 已合并重复会话 removed=${removal.removed} kept=${plan.keep.length} branches=${plan.branches.length} conflicts=${plan.conflicts.length}`);
+  else if (plan.conflicts.length) log(`[${reason}] 保留 ${plan.conflicts.length} 组内容不同的会话副本`);
+  return removal;
+}
 async function copySessionRecord(src, targetUid, options = {}) {
   if (accountSwitchInProgress && !options.auto) throw new Error('账号正在切换，请稍后同步');
   const sourceUid = String(options.sourceUid || src.user_id || '').trim();
@@ -17531,10 +17607,12 @@ startupKeyReady.then(() => {
   const uid = String(account.uid || '').trim();
   if (!uid) return;
   migrateSharedPoolOwnership(uid, 'shared-pool-startup')
-    .then((result) => {
+    .then(async (result) => {
       if (result && (result.sessions || result.spaces || result.events)) {
         log(`[shared-pool] 启动时已把会话归属对齐到当前账号 ${uid.slice(0, 8)}`);
       }
+      try { await healSharedPoolDuplicatesOnce('shared-pool-startup'); }
+      catch (error) { log('[shared-pool] 启动合并重复会话失败: ' + error.message); }
     })
     .catch((error) => log('[shared-pool] 启动归属对齐失败: ' + error.message));
 });

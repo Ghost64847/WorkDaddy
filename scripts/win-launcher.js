@@ -1612,6 +1612,7 @@ function stopNativeLifecycle() {
 }
 
 async function ensureDaemonNative(nodeBin) {
+  const options = arguments[1] || {};
   fs.mkdirSync(path.join(DATA_DIR, 'accounts'), { recursive: true });
   let status = await readStatus();
   if (status && nativeDaemonStatusMatches(status)) {
@@ -1662,6 +1663,11 @@ async function ensureDaemonNative(nodeBin) {
   }, () => watchdogSpawnError);
   showWindowsNotification(WBS_BRAND, '正在启动 WorkDaddy 后台服务，请稍候……');
   startWatchdog();
+  // 后台服务就绪通常要 4-6 秒；冷启动时让 WorkBuddy 与 daemon 并行启动，
+  // 两者互不依赖（daemon 的 CDP 循环会自行发现端口），显著缩短首屏等待。
+  if (typeof options.onWatchdogStarted === 'function') {
+    try { options.onWatchdogStarted(); } catch (_) {}
+  }
   status = await waitWithProgress();
   if (status) return true;
 
@@ -1818,29 +1824,42 @@ async function nativeStartupMain() {
 
   await configureCdpPort();
   await configureUiPort();
+  const initiallyCdp = await isWorkBuddyCdp();
   let wb = null;
-  if (!(await isWorkBuddyCdp())) {
+  if (!initiallyCdp) {
     wb = findWorkBuddyNative();
     if (!wb) {
       const error = new Error('未找到安装时选择的 WorkBuddy 客户端；请重新运行 WorkDaddy 安装程序修改路径');
       throw error;
     }
   }
-  await ensureDaemonNative(nodeBin);
+  let wbLaunchPromise = null;
+  const startWorkBuddyLaunch = () => {
+    if (!wb || wbLaunchPromise) return;
+    wbLaunchPromise = Promise.resolve().then(async () => {
+      if (await isWorkBuddyCdp()) return true;
+      if (nativeWorkBuddyRunning()) {
+        log('WorkBuddy 已运行但没有 CDP，按当前 profile 的唯一真实路径精确重启');
+        stopNativeWorkBuddy();
+        await sleep(1000);
+      }
+      return waitForWorkBuddyCdpNative(wb);
+    });
+    wbLaunchPromise.catch(() => {});
+  };
+  await ensureDaemonNative(nodeBin, { onWatchdogStarted: startWorkBuddyLaunch });
 
-  if (await isWorkBuddyCdp()) {
-    await injectNowOrPending();
-    log('WorkBuddy 已在 CDP 模式，组件注入已请求');
-    return 0;
+  if (initiallyCdp && !wb) {
+    if (await isWorkBuddyCdp()) {
+      await injectNowOrPending();
+      log('WorkBuddy 已在 CDP 模式，组件注入已请求');
+      return 0;
+    }
+    wb = findWorkBuddyNative();
+    if (!wb) throw new Error('未找到安装时选择的 WorkBuddy 客户端；请重新运行 WorkDaddy 安装程序修改路径');
   }
-
-  if (nativeWorkBuddyRunning()) {
-    log('WorkBuddy 已运行但没有 CDP，按当前 profile 的唯一真实路径精确重启');
-    stopNativeWorkBuddy();
-    await sleep(1000);
-  }
-
-  const ok = await waitForWorkBuddyCdpNative(wb);
+  if (!wbLaunchPromise) startWorkBuddyLaunch();
+  const ok = await wbLaunchPromise;
   if (!ok) return 3;
   await sleep(1200);
   await injectNowOrPending();

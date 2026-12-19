@@ -685,9 +685,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         DeepSeek-V4.1-Flash，输入区额度徽标按当前所选免费模型显示；
 //         修复免打扰「全部开」批量开关状态不一致与文字不可点，批量期间锁定并乐观同步，
 //         失败回滚后重新读取真实状态，确认弹窗支持 Esc 取消。
+// 1.12.5：优化 token 统计与用量详情扫描：按文件 mtime 跳过时间窗外文件、缓存已解析用量记录、
+//         预筛不含用量字段的行，并按 mtime/size 缓存统计缓存文件，避免打开面板或会话用量时
+//         同步扫描整份转录阻塞 daemon 事件循环，导致账号/会话/切号接口超时。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.12.4';
-const DAEMON_BUILD_ID = 'release-1.12.4-shared-pool-ai-quota';
+const DAEMON_VERSION = '1.12.5';
+const DAEMON_BUILD_ID = 'release-1.12.5-token-scan-perf';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

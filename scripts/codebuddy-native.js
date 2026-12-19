@@ -241,6 +241,48 @@ async function writeNativeSessionsV2(changes) {
     if (typeof this.broadcastV2 === 'function') this.broadcastV2(type, session, origin, Number(revision) || 0);
   };
   return this.enqueueV2Write(async () => {
+    if (!changes.length) return { changed: 0 };
+    // 共享会话池切号会把大量会话的归属从旧账号迁到新账号：只改 user_id 的批次
+    // 合并到一个事务里提交，避免每条会话各开一次事务（上百条会话时需要十几秒，
+    // 期间 CodeDaddy 面板的会话列表会一直停在加载中）。其它修改仍逐条走完整的
+    // 校验路径。
+    const ownershipKeys = ['title', 'customTitle', 'pinned', 'pinnedAt', 'archivedAt', 'deletedAt',
+      'status', 'type', 'displayCwd', 'isPlayground', 'updatedAt', 'cwd', 'workspaceKey',
+      'workspaceUri', 'workspaceAuthority', 'workspaceDisplayName', 'createdAt'];
+    const valueKey = value => JSON.stringify(value === undefined ? null : value);
+    const ownershipOnly = changes.every(change => {
+      const before = change && change.before;
+      const after = change && change.after;
+      if (!before || !after) return false;
+      const oldOwner = String(before.userId || '').trim();
+      const nextOwner = String(after.userId || '').trim();
+      if (!oldOwner || !nextOwner || oldOwner === nextOwner) return false;
+      return ownershipKeys.every(key => valueKey(before[key]) === valueKey(after[key]));
+    });
+    if (ownershipOnly) {
+      const moved = await catalog.withImmediateTransaction(async tx => {
+        const updatedList = [];
+        for (const change of changes) {
+          const before = change.before;
+          const nextOwner = String(change.after.userId || '').trim();
+          const current = await catalog.readOwned(tx, change.id, before.userId, true);
+          if (!current) throw new Error('未找到 CodeBuddy 会话');
+          if (before.revision != null && Number(current.revision) !== Number(before.revision)) throw new Error('会话已变化，请刷新后重试');
+          if (current.status === 'Working' || current.status === 'Planning') throw new Error('会话正在运行，请完成后重试');
+          const revision = await catalog.nextRevision(tx);
+          const result = await tx.run(
+            'UPDATE conversations SET user_id = ?, revision = ?, updated_by = ? WHERE id = ? AND user_id = ? AND revision = ?',
+            [nextOwner, revision, origin, change.id, before.userId, Number(current.revision)]
+          );
+          if (result.changes !== 1) throw new Error('会话已变化，请刷新后重试');
+          const row = await catalog.readOwned(tx, change.id, nextOwner, true);
+          if (row) updatedList.push(row);
+        }
+        return updatedList;
+      });
+      for (const row of moved) broadcast('upsert', row, row.revision);
+      return { changed: changes.length };
+    }
     for (const change of changes) {
       const before = change.before || null;
       const after = change.after || null;

@@ -1592,6 +1592,64 @@ function moveAutoCopySession(dataDir, fromUid, toUid, sessionId) {
   return true;
 }
 
+function adoptAutoCopySessions(dataDir, targetUid, sessionIds) {
+  const target = String(targetUid || '').trim();
+  if (!target) return 0;
+  const wanted = Array.isArray(sessionIds) ? new Set(sessionIds.map((id) => String(id || '').trim()).filter(Boolean)) : null;
+  const meta = readMeta(dataDir);
+  const previous = meta.autoCopy;
+  const config = ensureAutoCopyMeta(meta);
+  let changed = config !== previous;
+  let moved = 0;
+  for (const uid of Object.keys(config.sessionIndex || {})) {
+    if (uid === target) continue;
+    const index = config.sessionIndex[uid] || {};
+    for (const id of Object.keys(index)) {
+      if (wanted && !wanted.has(id)) continue;
+      const lineageId = index[id];
+      const lineage = config.sessions[lineageId];
+      if (!lineage) {
+        delete index[id];
+        changed = true;
+        continue;
+      }
+      delete index[id];
+      if (!config.sessionIndex[target]) config.sessionIndex[target] = {};
+      config.sessionIndex[target][id] = lineageId;
+      // 共享池下物理会话归当前账号：同 id 保留一个成员并把 uid 改成目标账号，
+      // 目标账号原先持有的同 id 成员先移除，避免重复成员。
+      const members = (Array.isArray(lineage.members) ? lineage.members : [])
+        .filter((member) => !(member && String(member.id || '') === id && String(member.uid || '') === target));
+      let found = false;
+      for (const member of members) {
+        if (member && String(member.id || '') === id) { member.uid = target; found = true; }
+      }
+      if (!found) members.push({ uid: target, id });
+      const seen = new Set();
+      lineage.members = members.filter((member) => {
+        if (!member) return false;
+        const key = String(member.uid || '') + '\u0000' + String(member.id || '');
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      // 目标账号现在直接持有原会话，不再需要「复制到目标」的映射。
+      if (config.copies) delete config.copies[autoCopyRuleKey(lineageId, target)];
+      moved++;
+      changed = true;
+    }
+    if (!Object.keys(index).length) {
+      delete config.sessionIndex[uid];
+      changed = true;
+    }
+  }
+  if (changed) {
+    config.duplicates = collectAutoCopyDuplicates(config);
+    writeMeta(dataDir, meta);
+  }
+  return moved;
+}
+
 function removeAutoCopySession(dataDir, uid, sessionId) {
   const meta = readMeta(dataDir);
   const config = ensureAutoCopyMeta(meta);
@@ -2380,6 +2438,71 @@ function backupCurrent(dataDir, log = () => {}) {
   return Object.assign(result || {}, { backedUp, ambiguous: !!current.ambiguous });
 }
 
+// 当前登录账号的官方实时登录态：刷新备份凭据前必须以它为准，避免拿旧 refresh
+// token 去刷新（官方客户端刚轮换过时会被服务端判定 revoked）。
+function readLiveAuthSnapshot(dataDir, uid) {
+  const wanted = String(uid || '').trim();
+  if (!wanted || !ACTIVE_PROFILE.capabilities.accounts || !AUTH_FILE) return null;
+  let resolution;
+  try { resolution = resolveCurrentAuth(); } catch (_) { return null; }
+  if (!resolution || !resolution.file || resolution.ambiguous) return null;
+  let text;
+  let stored;
+  let root;
+  try {
+    text = fs.readFileSync(resolution.file, 'utf8');
+    stored = JSON.parse(text);
+    root = wdCompatDecryptAuthJson(JSON.parse(text));
+  } catch (_) { return null; }
+  const record = authRecordFromJson(resolution.file, root, { strict: false });
+  if (!record || String(record.accountId || record.uid) !== wanted) return null;
+  return { file: resolution.file, text, stored, root };
+}
+
+// 把刷新后的当前账号凭据写回官方实际读取的登录文件及其 5.13 镜像。服务端轮换
+// refresh token 后如果只更新 WorkDaddy 备份，官方客户端仍持有旧 token，下一次
+// 刷新会失效并要求重新登录（issue #23）。官方文件在刷新期间被改写时放弃覆盖。
+function writeLiveAuthSnapshot(dataDir, uid, snapshot, root) {
+  const wanted = String(uid || '').trim();
+  if (!snapshot || !snapshot.file || !wanted || !root || typeof root !== 'object') {
+    return { written: false, error: 'no-live-auth' };
+  }
+  let currentText;
+  try { currentText = fs.readFileSync(snapshot.file, 'utf8'); }
+  catch (_) { return { written: false, error: 'live-auth-read-failed' }; }
+  if (currentText !== snapshot.text) return { written: false, changed: true };
+  const record = authRecordFromJson(null, root, { strict: false });
+  if (!record || String(record.accountId || record.uid) !== wanted) {
+    return { written: false, error: 'live-auth-account-invalid' };
+  }
+  let output;
+  try {
+    output = wdCompatContainsEncryptedFields(snapshot.stored)
+      ? wdCompatEncryptAuthJson(root, snapshot.stored)
+      : root;
+  } catch (_) { return { written: false, error: 'live-auth-encrypt-failed' }; }
+  const bytes = JSON.stringify(output, null, 2);
+  const targets = authStoragePaths(snapshot.file);
+  if (!targets.includes(snapshot.file)) targets.unshift(snapshot.file);
+  let written = 0;
+  let error = '';
+  for (const candidate of targets) {
+    try {
+      fs.mkdirSync(path.dirname(candidate), { recursive: true, mode: 0o700 });
+      const tmp = candidate + '.wbrefresh.tmp';
+      fs.writeFileSync(tmp, bytes, { mode: 0o600 });
+      fs.renameSync(tmp, candidate);
+      try { fs.chmodSync(candidate, 0o600); } catch (_) {}
+      try {
+        const now = new Date();
+        fs.utimesSync(candidate, now, new Date(now.getTime() + 1000));
+      } catch (_) {}
+      written += 1;
+    } catch (e) { error = (e && e.code) || 'write-failed'; }
+  }
+  return written ? { written: true, files: written } : { written: false, error };
+}
+
 function resolveAuthTarget(dataDir, uid, authJson) {
   if (!DYNAMIC_AUTH_DISCOVERY) return AUTH_FILE;
   const meta = readMeta(dataDir);
@@ -2832,6 +2955,7 @@ module.exports = {
   addAutoCopySessionMember,
   removeAutoCopySessionMember,
   moveAutoCopySession,
+  adoptAutoCopySessions,
   removeAutoCopySession,
   removeAutoCopyAccount,
   collectLineageMembersForDelete,
@@ -2855,6 +2979,8 @@ module.exports = {
   ensureAutoCopyDeletionSyncBaseline,
   clearAutoCopyDeletionExclusions,
   backupCurrent,
+  readLiveAuthSnapshot,
+  writeLiveAuthSnapshot,
   listAccounts,
   switchTo,
   authMirrorTargets,

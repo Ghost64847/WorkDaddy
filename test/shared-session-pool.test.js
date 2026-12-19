@@ -191,7 +191,9 @@ test('pool mode rejects copy/auto-copy routes and skips auto-copy jobs in the sw
     assert.match(daemonSource.slice(start, start + 380), /if \(\(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled\(\)\)\) return json\(res, 409/);
   }
   assert.match(daemonSource, /!\(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled\(\)\) && shouldStartAutoCopyJob/);
-  assert.match(daemonSource, /if \(\(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled\(\)\)\) \{\s*\n\s*try \{ switched\.sharedPoolMigration/);
+  assert.match(daemonSource, /ownershipMigration\.enqueue\(uid\)/);
+  assert.match(daemonSource, /sharedPoolMigration = await migrateSharedPoolOwnership\(uid, 'shared-pool-switch'\)/);
+  assert.match(daemonSource, /sharedPool: poolOn\s*\n\s*\? \{ enabled: true, migrated: acct\.sharedPoolMigration \|\| null, error: acct\.sharedPoolMigrationError \|\| '' \}/);
 });
 
 test('shared pool UI uses the sync mode select, confirms before enabling, and hides sync controls while active', () => {
@@ -263,37 +265,27 @@ test('one-time shared pool startup healing removes unlinked copies, backs up and
   assert.equal(second, null, 'revision marker must prevent repeat scans on every startup');
 });
 
-test('pool mode rejects manual switch requests and automated account switching', async () => {
+test('pool mode allows manual switch requests and automated account switching', () => {
   const routeStart = daemonSource.indexOf("  if (req.method === 'POST' && p === '/api/switch')");
   const routeEnd = daemonSource.indexOf('\n  return json(res, 404', routeStart);
   assert.ok(routeStart > 0 && routeEnd > routeStart);
-  let switches = 0;
-  const routeCtx = vm.createContext({
-    readBody: async req => req.body,
-    json: (_, status, body) => ({ status, body }),
-    sharedSessionPoolEnabled: () => true,
-    switchAccountForProfile: () => { switches++; return { uid: 'two' }; },
-  });
-  vm.runInContext('async function switchRoute(req, res) { const p = "/api/switch";\n' + daemonSource.slice(routeStart, routeEnd) + '\n}', routeCtx);
-  const rejected = await routeCtx.switchRoute({ method: 'POST', body: { uid: 'two', reload: true } }, {});
-  assert.equal(rejected.status, 409);
-  assert.match(rejected.body.error, /共享会话池已开启.*不能切换账号/);
-  assert.equal(switches, 0, 'pool mode must reject before replacing auth or reloading');
+  const route = daemonSource.slice(routeStart, routeEnd);
+  assert.doesNotMatch(route, /共享会话池已开启.*不能切换账号/);
+  assert.doesNotMatch(route, /sharedSessionPoolEnabled\(\)\) \{\s*\n\s*return json\(res, 409/);
+  assert.match(route, /sharedPool: poolOn/);
 
   const autoStart = daemonSource.indexOf('function automationSwitchAccount(');
   const autoEnd = daemonSource.indexOf('function automationNotificationNamespace(', autoStart);
   assert.ok(autoStart > 0 && autoEnd > autoStart);
-  let acquired = 0;
-  const autoCtx = vm.createContext({
-    automationAccountSwitchTail: Promise.resolve(),
-    sharedSessionPoolEnabled: () => true,
-    acquireAutomationAccountSwitch: async () => { acquired++; return () => {}; },
-    currentAccount: () => ({ uid: 'one' }),
-    log: () => {},
-  });
-  vm.runInContext(daemonSource.slice(autoStart, autoEnd), autoCtx);
-  await assert.rejects(autoCtx.automationSwitchAccount({ uid: 'two' }), /共享会话池已开启.*不能切换账号/);
-  assert.equal(acquired, 0, 'automation switching must fail before acquiring the switch lock');
+  const automation = daemonSource.slice(autoStart, autoEnd);
+  assert.doesNotMatch(automation, /不能切换账号/);
+  assert.match(automation, /const acct = await switchAccountForProfile\(uid\)/);
+
+  const creditStart = daemonSource.indexOf("if (req.method === 'POST' && p === '/api/credit-rotation')");
+  const creditEnd = daemonSource.indexOf('// ', daemonSource.indexOf('shouldSuggest: true', creditStart));
+  assert.ok(creditStart > 0);
+  const creditRoute = daemonSource.slice(creditStart, creditStart + 1200);
+  assert.doesNotMatch(creditRoute, /sharedSessionPoolEnabled/);
 });
 
 test('pool mode always lists sessions from all accounts while normal mode still filters by uid', async () => {
@@ -340,14 +332,18 @@ test('pool mode always lists sessions from all accounts while normal mode still 
   assert.deepEqual(Array.from(normal.queries[0]), ['one'], 'normal mode keeps filtering by the current account');
 });
 
-test('shared pool UI locks account switching and forces the all-accounts session filter', () => {
+test('shared pool UI allows account switching, forces the all-accounts session filter and offers ownership repair', () => {
   const accountsRenderStart = injectSource.indexOf('    function render(data)');
   const accountsRender = injectSource.slice(accountsRenderStart, injectSource.indexOf('    function updateAccountSummary(', accountsRenderStart));
-  assert.match(accountsRender, /var poolOn = !!\(state\.sharedPool && state\.sharedPool\.enabled\)/);
-  assert.match(accountsRender, /' disabled aria-disabled="true"'/);
-  assert.match(injectSource, /共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池/);
+  assert.doesNotMatch(accountsRender, /不能切换账号/);
+  assert.doesNotMatch(accountsRender, /disabled aria-disabled="true"/);
   assert.match(injectSource, /function syncAccountSwitchButtons\(\)/);
-  assert.match(daemonSource, /const sharedPool = typeof sharedSessionPoolPublicStatus === 'function' \? sharedSessionPoolPublicStatus\(\) : null/);
+  const syncStart = injectSource.indexOf('    function syncAccountSwitchButtons()');
+  const syncBody = injectSource.slice(syncStart, injectSource.indexOf('    // 账号 pane 初始化', syncStart));
+  assert.match(syncBody, /btn\.disabled = false;/);
+  assert.doesNotMatch(syncBody, /sharedPoolEnabledNow/);
+  assert.doesNotMatch(injectSource, /共享会话池已开启，所有账号共用同一份会话，不能切换账号/);
+  assert.match(daemonSource, /sharedPool: poolOn/);
 
   const filterStart = injectSource.indexOf('    function updateSessionAccountSelect()');
   const filterEnd = injectSource.indexOf('    // 加载账号下拉（当前账号', filterStart);
@@ -370,9 +366,48 @@ test('shared pool UI locks account switching and forces the all-accounts session
   assert.equal(select.disabled, false);
 
   const seamless = injectSource.slice(injectSource.indexOf('    function startSeamlessLogin('), injectSource.indexOf('    // ===== 主题系统'));
-  assert.match(seamless, /if \(sharedPoolEnabledNow\(\)\) \{[\s\S]*?已保存新账号「/);
-  assert.ok(seamless.indexOf('sharedPoolEnabledNow()') < seamless.indexOf('requestAccountSwitch({ uid: uid, reload: true })'));
+  assert.doesNotMatch(seamless, /不能切换账号/);
+  assert.ok(seamless.indexOf('requestAccountSwitch({ uid: uid, reload: true })') > 0);
   const rotation = injectSource.slice(injectSource.indexOf('    function showRotationNotice(candidate)'), injectSource.indexOf('    function formatRotationEta('));
-  assert.match(rotation, /if \(sharedPoolEnabledNow\(\) \|\| !candidate \|\| !candidate\.uid\) return;/);
-  assert.match(daemonSource, /shouldSuggest: false \}\);[\s\S]{0,80}accountBackupFile\(uid\)/);
+  assert.doesNotMatch(rotation, /sharedPoolEnabledNow/);
+  assert.match(rotation, /if \(!candidate \|\| !candidate\.uid\) return;/);
+  const rotationCheck = injectSource.slice(injectSource.indexOf('    function checkCreditRotationAfterSession()'), injectSource.indexOf('    function showRotationNotice(candidate)'));
+  assert.doesNotMatch(rotationCheck, /sharedPoolEnabledNow/);
+
+  // 归属错位时提供一键修复：空列表检测、修复按钮与 reclaim 调用都在面板内。
+  assert.match(injectSource, /function reclaimSharedPoolOwnership\(\)/);
+  assert.match(injectSource, /id="wbs-sess-reclaim"/);
+  assert.match(injectSource, /action: 'reclaim'/);
+  assert.match(injectSource, /ownership: null/);
+  assert.match(daemonSource, /async function sharedPoolOwnershipSummary\(\)/);
+  assert.match(daemonSource, /ownership = poolOn && sessions\.length === 0/);
+});
+
+test('adoptAutoCopySessions moves lineage index and members to the pool owner', (t) => {
+  const dir = tempDir(t);
+  lib.setAutoCopyRule(dir, { uid: 'one', kind: 'session', key: 'a', enabled: true });
+  lib.setAutoCopyMapping(dir, { lineageId: lib.getAutoCopySession(dir, 'one', 'a').lineageId, targetUid: 'two', targetId: 'b' });
+  assert.deepEqual(lib.getAutoCopyRules(dir, 'one').sessionIds, ['a']);
+  const moved = lib.adoptAutoCopySessions(dir, 'two', null);
+  assert.equal(moved, 1);
+  assert.deepEqual(lib.getAutoCopyRules(dir, 'one').sessionIds, []);
+  assert.deepEqual(lib.getAutoCopyRules(dir, 'two').sessionIds, ['a']);
+  const members = lib.getAutoCopySessionMemberRecords(dir, lib.getAutoCopySession(dir, 'two', 'a').lineageId);
+  assert.deepEqual(members.map((m) => [m.uid, m.id]), [['two', 'a']]);
+});
+
+test('sharedPoolOwnershipSummary reports mismatch only when the current account sees no sessions', async (t) => {
+  const h = gatewayHarness(t);
+  await h.db.run('CREATE TABLE sessions (id TEXT PRIMARY KEY, user_id TEXT, deleted_at INTEGER, is_background_automation INTEGER);');
+  await h.db.run("INSERT INTO sessions VALUES ('a','two',NULL,0),('b','two',NULL,0);");
+  const mismatch = await h.ctx.sharedPoolOwnershipSummary();
+  assert.equal(mismatch.available, true);
+  assert.equal(mismatch.total, 2);
+  assert.equal(mismatch.currentCount, 0);
+  assert.equal(mismatch.otherTotal, 2);
+  assert.equal(mismatch.mismatch, true);
+  await h.db.run("INSERT INTO sessions VALUES ('c','one',NULL,0);");
+  const healthy = await h.ctx.sharedPoolOwnershipSummary();
+  assert.equal(healthy.currentCount, 1);
+  assert.equal(healthy.mismatch, false);
 });

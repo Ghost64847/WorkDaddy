@@ -97,6 +97,8 @@ const {
   readAuthFile,
   parseAuthJson,
   backupCurrent,
+  readLiveAuthSnapshot,
+  writeLiveAuthSnapshot,
   listAccounts,
   migrateAccountIdentities,
   knownAccountIdentities,
@@ -131,6 +133,7 @@ const {
   addAutoCopySessionMember,
   removeAutoCopySessionMember,
   moveAutoCopySession,
+  adoptAutoCopySessions,
   removeAutoCopySession,
   removeAutoCopyAccount,
   collectLineageMembersForDelete,
@@ -218,6 +221,7 @@ const { writeSessionTransfer, readSessionTransfer, receiveSessionUpload, createS
 const { forkedTitle, planForkAtMessage } = require('./session-fork.js');
 const { pipeline: transferPipeline } = require('node:stream/promises');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
+const { pollRendererAccount, createOwnershipMigration } = require('./ownership-migration.js');
 const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
 const {
   CAPABILITIES: AUTOMATION_CAPABILITIES,
@@ -688,9 +692,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.12.5：优化 token 统计与用量详情扫描：按文件 mtime 跳过时间窗外文件、缓存已解析用量记录、
 //         预筛不含用量字段的行，并按 mtime/size 缓存统计缓存文件，避免打开面板或会话用量时
 //         同步扫描整份转录阻塞 daemon 事件循环，导致账号/会话/切号接口超时。
+// 1.13.0：共享会话池重新支持切换账号：切号后归属迁移改为等待 renderer 确认新账号再执行，
+//         失败/未确认按递增间隔后台重试并落盘待迁移状态（重启可恢复）；CodeDaddy 切号同样
+//         迁移共享池归属；会话页空列表时检测归属错位并提供「切回当前账号」一键修复；
+//         账号页、自动化切号与积分轮换建议恢复可切号。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.12.5';
-const DAEMON_BUILD_ID = 'release-1.12.5-token-scan-perf';
+const DAEMON_VERSION = '1.13.0';
+const DAEMON_BUILD_ID = 'release-1.13.0-shared-pool-switch';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -2871,7 +2879,108 @@ function syncCodeBuddyAuth() {
   nativeAuthSyncTail = work;
   return work;
 }
-async function switchAccountForProfile(uid) {
+// renderer 当前登录账号（共享池切号后用于确认新账号已在渲染进程生效）。
+async function readRendererAccountUid() {
+  const result = await cdpSend('Runtime.evaluate', {
+    expression: `(async function () {
+      try {
+        var account = globalThis.wb && globalThis.wb.account;
+        var profile = account && typeof account.profile === 'function' ? await account.profile() : null;
+        if (!profile || typeof profile !== 'object') return null;
+        return { uid: String(profile.uid || ''), type: profile.type, enterpriseId: profile.enterpriseId };
+      } catch (_) { return null; }
+    })()`,
+    awaitPromise: true, returnByValue: true,
+  });
+  const profile = result && result.result ? result.result.value : null;
+  if (!profile || typeof profile !== 'object') return '';
+  return accountIdentity(profile);
+}
+
+// 切号后的共享池归属迁移：先确认 renderer 账号，超时/失败进入后台重试队列；
+// 待迁移状态落盘，daemon 重启后继续处理。
+const OWNERSHIP_MIGRATION_FILE = path.join(DATA_DIR, 'ownership-migration.json');
+const ownershipMigration = createOwnershipMigration({
+  confirm: (uid) => pollRendererAccount({
+    expectedUid: uid,
+    read: readRendererAccountUid,
+    isConnected: () => !!cdp.connected,
+    sleep,
+  }),
+  migrate: async (uid) => {
+    if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return null;
+    const migrated = await migrateSharedPoolOwnership(uid, 'shared-pool-switch');
+    migrateAutomationOwnership(uid);
+    if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-switch').catch(() => {});
+    return migrated;
+  },
+  log,
+  onChange: (state) => {
+    try {
+      if (state) replaceFileWithRetry(OWNERSHIP_MIGRATION_FILE, JSON.stringify(state), 0o600);
+      else { try { fs.unlinkSync(OWNERSHIP_MIGRATION_FILE); } catch (_) {} }
+    } catch (error) {
+      log('[shared-pool-switch] 归属迁移状态写入失败: ' + (error && error.message ? error.message : error));
+    }
+  },
+});
+
+// 共享池下任务只有归属、没有副本：切号后整体移到新账号，保留 id、状态与历史。
+function migrateAutomationOwnership(targetUid) {
+  if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return null;
+  const moved = typeof moveAutomationsToAccount === 'function' ? moveAutomationsToAccount(DATA_DIR, targetUid) : null;
+  if (moved && moved.moved) log(`[shared-pool-switch] 定时任务归属迁移 -> ${String(targetUid).slice(0, 8)} tasks=${moved.moved}`);
+  return moved;
+}
+
+// CodeDaddy 切号后共享池归属迁移放后台串行执行，不阻塞切换响应和面板刷新；
+// 原生登录态已由官方服务确认，迁移期间会话查询走非阻塞读取。
+let codeBuddyPoolOwnershipTail = Promise.resolve();
+function queueCodeBuddyPoolOwnershipMigration(targetUid) {
+  const target = String(targetUid || '').trim();
+  if (!target) return Promise.resolve();
+  const run = codeBuddyPoolOwnershipTail.catch(() => {}).then(async () => {
+    if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return;
+    const current = String((currentAccount() || {}).uid || '').trim();
+    if (current && current !== target) return;
+    try {
+      const migrated = await migrateSharedPoolOwnership(target, 'shared-pool-switch');
+      if (migrated && (migrated.sessions || migrated.spaces || migrated.events)) {
+        log(`[shared-pool-switch] 会话归属后台迁移完成 uid=${target.slice(0, 8)}`);
+      }
+    } catch (error) {
+      log('[shared-pool-switch] 会话归属迁移失败: ' + (error && error.message ? error.message : error));
+    }
+    try { migrateAutomationOwnership(target); }
+    catch (error) { log('[shared-pool-switch] 定时任务归属迁移失败: ' + (error && error.message ? error.message : error)); }
+    if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(target, 'shared-pool-switch').catch(() => {});
+  });
+  codeBuddyPoolOwnershipTail = run.catch(() => {});
+  return run;
+}
+
+// daemon 重启后恢复上次未完成的归属迁移；文件损坏时删除并忽略。
+function restorePendingOwnershipMigration() {
+  try {
+    if (!fs.existsSync(OWNERSHIP_MIGRATION_FILE)) return;
+    const saved = JSON.parse(fs.readFileSync(OWNERSHIP_MIGRATION_FILE, 'utf8'));
+    const items = Array.isArray(saved && saved.pending) ? saved.pending : (saved && saved.uid ? [saved] : []);
+    let queued = 0;
+    for (const item of items) {
+      const uid = String(item && item.uid || '').trim();
+      if (!uid) continue;
+      log('[shared-pool-switch] 恢复未完成归属迁移 uid=' + uid.slice(0, 8));
+      ownershipMigration.enqueue(uid);
+      queued++;
+    }
+    if (!queued) { try { fs.unlinkSync(OWNERSHIP_MIGRATION_FILE); } catch (_) {} }
+  } catch (error) {
+    log('[shared-pool-switch] 归属迁移状态文件无效，已忽略: ' + (error && error.message ? error.message : error));
+    try { fs.unlinkSync(OWNERSHIP_MIGRATION_FILE); } catch (_) {}
+  }
+}
+
+async function switchAccountForProfile(uid, options = {}) {
   await captureSessionPins();
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
@@ -2881,20 +2990,29 @@ async function switchAccountForProfile(uid) {
     let switched;
     try { switched = await switchTo(DATA_DIR, uid, log); }
     catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
-    if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) {
-      try { switched.sharedPoolMigration = await migrateSharedPoolOwnership(uid, 'shared-pool-switch'); }
-      catch (error) {
-        switched.sharedPoolMigrationError = error.message;
-        log('[shared-pool-switch] 会话归属迁移失败: ' + error.message);
-      }
-      try {
-        const moved = typeof moveAutomationsToAccount === 'function' ? moveAutomationsToAccount(DATA_DIR, uid) : null;
-        if (moved && moved.moved) log(`[shared-pool-switch] 定时任务归属迁移 -> ${String(uid).slice(0, 8)} tasks=${moved.moved}`);
-      } catch (error) {
-        log('[shared-pool-switch] 定时任务归属迁移失败: ' + error.message);
+    // 先完成登录态切换，再把会话归属迁到新账号。迁移失败不影响登录，
+    // 但会把错误回传给面板，避免用户以为会话已经跟随。
+    let sharedPoolMigration = null;
+    let sharedPoolMigrationError = '';
+    if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) && !options.skipSessionMigration) {
+      if (!cdp.connected) {
+        // 没有 CDP 时无法确认 renderer 账号：保持原行为，凭据写入后直接迁移。
+        try {
+          sharedPoolMigration = await migrateSharedPoolOwnership(uid, 'shared-pool-switch');
+        } catch (error) {
+          sharedPoolMigrationError = error.message;
+          log('[shared-pool-switch] 会话归属迁移失败: ' + error.message);
+        }
+        try { migrateAutomationOwnership(uid); }
+        catch (error) { log('[shared-pool-switch] 定时任务归属迁移失败: ' + error.message); }
+        if (sharedPoolMigration && typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-switch').catch(() => {});
+      } else {
+        // renderer 账号可能还停留在旧账号：确认 uid 后再迁移。切号接口先返回成功，
+        // 5 秒未确认由后台重试队列补迁移，不阻塞用户。
+        ownershipMigration.enqueue(uid);
       }
     }
-    return switched;
+    return Object.assign(switched, { sharedPoolMigration, sharedPoolMigrationError });
   }
   await syncCodeBuddyAuth();
   if (fs.existsSync(AUTH_FILE)) backupCurrent(DATA_DIR, log);
@@ -2911,7 +3029,19 @@ async function switchAccountForProfile(uid) {
   const current = await syncCodeBuddyAuth();
   if (!current || accountIdentity(current.account) !== String(uid)) throw new Error('CodeBuddy 账号复核失败');
   backupCurrent(DATA_DIR, log);
-  return {uid:String(uid),nickname:wdCompatText(current.account.nickname),nativeSwitched:true};
+  // 登录态已切换，共享池会话归属迁移在后台执行，不阻塞切换响应与页面刷新。
+  const sharedPoolMigration = null;
+  const sharedPoolMigrationError = '';
+  if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) && !options.skipSessionMigration) {
+    queueCodeBuddyPoolOwnershipMigration(uid);
+  }
+  return {
+    uid: String(uid),
+    nickname: wdCompatText(current.account.nickname),
+    nativeSwitched: true,
+    sharedPoolMigration,
+    sharedPoolMigrationError,
+  };
 }
 
 function scheduleBackup(reason) {
@@ -5144,9 +5274,6 @@ function automationSwitchAccount(account, options = {}) {
   const run = automationAccountSwitchTail.then(async () => {
     const uid = String(target.uid || '').trim();
     if (!uid) throw new Error('账号切换缺少 uid');
-    if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
-      throw new Error('共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池');
-    }
     const releaseAccountSwitch = await acquireAutomationAccountSwitch(options);
     let releaseRendererReload = null;
     try {
@@ -6061,6 +6188,45 @@ function persistRefreshedAccount(uid, file, root, stored, sourceSignature, sourc
   return { root, refreshed: true, persisted: true };
 }
 
+function isCurrentAccountUid(uid) {
+  try {
+    const current = typeof currentAccount === 'function' ? currentAccount() : null;
+    if (!current) return false;
+    const target = String(uid || '').trim();
+    if (!target) return false;
+    return String(current.uid || '').trim() === target || accountIdentity(current) === target;
+  } catch (_) { return false; }
+}
+
+// 当前账号刷新成功（refresh token 可能已被服务端轮换）后，把同一份新凭据同步给
+// 官方客户端正在使用的登录态：WorkBuddy 写回官方登录文件及其 5.13 镜像，
+// CodeDaddy 写回原生会话存储。否则官方客户端仍用旧 refresh token，下一次刷新会
+// 被判 revoked 并要求重新登录（issue #23）。
+async function syncRefreshedLiveAuth(uid, root, liveSnapshot) {
+  if (!isCurrentAccountUid(uid)) return { liveUpdated: false, liveSkipped: true };
+  if (typeof codeBuddyNative !== 'undefined' && codeBuddyNative) {
+    try {
+      await codeBuddyNative.replace(root);
+      try { await syncCodeBuddyAuth(); } catch (_) {}
+      return { liveUpdated: true };
+    } catch (error) {
+      log(`[token-refresh] 账号 ${uid} 原生登录态同步失败: ${redactLogText(error && error.message || error, 200)}`);
+      return { liveUpdated: false, liveError: 'native-auth-update-failed' };
+    }
+  }
+  if (typeof writeLiveAuthSnapshot !== 'function') return { liveUpdated: false, liveError: 'live-auth-helper-unavailable' };
+  const snapshot = liveSnapshot || (typeof readLiveAuthSnapshot === 'function' ? readLiveAuthSnapshot(DATA_DIR, uid) : null);
+  const result = writeLiveAuthSnapshot(DATA_DIR, uid, snapshot, root);
+  if (!result || result.written !== true) {
+    const reason = (result && (result.changed ? '官方已更新登录文件' : result.error)) || '未知原因';
+    log(`[token-refresh] 账号 ${uid} 登录文件同步跳过: ${reason}`);
+    return result && result.changed
+      ? { liveUpdated: false, liveSkipped: true }
+      : { liveUpdated: false, liveError: 'live-auth-update-failed' };
+  }
+  return { liveUpdated: true, liveFiles: result.files || 0 };
+}
+
 async function performAccountTokenRefresh(uid, options) {
   let file;
   let root;
@@ -6068,7 +6234,10 @@ async function performAccountTokenRefresh(uid, options) {
   let sourceText;
   let encryptedAtRest = false;
   let sourceSignature = '';
+  let isCurrent = false;
+  let liveSnapshot = null;
   try {
+    isCurrent = isCurrentAccountUid(uid);
     file = accountBackupFile(uid);
     const stat = fs.statSync(file);
     sourceSignature = `${stat.mtimeMs}:${stat.size}`;
@@ -6081,10 +6250,38 @@ async function performAccountTokenRefresh(uid, options) {
       : wdCompatDecryptAuthJson(JSON.parse(sourceText)); // 保留原信封作为写入模板。
     if (cached && cached.signature !== sourceSignature) backupAuthRuntimeCache.delete(uid);
     if (cached && cached.signature === sourceSignature && cached.pendingPersistence) {
-      return persistRefreshedAccount(uid, file, root, stored, sourceSignature, sourceText);
+      const persisted = persistRefreshedAccount(uid, file, root, stored, sourceSignature, sourceText);
+      if (persisted.persisted && isCurrent) return Object.assign(persisted, await syncRefreshedLiveAuth(uid, root, null));
+      return persisted;
     }
   } catch (_) {
     return { root: null, error: 'read-account-failed' };
+  }
+  if (isCurrent) {
+    if (typeof codeBuddyNative !== 'undefined' && codeBuddyNative) {
+      // 官方原生会话是当前账号的权威来源：先同步备份，避免用过期 refresh token 刷新。
+      try {
+        await syncCodeBuddyAuth();
+        if (typeof backupCurrent === 'function') backupCurrent(DATA_DIR, log);
+        const stat = fs.statSync(file);
+        sourceSignature = `${stat.mtimeMs}:${stat.size}`;
+        sourceText = fs.readFileSync(file, 'utf8');
+        stored = JSON.parse(sourceText);
+        encryptedAtRest = wdCompatContainsEncryptedFields(stored);
+        root = wdCompatDecryptAuthJson(JSON.parse(sourceText));
+      } catch (_) {
+        return { root, error: 'read-account-failed' };
+      }
+    } else if (typeof readLiveAuthSnapshot === 'function') {
+      // 官方客户端可能已经自行轮换 token：以实时登录文件为准。
+      const live = readLiveAuthSnapshot(DATA_DIR, uid);
+      if (live && live.root && live.root.auth && typeof live.root.auth === 'object') {
+        liveSnapshot = live;
+        root = live.root;
+        stored = live.stored;
+        encryptedAtRest = wdCompatContainsEncryptedFields(stored);
+      }
+    }
   }
   const auth = root && root.auth && typeof root.auth === 'object' ? root.auth : null;
   if (!auth) return { root, skipped: true, reason: 'no-auth' };
@@ -6096,8 +6293,14 @@ async function performAccountTokenRefresh(uid, options) {
   const lastRefreshDay = lastRefreshTime === null ? null : todayStr(new Date(lastRefreshTime));
   const dailyDue = options.dailyKeepalive === true &&
     (lastRefreshDay === null || lastRefreshDay !== todayStr(new Date(now)));
-  if (options.dailyKeepalive === true && !dailyDue) return { root, skipped: true };
-  if (options.force !== true && !dailyDue && !shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
+  if (isCurrent) {
+    // 当前账号的官方客户端会自行刷新；只有访问令牌临近过期/过期时才代为刷新，
+    // 避免每天打开面板就轮换正在使用的 refresh token。
+    if (!shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
+  } else {
+    if (options.dailyKeepalive === true && !dailyDue) return { root, skipped: true };
+    if (options.force !== true && !dailyDue && !shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
+  }
 
   if (encryptedAtRest) {
     try {
@@ -6116,7 +6319,10 @@ async function performAccountTokenRefresh(uid, options) {
   }
   const nextRoot = Object.assign({}, root, { auth: result.auth });
   backupAuthRuntimeCache.set(uid, { signature: sourceSignature, root: nextRoot, pendingPersistence: true });
-  return persistRefreshedAccount(uid, file, nextRoot, stored, sourceSignature, sourceText);
+  const persistedResult = persistRefreshedAccount(uid, file, nextRoot, stored, sourceSignature, sourceText);
+  if (!persistedResult.persisted) return persistedResult;
+  if (isCurrent) return Object.assign(persistedResult, await syncRefreshedLiveAuth(uid, nextRoot, liveSnapshot));
+  return persistedResult;
 }
 
 /**
@@ -6518,8 +6724,8 @@ function sessionDatabaseParams(sql, params) {
   return mapped;
 }
 
-function sqliteRun(sql, params = []) {
-  return (CODEBUDDY_SESSIONS || SESSION_DB).run(sql, sessionDatabaseParams(sql, params));
+function sqliteRun(sql, params = [], options = {}) {
+  return (CODEBUDDY_SESSIONS || SESSION_DB).run(sql, sessionDatabaseParams(sql, params), options);
 }
 function sqlParamAt(textSql, params, questionIndex) {
   return params[parameterCount(textSql.slice(0, questionIndex + 1)) - 1];
@@ -7150,6 +7356,16 @@ async function importSessionArchives(payload, targetUid, staged = false) {
     }
   }
   if (!imported.length) throw new Error(errors[0] || '没有可导入的会话');
+  // WorkBuddy 的会话列表由 renderer 的官方 SDK 缓存，直接写 SQLite 不会触发它的
+  // 列表更新事件；只有导入到当前登录账号时才需要让官方侧栏立即刷新，导入到其他
+  // 账号的会话等切号重载后自然可见。ensureList 只刷新集合，不重载页面。
+  const importedCurrent = !!currentUid && imported.some((item) => String(item.uid || '') === currentUid);
+  if (importedCurrent && typeof refreshWorkBuddySessionList === 'function') {
+    await refreshWorkBuddySessionList(currentUid, 'sessions-import').catch(() => {});
+  }
+  if (importedCurrent && codeBuddyFiles && typeof reloadIdeWorkbenchWindows === 'function') {
+    reloadIdeWorkbenchWindows('sessions-import');
+  }
   return { imported, failed: errors.length, errors: summarizeSessionImportErrors(errors) };
 }
 
@@ -7735,6 +7951,48 @@ function sharedSessionPoolPublicStatus() {
     backup,
   };
 }
+async function sharedPoolOwnershipSummary() {
+  const account = currentAccount() || {};
+  const currentUid = String(account.uid || '').trim();
+  try {
+    const rows = await sqliteQuery(
+      "SELECT user_id, COUNT(*) AS count FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 GROUP BY user_id;",
+      []
+    );
+    const owners = rows
+      .map((row) => ({ uid: String(row.user_id || '').trim(), count: Number(row.count) || 0 }))
+      .filter((owner) => owner.uid)
+      .sort((left, right) => right.count - left.count);
+    const total = owners.reduce((sum, owner) => sum + owner.count, 0);
+    const currentCount = owners
+      .filter((owner) => owner.uid === currentUid)
+      .reduce((sum, owner) => sum + owner.count, 0);
+    const otherOwners = owners.filter((owner) => owner.uid !== currentUid);
+    const otherTotal = otherOwners.reduce((sum, owner) => sum + owner.count, 0);
+    return {
+      available: true,
+      currentUid,
+      total,
+      currentCount,
+      otherTotal,
+      otherOwners,
+      // 仅在「当前账号完全看不到会话、但其他账号有会话」时提示修复，
+      // 避免把共享池正常的多账号历史数据误判为异常。
+      mismatch: total > 0 && currentCount === 0,
+    };
+  } catch (error) {
+    return {
+      available: false,
+      currentUid,
+      total: 0,
+      currentCount: 0,
+      otherTotal: 0,
+      otherOwners: [],
+      mismatch: false,
+      reason: error.message,
+    };
+  }
+}
 function restoreSharedPoolBackupFiles() {
   const settings = readSharedSessionPool(DATA_DIR);
   const info = readSharedPoolBackupInfo(DATA_DIR, sharedSessionPoolDbFileName());
@@ -7825,6 +8083,9 @@ async function migrateSharedPoolOwnershipExclusive(targetUid, reason = 'shared-p
   if (moved.sessions || moved.spaces || moved.events) {
     log(`[${reason}] 会话归属迁移 -> ${String(targetUid).slice(0, 8)} sessions=${moved.sessions || 0} spaces=${moved.spaces || 0} events=${moved.events || 0}`);
   }
+  try {
+    if (typeof adoptAutoCopySessions === 'function') adoptAutoCopySessions(DATA_DIR, target, null);
+  } catch (error) { log(`[${reason}] 同步 lineage 归属失败: ${error.message}`); }
   let spaceDedupe = null;
   try { spaceDedupe = await dedupeSharedPoolSpaces(reason + '-spaces'); } catch (error) { log(`[${reason}] 合并重复工作区失败: ${error.message}`); }
   return { sessions: moved.sessions || 0, spaces: moved.spaces || 0, events: moved.events || 0, spaceDedupe };
@@ -7901,6 +8162,21 @@ async function dedupeSharedPoolSpaces(reason = 'shared-pool-spaces') {
 
 async function migrateCodeBuddyPoolOwnership(targetUid, reason = 'shared-pool') {
   if (PROFILE.kind !== 'codebuddy') return { sessions: 0, spaces: 0, events: 0 };
+  const target = assertSessionAccountIdentity(targetUid);
+  const retryDelays = [1500, 4000, 8000, 13000];
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await migrateCodeBuddyPoolOwnershipOnce(target, reason);
+    } catch (error) {
+      const message = String(error && error.message || error);
+      const indexLocked = !!(error && error.code === 'CODEBUDDY_INDEX_LOCKED') || /工作区会话索引正在更新/.test(message);
+      if (!indexLocked || attempt >= retryDelays.length) throw error;
+      log(`[${reason}] CodeDaddy 会话索引被占用，${retryDelays[attempt]}ms 后重试归属迁移`);
+      await sleep(retryDelays[attempt]);
+    }
+  }
+}
+async function migrateCodeBuddyPoolOwnershipOnce(target, reason = 'shared-pool') {
   let rows;
   try { rows = await sqliteQuery('SELECT id, user_id FROM sessions WHERE deleted_at IS NULL;'); }
   catch (error) {
@@ -7910,15 +8186,29 @@ async function migrateCodeBuddyPoolOwnership(targetUid, reason = 'shared-pool') 
     }
     throw error;
   }
+  const ids = rows
+    .filter((row) => {
+      const id = String(row.id || '').trim();
+      const uid = String(row.user_id || '').trim();
+      return id && uid && uid !== String(target);
+    })
+    .map((row) => String(row.id));
   let moved = 0;
-  for (const row of rows) {
-    const id = String(row.id || '').trim();
-    const uid = String(row.user_id || '').trim();
-    if (!id || !uid || uid === String(targetUid)) continue;
-    await sqliteRun('UPDATE sessions SET user_id = ? WHERE id = ?;', [assertSessionAccountIdentity(targetUid), id]);
-    moved++;
+  // 分批 UPDATE：写入走后台队列，不阻塞面板的只读会话查询；原生端只改 user_id
+  // 的批次合并为单个事务。中途失败时已提交的批次保留、后续切号可补迁。
+  for (let offset = 0; offset < ids.length; offset += 40) {
+    const chunk = ids.slice(offset, offset + 40);
+    await sqliteRun(
+      'UPDATE sessions SET user_id = ? WHERE id IN (' + sqlPlaceholders(chunk) + ');',
+      [target, ...chunk],
+      { background: true }
+    );
+    moved += chunk.length;
   }
-  if (moved) log(`[${reason}] 共享会话池归属迁移 CodeDaddy -> ${String(targetUid).slice(0, 8)} sessions=${moved}`);
+  try {
+    if (typeof adoptAutoCopySessions === 'function') adoptAutoCopySessions(DATA_DIR, target, null);
+  } catch (error) { log(`[${reason}] 同步 lineage 归属失败: ${error.message}`); }
+  if (moved) log(`[${reason}] 共享会话池归属迁移 CodeDaddy -> ${String(target).slice(0, 8)} sessions=${moved}`);
   return { sessions: moved, spaces: 0, events: 0 };
 }
 
@@ -8381,19 +8671,18 @@ async function copySessionRecord(src, targetUid, options = {}) {
   }
 }
 
-// ── 官方客户端删除的会话：删除要像新增一样跨账号生效 ──────────────────────
+// ── 官方客户端删除的会话：只记录排除，不物理删除其它账号的同源副本 ──────────
 // 用户在官方侧边栏删除会话时，WorkBuddy 只写 sessions.deleted_at，既不会经过
 // WorkDaddy 的删除接口，也不会清理自动同步元数据。开着「切换账号自动同步所有
-// 会话」就代表新增与删除都该同步，所以这里在生成复制计划前核对一次：
-//   1) 官方已软删除且存在同源关系 → 按 lineage 把其它账号的活副本一起真实删除，
-//      并给 lineage 里每个账号登记「已删除」排除，防止本次或下一次全量同步把它
-//      复制回来；
+// 会话」时，这里在生成复制计划前核对一次：
+//   1) 官方已软删除且存在同源关系 → 只给触发删除的账号登记「已删除」排除，防止
+//      同步把已删会话再复制回该账号；其它账号的活副本与消息文件保持原样（issue #22：
+//      早期版本会按 lineage 物理删除其它账号副本，切号后会话彻底消失且切回也找不回）；
 //   2) 某个已排除的副本重新变成未删除（官方撤销删除 / 面板恢复）→ 按 lineage
 //      解除排除，让它重新参与同步。
-// 只处理已有同源关系（lineage）的会话：独立会话删除后本来就不会被复制回来，
-// 不存在需要级联的副本。触发删除的那一行（官方自己软删的）保留不动，官方侧的
-// 回收/撤销仍然可用。
-async function deleteLiveSessionCopiesForReconcile(rows) {
+// 只处理已有同源关系（lineage）的会话：独立会话删除后本来就不会被复制回来。
+// 触发删除的那一行（官方自己软删的）保留不动，官方侧的回收/撤销仍然可用。
+async function excludeOfficialSessionDeletions(rows) {
   const logLine = (message) => { if (typeof log === 'function') log(message); };
   const candidates = [];
   for (const row of rows) {
@@ -8408,63 +8697,29 @@ async function deleteLiveSessionCopiesForReconcile(rows) {
     candidates.push({ id, user_id: uid });
   }
   if (!candidates.length) return 0;
-  const ids = candidates.map((row) => row.id);
-  if (codeBuddyFiles) {
-    try { await assertSessionSyncIdle(ids); }
-    catch (error) {
-      logLine('[sessions-delete-sync] 会话同步进行中，跳过删除: ' + error.message);
-      return 0;
-    }
-  }
-  const failed = new Set();
-  let filesRemoved = 0;
-  if (!codeBuddyFiles) {
-    for (const id of ids) {
-      try { filesRemoved += deleteSessionFiles(PROFILE.dataRoot, id); }
-      catch (error) {
-        failed.add(id);
-        logLine('[sessions-delete-sync] 删除文件 ' + id + ' 失败: ' + error.message);
-      }
-    }
-  }
-  const removedRows = candidates.filter((row) => !failed.has(row.id));
-  const removedIds = removedRows.map((row) => row.id);
-  if (!removedIds.length) return 0;
   try {
-    recordSessionDeletion(DATA_DIR, removedRows, { preserveMembers: true, excludeLineageMembers: true });
+    recordSessionDeletion(DATA_DIR, candidates, { preserveMembers: true });
   } catch (error) {
-    // 排除没写上时仍继续删除：宁可下次同步可能复制回来，也不能保留已删副本。
     logLine('[sessions-delete-sync] 写入删除排除失败: ' + error.message);
-  }
-  const removeRecords = () => sqliteRun(
-    'DELETE FROM sessions WHERE id IN (' + sqlPlaceholders(removedIds) + ');',
-    removedIds
-  );
-  try {
-    if (codeBuddyFiles) await codeBuddyFiles.deleteSessions(removedIds, removeRecords);
-    else await removeRecords();
-  } catch (error) {
-    logLine('[sessions-delete-sync] 删除数据库记录失败: ' + error.message);
     return 0;
   }
-  try { if (typeof unarchiveSessionIds === 'function') unarchiveSessionIds(removedIds); } catch (_) {}
-  logLine(`[sessions-delete-sync] 已级联删除 ${removedIds.length} 个同源活副本（${filesRemoved} 项文件）`);
-  return removedIds.length;
+  logLine(`[sessions-delete-sync] 已登记删除排除，保留其它账号同源副本 ${candidates.length} 条`);
+  return candidates.length;
 }
 
 async function reconcileOfficialSessionDeletions() {
-  if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) return { deleted: 0, cleared: 0 };
+  if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) return { deleted: 0, cleared: 0, excluded: 0 };
   // 精简测试上下文或旧装配可能缺少数据库/文件辅助：无法安全核对时直接跳过。
-  if (typeof sqliteQuery !== 'function' || typeof sqliteRun !== 'function' || typeof deleteSessionFiles !== 'function' ||
+  if (typeof sqliteQuery !== 'function' || typeof sqliteRun !== 'function' ||
       typeof assertSessionAccountIdentity !== 'function' || typeof recordSessionDeletion !== 'function' ||
       typeof clearAutoCopyDeletionExclusions !== 'function' || typeof readAutoCopyConfig !== 'function' ||
       typeof isValidSessionId !== 'function') {
-    return { deleted: 0, cleared: 0 };
+    return { deleted: 0, cleared: 0, excluded: 0 };
   }
   let config;
-  try { config = readAutoCopyConfig(DATA_DIR); } catch (_) { return { deleted: 0, cleared: 0 }; }
+  try { config = readAutoCopyConfig(DATA_DIR); } catch (_) { return { deleted: 0, cleared: 0, excluded: 0 }; }
   const lineages = config.sessions || {};
-  if (!Object.keys(lineages).length) return { deleted: 0, cleared: 0 };
+  if (!Object.keys(lineages).length) return { deleted: 0, cleared: 0, excluded: 0 };
   const logLine = (message) => { if (typeof log === 'function') log(message); };
   // 旧版本留下的软删副本（例如升级前用户手动删掉的重复会话）不能触发跨账号级联：
   // 只把基线之后新出现的官方软删当成一次新的删除事件。
@@ -8517,6 +8772,7 @@ async function reconcileOfficialSessionDeletions() {
   }
   let deleted = 0;
   let cleared = 0;
+  let excluded = 0;
   try {
     // 按 (deleted_at, id) 游标分页取空，而不是固定 LIMIT 5000：老库超过 5000 条
     // 软删记录后，排在前面的批次会永远是同一批，后面的官方删除永远不被级联。
@@ -8544,9 +8800,8 @@ async function reconcileOfficialSessionDeletions() {
       deletionCursor = nextCursor;
       if (pageRows.length < DELETION_PAGE_SIZE) break;
     }
-    const cascadeIds = new Set();
-    const cascadeLineages = new Set();
-    const cleanupIds = new Set();
+    const excludedRows = [];
+    const seenExcludedRows = new Set();
     for (const row of deletedRows) {
       const rawDeletedAt = Number(row.deleted_at);
       if (!Number.isFinite(rawDeletedAt) || rawDeletedAt <= 0) continue;
@@ -8554,55 +8809,18 @@ async function reconcileOfficialSessionDeletions() {
       if (deletionBaselineAt > 0 && deletedAtValue <= deletionBaselineAt) continue;
       const hits = lineagesOf(row.user_id, row.id);
       if (!hits.length) continue;
-      for (const hit of hits) {
-        for (const member of lineageMembers(hit.lineage)) cleanupIds.add(member.id);
-      }
       const uid = String(row.user_id || '').trim();
       const alreadyExcluded = hits.some((hit) => Array.isArray(hit.lineage.excludedUids)
         && hit.lineage.excludedUids.includes(uid));
       if (alreadyExcluded) continue;
-      for (const hit of hits) {
-        cascadeLineages.add(hit.lineageId);
-        for (const member of lineageMembers(hit.lineage)) cascadeIds.add(member.id);
-      }
+      const id = String(row.id || '').trim();
+      const key = uid + '\0' + id;
+      if (seenExcludedRows.has(key)) continue;
+      seenExcludedRows.add(key);
+      excludedRows.push({ id, user_id: uid });
     }
-    if (cleanupIds.size) {
-      const ids = Array.from(cleanupIds);
-      // 只删「仍然活着」的副本：已经软删的行留给官方客户端自己回收。
-      const live = await sqliteQuery(
-        'SELECT id, user_id FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 AND id IN (' + sqlPlaceholders(ids) + ');',
-        ids
-      );
-      // 已登记排除的账号重新出现「活副本」= 用户手动恢复了会话：不得再次级联删除，
-      // 否则恢复动作会被下一次核对抹掉；交给下面的恢复分支解除排除。
-      // 判定必须用 uid + '\0' + id 复合键：同一个物理 id 在 A 账号已恢复、B 账号
-      // 仍被跳过时，只用 id 做键会把 B 的活副本一起算成已恢复而漏删。
-      const copyKey = (uid, id) => String(uid || '').trim() + '\0' + String(id || '').trim();
-      const restoredIds = new Set(live
-        .filter((row) => {
-          const id = String(row.id || '').trim();
-          const uid = String(row.user_id || '').trim();
-          return excludedMembers.get(id) && excludedMembers.get(id).has(uid);
-        })
-        .map((row) => copyKey(row.user_id, row.id)));
-      const deletable = live.filter((row) => !restoredIds.has(copyKey(row.user_id, row.id)));
-      if (deletable.length) {
-        deleted += await deleteLiveSessionCopiesForReconcile(deletable);
-      }
-      // 触发删除的账号自己不删（保留官方软删行），但同样要登记排除，否则会被
-      // 别的账号当作「目标缺失」再复制回来。已登记过的 lineage 不重复写盘，
-      // 但仍参与上面的残留副本清理：文件删除失败留下的活副本下次会被收掉。
-      const exclusions = [];
-      for (const lineageId of cascadeLineages) {
-        for (const member of lineageMembers(lineages[lineageId])) exclusions.push(member);
-      }
-      if (exclusions.length) {
-        try {
-          recordSessionDeletion(DATA_DIR, exclusions, { preserveMembers: true, excludeLineageMembers: true });
-        } catch (error) {
-          logLine('[sessions-delete-sync] 登记删除排除失败: ' + error.message);
-        }
-      }
+    if (excludedRows.length) {
+      excluded += await excludeOfficialSessionDeletions(excludedRows);
     }
     if (excludedMembers.size) {
       const restoreRows = [];
@@ -8651,17 +8869,17 @@ async function reconcileOfficialSessionDeletions() {
   } catch (error) {
     // 会话库被占用或结构不一致时不能影响计划本身：跳过本次核对，下次切换再试。
     logLine('[sessions-delete-sync] 官方删除核对跳过: ' + error.message);
-    return { deleted: 0, cleared: 0 };
+    return { deleted: 0, cleared: 0, excluded: 0 };
   }
-  if (deleted || cleared) {
-    logLine(`[sessions-delete-sync] 官方删除核对 deleted=${deleted} cleared=${cleared}`);
+  if (deleted || cleared || excluded) {
+    logLine(`[sessions-delete-sync] 官方删除核对 deleted=${deleted} excluded=${excluded} cleared=${cleared}`);
   }
-  return { deleted, cleared };
+  return { deleted, cleared, excluded };
 }
 
 async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = []) {
   if ((typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return [];
-  // 官方删除必须先级联，否则这一次计划就会把已删除的会话复制回来。
+  // 官方删除必须先登记排除，否则这一次计划就会把已删除的会话复制回来。
   let deletionSync = { deleted: 0, cleared: 0 };
   if (typeof reconcileOfficialSessionDeletions === 'function') {
     try { deletionSync = await reconcileOfficialSessionDeletions(); }
@@ -14302,6 +14520,7 @@ function handleApi(req, res) {
       status.dataDir = DATA_DIR;
       if (IS_WIN) status.appDir = WORKDADDY_DIR_WIN;
       status.authFile = currentAuthFile();
+      status.pendingOwnershipMigration = typeof ownershipMigration !== 'undefined' ? ownershipMigration.status() : null;
     }
     return json(res, 200, status);
   }
@@ -14676,9 +14895,6 @@ function handleApi(req, res) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       const current = currentAccount();
       if (!current || String(current.uid) !== uid) return json(res, 409, { ok: false, error: '当前账号已发生变化' });
-      if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
-        return json(res, 200, { ok: true, shouldSuggest: false });
-      }
       try {
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
@@ -15733,6 +15949,9 @@ function handleApi(req, res) {
               return { allSessions: rules.allSessions, sessions: new Set(rules.sessionIds), workspaces: new Set(rules.workspaces), lineages: rules.allLineages, branches: new Set(rules.branchSessionIds || []) };
             })())
           : null;
+        const ownership = poolOn && sessions.length === 0 && typeof sharedPoolOwnershipSummary === 'function'
+          ? await sharedPoolOwnershipSummary()
+          : null;
         return json(res, 200, {
           ok: true,
           sessions,
@@ -15744,6 +15963,10 @@ function handleApi(req, res) {
           uid,
           range,
           autoCopyAll,
+          ownership,
+          sharedPool: typeof sharedSessionPoolPublicStatus === 'function' && typeof sharedSessionPoolSupported === 'function'
+            ? sharedSessionPoolPublicStatus()
+            : null,
           autoCopy: currentRules ? { sessionIds: Array.from(currentRules.sessions), workspaces: Array.from(currentRules.workspaces) } : null,
         });
       })
@@ -16044,7 +16267,11 @@ function handleApi(req, res) {
           if (!account.uid) return json(res, 400, { ok: false, error: '当前没有可用的登录账号' });
           if (!(typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled())) return json(res, 400, { ok: false, error: '共享会话池未开启' });
           const migrated = await migrateSharedPoolOwnership(account.uid, 'shared-pool-reclaim');
-          return json(res, 200, { ok: true, migrated, sharedPool: sharedSessionPoolPublicStatus() });
+          try { migrateAutomationOwnership(account.uid); }
+          catch (error) { log('[shared-pool-reclaim] 定时任务归属迁移失败: ' + error.message); }
+          if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(account.uid, 'shared-pool-reclaim').catch(() => {});
+          const ownership = typeof sharedPoolOwnershipSummary === 'function' ? await sharedPoolOwnershipSummary() : null;
+          return json(res, 200, { ok: true, migrated, ownership, sharedPool: sharedSessionPoolPublicStatus() });
         }
         if (!body || typeof body.enabled !== 'boolean') {
           return json(res, 400, { ok: false, error: '缺少共享会话池开关状态' });
@@ -17065,9 +17292,6 @@ function handleApi(req, res) {
     return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
-      if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
-        return json(res, 409, { ok: false, error: '共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池' });
-      }
       const releaseRendererReload = body.reload ? beginRendererReloadPriority() : null;
       let releaseAccountSwitch = null;
       try {
@@ -17181,6 +17405,7 @@ function handleApi(req, res) {
           })
           : null;
         const restartRequired = switchSync.restartRequired === true;
+        const poolOn = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
         return json(res, 200, {
           ok: true,
           uid: acct.uid,
@@ -17189,6 +17414,9 @@ function handleApi(req, res) {
           accountVerified: switchSync.verified === true,
           restartRequired,
           autoCopy: autoCopyJob ? { jobId: autoCopyJob.id, total: autoCopyJob.total, openSessionId: autoCopyJob.openSessionId || '' } : { total: 0 },
+          sharedPool: poolOn
+            ? { enabled: true, migrated: acct.sharedPoolMigration || null, error: acct.sharedPoolMigrationError || '' }
+            : { enabled: false },
           automationSync,
           officialAutomationSync,
           hint: restartRequired
@@ -17619,6 +17847,7 @@ if (PROFILE.capabilities.builtinAutomations === false) {
 restoreSleepMode();
 startServer();
 cdpLoop();
+restorePendingOwnershipMigration();
 if (codeBuddyNative) setInterval(() => { if (!accountSwitchInProgress) scheduleBackup('native-auth'); }, 15000);
 // Migrate legacy target row baselines off the switch hot path. This is a
 // metadata-only repair and does not read any session payload files.

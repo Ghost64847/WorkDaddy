@@ -48,7 +48,7 @@ async function fixture(t) {
     ensureAutoCopyDeletionSyncBaseline: lib.ensureAutoCopyDeletionSyncBaseline,
     clearAutoCopyDeletionExclusions: lib.clearAutoCopyDeletionExclusions,
   });
-  const start = daemonSource.indexOf('async function deleteLiveSessionCopiesForReconcile(');
+  const start = daemonSource.indexOf('async function excludeOfficialSessionDeletions(');
   const end = daemonSource.indexOf('async function buildAutoCopyPlan(', start);
   assert.ok(start > 0 && end > start, 'reconcile helpers must exist in daemon.js');
   vm.runInContext(daemonSource.slice(start, end), ctx);
@@ -67,29 +67,29 @@ test('legacy soft-deleted copies from before the upgrade never cascade-delete li
   const f = await fixture(t);
   // a was deleted before this WorkDaddy version introduced official-delete sync.
   const result = await f.ctx.reconcileOfficialSessionDeletions();
-  assert.deepEqual({ ...result }, { deleted: 0, cleared: 0 });
+  assert.deepEqual({ ...result }, { deleted: 0, cleared: 0, excluded: 0 });
   assert.deepEqual(f.removedFiles, []);
   const rows = await f.rows();
   assert.deepEqual(rows.map((row) => [row.id, row.deleted_at]), [['a', 100], ['b', null], ['c', null]]);
   assert.ok(!lib.readAutoCopyConfig(f.root).sessions[f.lineage].excludedUids);
   const again = await f.ctx.reconcileOfficialSessionDeletions();
-  assert.deepEqual({ ...again }, { deleted: 0, cleared: 0 });
+  assert.deepEqual({ ...again }, { deleted: 0, cleared: 0, excluded: 0 });
 });
 
-test('new official deletion after the baseline cascades to sibling copies and records lineage exclusion', async (t) => {
+test('new official deletion records an exclusion without physically deleting sibling copies', async (t) => {
   const f = await fixture(t);
   await markNewOfficialDeletion(f, 'a');
   const result = await f.ctx.reconcileOfficialSessionDeletions();
-  assert.deepEqual({ ...result }, { deleted: 2, cleared: 0 });
-  assert.deepEqual(f.removedFiles.sort(), ['b', 'c']);
+  assert.deepEqual({ ...result }, { deleted: 0, cleared: 0, excluded: 1 });
+  assert.deepEqual(f.removedFiles, [], 'sibling files must never be deleted by official-delete sync');
   const rows = await f.rows();
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, 'a');
-  assert.ok(rows[0].deleted_at > Date.now() - 60000);
+  assert.equal(rows.length, 3, 'sibling rows stay in the database for their own accounts');
+  assert.deepEqual(rows.filter((row) => row.id !== 'a').map((row) => [row.id, row.deleted_at]), [['b', null], ['c', null]]);
+  assert.ok(rows.find((row) => row.id === 'a').deleted_at > Date.now() - 60000);
   const config = lib.readAutoCopyConfig(f.root);
-  assert.deepEqual(new Set(config.sessions[f.lineage].excludedUids), new Set(['one', 'two', 'three']));
+  assert.deepEqual(config.sessions[f.lineage].excludedUids, ['one'], 'only the triggering account is excluded so the deleted copy is not synced back');
   const again = await f.ctx.reconcileOfficialSessionDeletions();
-  assert.deepEqual({ ...again }, { deleted: 0, cleared: 0 });
+  assert.deepEqual({ ...again }, { deleted: 0, cleared: 0, excluded: 0 });
 });
 
 test('official deletion reconcile skips sessions without lineage provenance', async (t) => {
@@ -98,22 +98,23 @@ test('official deletion reconcile skips sessions without lineage provenance', as
   await f.db.run('INSERT INTO sessions (id, user_id, deleted_at, updated_at) VALUES (?, ?, ?, 300)', ['solo', 'one', 150]);
   await f.db.run('INSERT INTO sessions (id, user_id, deleted_at, updated_at) VALUES (?, ?, ?, 300)', ['solo-copy', 'two', null]);
   const result = await f.ctx.reconcileOfficialSessionDeletions();
-  assert.equal(result.deleted, 2);
+  assert.equal(result.excluded, 1);
+  assert.equal(result.deleted, 0);
   const rows = await f.rows();
   assert.ok(rows.find((row) => row.id === 'solo-copy'), 'unrelated live session must stay');
+  assert.ok(rows.find((row) => row.id === 'b') && rows.find((row) => row.id === 'c'));
 });
 
 test('restoring an excluded copy clears lineage exclusion and soft-delete markers', async (t) => {
   const f = await fixture(t);
   await markNewOfficialDeletion(f, 'a');
   await f.ctx.reconcileOfficialSessionDeletions();
-  // 用户在另外的账号恢复了该会话：活副本重新出现。
-  await f.db.run('INSERT INTO sessions (id, user_id, deleted_at, updated_at) VALUES (?, ?, NULL, 400)', ['b', 'two']);
+  // 用户在触发删除的账号恢复了该会话：软删行重新变成活副本。
+  await f.db.run('UPDATE sessions SET deleted_at = NULL WHERE id = ?', ['a']);
   const result = await f.ctx.reconcileOfficialSessionDeletions();
   assert.equal(result.cleared, 1);
   const rows = await f.rows();
-  assert.equal(rows.find((row) => row.id === 'a').deleted_at, null, 'soft-delete marker is cleared for the whole lineage');
-  assert.equal(rows.find((row) => row.id === 'b').deleted_at, null);
+  assert.deepEqual(rows.map((row) => row.deleted_at), [null, null, null]);
   const lineage = lib.readAutoCopyConfig(f.root).sessions[f.lineage];
   assert.ok(!lineage.excludedUids || !lineage.excludedUids.length);
 });

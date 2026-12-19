@@ -2276,7 +2276,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             account.creditUnlimited = false;
           }
         });
-        renderAccounts(body, accounts, data && data.current && data.current.uid, !!(data && data.sharedPool && data.sharedPool.enabled));
+        renderAccounts(body, accounts, data && data.current && data.current.uid);
         // Only two queries at a time; closing/reopening the modal invalidates the
         // remaining queue and late responses from the previous account list.
         var next = 0;
@@ -2316,7 +2316,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
-    function renderAccounts(container, accounts, currentUid, poolOn) {
+    function renderAccounts(container, accounts, currentUid) {
       if (!accounts.length) {
         container.innerHTML = '<div class="wbs-ide-hint">' + t('暂无已备份账号') + '</div>';
         return;
@@ -2324,11 +2324,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       container.innerHTML = '';
       var list = document.createElement('div');
       list.className = 'wbs-ide-account-list';
-      for (var i = 0; i < accounts.length; i++) list.appendChild(renderAccountRow(accounts[i], currentUid, poolOn));
+      for (var i = 0; i < accounts.length; i++) list.appendChild(renderAccountRow(accounts[i], currentUid));
       container.appendChild(list);
     }
 
-    function renderAccountRow(account, currentUid, poolOn) {
+    function renderAccountRow(account, currentUid) {
       var row = document.createElement('div');
       row.className = 'wbs-ide-account-row';
       // [CodeBuddy IDE 状态栏] 两行结构：昵称/手机号 + 积分摘要（来自 daemon /api/accounts
@@ -2358,13 +2358,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         btn.type = 'button';
         btn.className = 'wbs-ide-account-switch';
         btn.textContent = t('切换');
-        if (poolOn) {
-          btn.disabled = true;
-          btn.setAttribute('aria-disabled', 'true');
-          btn.title = t('共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池');
-        } else {
-          btn.addEventListener('click', function () { switchAccount(account); });
-        }
+        btn.addEventListener('click', function () { switchAccount(account); });
         row.appendChild(btn);
       }
       return row;
@@ -3244,11 +3238,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '开启共享会话池需要确认备份与合并操作': 'Enabling the shared session pool requires confirming the backup and merge',
     '共享会话池已开启，所有账号共用同一份会话，无需自动同步': 'Shared session pool is enabled; all accounts share one copy, so automatic sync is not needed',
     '共享会话池已开启，所有账号共用同一份会话，请先关闭共享会话池': 'Shared session pool is enabled; all accounts share one session. Disable the pool first',
-    '共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池': 'Shared session pool is enabled; all accounts share one session and account switching is disabled. Disable the shared session pool first',
     '共享会话池已开启，直接显示全部账号会话': 'Shared session pool is enabled; showing sessions from all accounts',
-    '开启后所有账号共用同一套会话与工作区，会话页直接显示全部账号会话；开启期间不能切换账号，关闭共享会话池后可恢复切换，会话数据不复制，磁盘只保留一份。': 'All accounts will share one set of sessions and workspaces, and the Sessions page will show sessions from all accounts. Account switching is disabled while the pool is on; disable the shared session pool to switch again. Session data is not copied, keeping one copy on disk.',
-    '已保存新账号「': 'Saved new account “',
-    '」，共享会话池开启期间不能切换账号': '”; account switching is disabled while the shared session pool is enabled',
+    '开启后所有账号共用同一套会话与工作区，切换账号只转移会话归属，不复制文件，磁盘只保留一份；会话页直接显示全部账号会话。': 'All accounts will share one set of sessions and workspaces; switching accounts only transfers session ownership without copying files, keeping one copy on disk, and the Sessions page shows sessions from all accounts.',
+    '会话已随账号转移': 'sessions moved with the account',
+    '当前账号没有会话，检测到 ': 'The current account has no sessions; ',
+    ' 个会话归属其他账号。共享会话池可以把它们切回当前账号。': ' session(s) belong to other accounts. The shared session pool can reassign them to the current account.',
+    '切回当前账号': 'Reassign to current account',
+    '正在切回当前账号…': 'Reassigning to current account…',
+    '已把 ': 'Reassigned ',
+    ' 个会话切回当前账号': ' session(s) to the current account',
+    '切回当前账号失败: ': 'Failed to reassign to current account: ',
+    '归属切换失败': 'Ownership reassignment failed',
     '共享会话池归属迁移失败，将在下次账号切换时自动重试: ': 'Shared pool ownership migration failed; it will retry on the next account switch: ',
     '共享会话池合并重复副本失败: ': 'Failed to merge duplicate session copies for the shared pool: ',
     '共享会话池已关闭 会话数据未改动': 'Shared session pool disabled; session data was not changed',
@@ -8710,7 +8710,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function syncAccountSwitchButtons() {
       if (!accountsPane) return;
-      var poolOn = sharedPoolEnabledNow();
       accountsPane.querySelectorAll('.wbs-acc-switch').forEach(function (btn) {
         var uid = btn.getAttribute('data-uid');
         var account = null;
@@ -8718,14 +8717,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (String(state.accounts[i].uid) === String(uid)) { account = state.accounts[i]; break; }
         }
         if (!account) return;
-        btn.disabled = poolOn;
-        if (typeof btn.setAttribute === 'function') {
-          if (poolOn) btn.setAttribute('aria-disabled', 'true');
-          else btn.removeAttribute('aria-disabled');
-          btn.setAttribute('title', poolOn
-            ? '共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池'
-            : (isIdentityExpired(account) || account.creditExpired ? '切换（可能需要重新登录）' : '切换'));
-        }
+        btn.disabled = false;
+        if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-disabled');
+        btn.setAttribute('title', isIdentityExpired(account) || account.creditExpired ? '切换（可能需要重新登录）' : '切换');
       });
     }
     // 账号 pane 初始化：顶部 导出/导入 工具栏 + 列表容器 + 底部退出登录按钮（原 foot 的 logout 迁移到账号 tab）
@@ -8985,7 +8979,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var list = mask.querySelector('.wbs-account-order-list');
       var reminderInput = mask.querySelector('[data-rotation-reminder]');
       reminderInput.checked = rotationReminderEnabled();
-      reminderInput.disabled = sharedPoolEnabledNow();
       mask.querySelector('[data-account-note-hover]').checked = accountNoteHoverEnabled();
       mask.querySelector('[data-growth-plan-hover]').checked = growthPlanHoverEnabled();
       var busy = false, dragged = null;
@@ -11514,7 +11507,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     // ===== 会话 pane（构建：账号/时间筛选 + 按空间分组[默认2条/展开全部] + 刷新 + 批量操作[迁移/删除]）=====
-    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null, sortOrder: 'desc', lastSessCheckId: null };
+    var sessionsState = { uid: undefined, currentUid: '', range: 'all', minBytes: 0, totalBytes: null, list: [], selected: {}, wsExpanded: {}, accounts: [], batchMode: false, autoCopy: null, autoCopyAll: false, autoSyncAutomations: false, autoSyncAutomationsBusy: false, sharedPool: null, sharedPoolBusy: false, syncMode: 'session', syncModeBusy: false, officialAutomations: false, officialScope: 'per-account', officialScopeBusy: false, officialNewCount: 0, autoCopyJob: null, autoCopyPollTimer: null, archivedView: false, archivedCount: 0, archivedBytes: null, sortMode: 'space', flatLimit: 100, searchQuery: '', searchResults: null, searchTruncated: false, searchSerial: 0, searchTimer: null, sortOrder: 'desc', lastSessCheckId: null, ownership: null };
     function isTaskSessionRecordUI(s) {
       // 任务（未选择项目/一次性）会话：以官方 is_playground=1 为准。
       // 普通工作区也用 WorkBuddy\\YYYY-MM-DD-HH-MM-SS 命名，仅凭 cwd 无法区分。
@@ -11828,7 +11821,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var silent = !!(options && options.silent);
       var preserve = !!(options && options.preserve);
       if (silent && (!canRefreshSessions() || sessionsState.loading)) return;
-      var snapshot = silent ? JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll, Number(sessionsState.archivedCount) || 0, typeof sessionsState.archivedBytes === 'number' ? sessionsState.archivedBytes : null]) : null;
+      var snapshot = silent ? JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll, Number(sessionsState.archivedCount) || 0, typeof sessionsState.archivedBytes === 'number' ? sessionsState.archivedBytes : null, sessionsState.ownership]) : null;
       var serial = sessionsState.readSerial = (sessionsState.readSerial || 0) + 1;
       sessionsState.loading = true;
       if (!silent && !preserve) listEl.innerHTML = '<div class="wbs-empty">加载中…</div>';
@@ -11839,12 +11832,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return api(url).then(function (d) {
         if (!alive || serial !== sessionsState.readSerial || (silent && !canRefreshSessions())) return;
         // A local rule toggle may finish before this older read returns.
-        if (silent && snapshot !== JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll, Number(sessionsState.archivedCount) || 0, typeof sessionsState.archivedBytes === 'number' ? sessionsState.archivedBytes : null])) return;
+        if (silent && snapshot !== JSON.stringify([sessionsState.list, sessionsState.totalBytes, sessionsState.autoCopy, sessionsState.autoCopyAll, Number(sessionsState.archivedCount) || 0, typeof sessionsState.archivedBytes === 'number' ? sessionsState.archivedBytes : null, sessionsState.ownership])) return;
         var nextList = (d && d.sessions) || [];
         var nextAutoCopy = (d && d.autoCopy) || null;
         var nextArchivedCount = Number(d && d.archivedCount) || 0;
         var nextArchivedBytes = d && typeof d.archivedBytes === 'number' ? d.archivedBytes : null;
-        if (silent && snapshot === JSON.stringify([nextList, d && d.totalBytes, nextAutoCopy, !!(d && d.autoCopyAll), nextArchivedCount, nextArchivedBytes])) return;
+        var nextOwnership = (d && d.ownership) || null;
+        if (d && d.sharedPool) applySharedPoolStatus(d.sharedPool);
+        if (silent && snapshot === JSON.stringify([nextList, d && d.totalBytes, nextAutoCopy, !!(d && d.autoCopyAll), nextArchivedCount, nextArchivedBytes, nextOwnership])) return;
         // Capture at response time so scrolling during the request is retained.
         var listScroll = listEl.scrollTop, bodyScroll = body.scrollTop;
         // 任务会话（is_playground=1）保留在列表中，由渲染层归入「任务」分组展示与操作。
@@ -11854,6 +11849,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         sessionsState.autoCopyAll = !!(d && d.autoCopyAll);
         sessionsState.archivedCount = nextArchivedCount;
         sessionsState.archivedBytes = nextArchivedBytes;
+        sessionsState.ownership = nextOwnership;
         if (!silent) {
           sessionsState.selected = {};
           sessionsState.wsExpanded = {};
@@ -11881,6 +11877,32 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         }
       }).finally(function () {
         if (serial === sessionsState.readSerial) sessionsState.loading = false;
+      });
+    }
+
+    // 共享池开启但会话仍挂在旧账号（例如迁移失败或未完成）时，会话页提供显式修复：
+    // 把归属切回当前登录账号，不复制文件。
+    function reclaimSharedPoolOwnership() {
+      if (sessionsState.sharedPoolBusy) return;
+      sessionsState.sharedPoolBusy = true;
+      var listEl = sessionsPane && sessionsPane.querySelector('#wbs-sess-list');
+      if (listEl) listEl.innerHTML = '<div class="wbs-empty">' + esc(t('正在切回当前账号…')) + '</div>';
+      api('/api/sessions/shared-pool', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'reclaim' }),
+      }).then(function (result) {
+        if (!result || !result.ok) throw new Error((result && result.error) || '归属切换失败');
+        sessionsState.sharedPoolBusy = false;
+        sessionsState.ownership = (result && result.ownership) || null;
+        var migrated = (result && result.migrated) || {};
+        toast('已把 ' + (Number(migrated.sessions) || 0) + ' 个会话切回当前账号', false, root);
+        loadSessions({ preserve: true });
+      }).catch(function (error) {
+        sessionsState.sharedPoolBusy = false;
+        toast('切回当前账号失败: ' + ((error && error.message) || error), true, root);
+        renderSessions();
+        updateSessCount();
       });
     }
 
@@ -12035,7 +12057,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return;
       }
       if (!currentList.length) {
-        listEl.innerHTML = '<div class="wbs-empty">' + (sessionsState.archivedView ? '还没有已归档的会话' : '当前筛选下没有会话') + '</div>';
+        var emptyOwnership = sessionsState.ownership;
+        var poolOnEmpty = !!(sessionsState.sharedPool && sessionsState.sharedPool.enabled);
+        if (poolOnEmpty && !sessionsState.archivedView && emptyOwnership && emptyOwnership.available && emptyOwnership.mismatch) {
+          listEl.innerHTML = '<div class="wbs-empty">' + esc(t('当前账号没有会话，检测到 ')) + esc(String(emptyOwnership.otherTotal || 0)) + esc(t(' 个会话归属其他账号。共享会话池可以把它们切回当前账号。')) +
+            '<br><button class="wbs-btn" id="wbs-sess-reclaim" type="button">' + esc(t('切回当前账号')) + '</button></div>';
+        } else {
+          listEl.innerHTML = '<div class="wbs-empty">' + (sessionsState.archivedView ? '还没有已归档的会话' : '当前筛选下没有会话') + '</div>';
+        }
         updateSessionSummary(countEl);
         updateArchiveButtons();
         return;
@@ -12674,6 +12703,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             .catch(function (error) { toast(error.message, true, root); });
         });
       }
+      var sessListEl = sessionsPane.querySelector('#wbs-sess-list');
+      if (sessListEl) sessListEl.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest ? event.target.closest('#wbs-sess-reclaim') : null;
+        if (!btn || btn.disabled) return;
+        event.preventDefault();
+        reclaimSharedPoolOwnership();
+      });
       var sizeSelect = sessionsPane.querySelector('#wbs-sess-size-select');
       if (sizeSelect) sizeSelect.addEventListener('change', function () {
         if (sizeSelect.disabled || sessionsState.batchMode) return;
@@ -13371,7 +13407,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       titleEl.textContent = enabled ? '开启共享会话池' : '关闭共享会话池';
       var hasBackup = !!(sessionsState.sharedPool && sessionsState.sharedPool.backup && sessionsState.sharedPool.backup.exists);
       body.innerHTML = (enabled
-        ? '<div class="wbs-modal-note">开启后所有账号共用同一套会话与工作区，会话页直接显示全部账号会话；开启期间不能切换账号，关闭共享会话池后可恢复切换，会话数据不复制，磁盘只保留一份。</div>' +
+        ? '<div class="wbs-modal-note">开启后所有账号共用同一套会话与工作区，切换账号只转移会话归属，不复制文件，磁盘只保留一份；会话页直接显示全部账号会话。</div>' +
           '<div class="wbs-modal-note">开启前会先备份会话数据库和 meta.json，并合并历史同步产生的重复副本（每组保留一份）。</div>' +
           '<div class="wbs-modal-note">开启后自动同步会话和手动跨账号同步会停用。</div>'
         : '<div class="wbs-modal-note">关闭后所有会话只保留在当前账号，其他账号不再看到这些会话，会话文件不会删除。</div>') +
@@ -15650,12 +15686,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                   if (!uid) {
                     var missingUidEl = statusEl();
                     if (missingUidEl) missingUidEl.textContent = '授权成功，但未获取到新账号 UID，请关闭后重试';
-                    return;
-                  }
-                  if (sharedPoolEnabledNow()) {
-                    closeLoginModal(mask);
-                    toast('已保存新账号「' + (p.result.nickname || uid) + '」，共享会话池开启期间不能切换账号', false, root);
-                    setBuildTimeout(refresh, 800);
                     return;
                   }
                   var switchingEl = statusEl();
@@ -20416,15 +20446,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var modelRateLimitBadge = typeof modelRateLimitBadgeHtml === 'function' ? modelRateLimitBadgeHtml(a) : '';
         var invalidAuthBadge = a.authValid === false ? '<span class="wbs-badge wbs-auth-invalid">认证数据无效</span>' : '';
         // 过期账号仍可手动切换检查登录状态；仅损坏的认证备份禁止切换。
-        // 共享会话池开启后禁止切换账号，避免切号时归属迁移失败导致会话为空。
         var expired = isIdentityExpired(a) || a.creditExpired;
-        var poolOn = !!(state.sharedPool && state.sharedPool.enabled);
-        var switchTitle = poolOn
-          ? '共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池'
-          : (expired ? '切换（可能需要重新登录）' : '切换');
+        var switchTitle = expired ? '切换（可能需要重新登录）' : '切换';
         var ops = (isCur
           ? ''
-          : (a.authValid === false ? '' : '<button class="wbs-icon-btn wbs-acc-switch" type="button" title="' + switchTitle + '"' + (poolOn ? ' disabled aria-disabled="true"' : '') + ' data-uid="' + escAttr(a.uid) + '" data-name="' + escAttr(accountDisplayName(a, state.mask)) + '">' + SWITCH_SVG + '</button>') +
+          : (a.authValid === false ? '' : '<button class="wbs-icon-btn wbs-acc-switch" type="button" title="' + switchTitle + '" data-uid="' + escAttr(a.uid) + '" data-name="' + escAttr(accountDisplayName(a, state.mask)) + '">' + SWITCH_SVG + '</button>') +
             '<button class="wbs-icon-btn wbs-del" type="button" title="删除" data-uid="' + escAttr(a.uid) + '" data-name="' + escAttr(accountDisplayName(a, state.mask)) + '">' + TRASH_SVG + '</button>');
         ops = '<div class="wbs-ops"' + (isCur ? ' hidden' : '') + '>' + ops + '</div>';
         // 国际版没有手机号：用 UIN（账号唯一数字标识）替代展示；国内版仍显示手机。
@@ -20489,6 +20515,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               var automationCopied = (automationSync && automationSync.copied || 0) + (officialAutomationSync && officialAutomationSync.copied || 0);
               var automationChanged = automationCopied + (officialAutomationSync && officialAutomationSync.updated || 0) + (officialAutomationSync && officialAutomationSync.removed || 0);
               var automationError = (automationSync && automationSync.error) || (officialAutomationSync && officialAutomationSync.error);
+              var sharedPool = r && r.sharedPool;
+              var sharedPoolError = sharedPool && sharedPool.enabled && sharedPool.error;
+              var switchError = automationError || sharedPoolError;
               // WorkBuddy 5.13+ 主进程不会重读登录文件：daemon 会返回 restartRequired，
               // 此时必须提示用户重启，不能继续显示“已切换”的成功 toast。
               if (r.restartRequired) {
@@ -20497,10 +20526,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
                 // 兜底文案优先用 daemon 返回的 hint：codebuddy 走原生会话替换，切换即时生效
                 // （无需重启/刷新），"重启后生效"只适用于 WorkBuddy 文件替换且 CDP 刷新失败的场景。
                 toast(
-                  automationError ? '已切换为「' + (r.nickname || r.uid) + '」，' + automationError : r.reloaded
-                    ? (automationChanged ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('已同步定时任务') : autoCopy && autoCopy.jobId ? '已切换为「' + (r.nickname || r.uid) + '」，正在同步已标记会话…' : '已切换为「' + (r.nickname || r.uid) + '」，开始领取积分…')
+                  switchError ? '已切换为「' + (r.nickname || r.uid) + '」，' + switchError : r.reloaded
+                    ? (sharedPool && sharedPool.enabled ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('会话已随账号转移') : automationChanged ? '已切换为「' + (r.nickname || r.uid) + '」，' + t('已同步定时任务') : autoCopy && autoCopy.jobId ? '已切换为「' + (r.nickname || r.uid) + '」，正在同步已标记会话…' : '已切换为「' + (r.nickname || r.uid) + '」，开始领取积分…')
                     : (r.hint || '已切换为「' + (r.nickname || r.uid) + '」，重启后生效'),
-                  !!automationError,
+                  !!switchError,
                   root
                 );
               }
@@ -20729,7 +20758,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function showRotationNotice(candidate) {
       if (!rotationReminderEnabled() || state.open || state.rotationNotice) return;
-      if (sharedPoolEnabledNow() || !candidate || !candidate.uid) return;
+      if (!candidate || !candidate.uid) return;
       var today = rotationToday();
       var dismissed = '';
       try { dismissed = localStorage.getItem('wbs-credit-rotation-dismiss-' + PROFILE_ID) || ''; } catch (_) {}
@@ -20837,9 +20866,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function checkCreditRotationAfterSession() {
-      if (!CAPS.accounts || !rotationReminderEnabled() || sharedPoolEnabledNow() || state.open || state.rotationNotice) return;
+      if (!CAPS.accounts || !rotationReminderEnabled() || state.open || state.rotationNotice) return;
       function run() {
-        if (!rotationReminderEnabled() || sharedPoolEnabledNow() || !state.current || !state.current.uid || state.rotationNotice) return;
+        if (!rotationReminderEnabled() || !state.current || !state.current.uid || state.rotationNotice) return;
         var current = state.accounts.filter(function (account) { return String(account.uid) === String(state.current.uid); })[0] || { uid: state.current.uid, creditSegments: [] };
         api('/api/credit-rotation', {
           method: 'POST',

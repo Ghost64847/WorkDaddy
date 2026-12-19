@@ -46,6 +46,30 @@ test('restoring a tombstone preserves exact metadata and timestamps',async()=>{
   assert.deepEqual(await store.all('SELECT id FROM sessions WHERE deleted_at IS NULL ORDER BY updated_at DESC'),[{id:'b'},{id:'a'}]);
 });
 
+test('background migration writes do not block panel session reads',async()=>{
+  let release;
+  const gate=new Promise(resolve=>{release=resolve;});
+  const rows=new Map([['a',{conversationId:'a',userId:'u1',cwd:'/w',updatedAt:1}]]);
+  const store=createCodeBuddySessionStore({
+    readItems:async()=>Array.from(rows,([id,row])=>({key:'session:'+id,value:JSON.stringify(row)})),
+    writeChanges:async changes=>{
+      await gate;
+      for(const change of changes) rows.set(change.id,change.after || {...rows.get(change.id),deletedAt:30});
+      return {changed:changes.length};
+    },
+  });
+  const pending=store.run('UPDATE sessions SET user_id = ? WHERE id = ?',['u2','a'],{background:true});
+  const quick=await Promise.race([
+    store.all('SELECT id, user_id FROM sessions'),
+    new Promise(resolve=>setTimeout(()=>resolve('timeout'),60)),
+  ]);
+  assert.deepEqual(quick,[{id:'a',user_id:'u1'}],'reads must not wait for a long background ownership migration');
+  release();
+  await pending;
+  assert.equal(rows.get('a').userId,'u2');
+  assert.deepEqual(await store.all('SELECT id, user_id FROM sessions'),[{id:'a',user_id:'u2'}]);
+});
+
 test('conversation status lookup reads the native database without the inspector socket', t => {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-status-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));

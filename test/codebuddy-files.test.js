@@ -3,9 +3,9 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const sync=require('../scripts/session-sync');
 const {createCodeBuddyFiles}=require('../scripts/codebuddy-files');
-function fixture(t) {
+function fixture(t,options={}) {
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-files-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const files=createCodeBuddyFiles({root,sync}),cwd='/fixture';
+  const files=createCodeBuddyFiles({root,sync,...options}),cwd='/fixture';
   files.register({id:'source',user_id:'user-a',cwd,title:'Fixture'});
   files.register({id:'target',user_id:'user-b',cwd,title:'Fixture'});
   const base=path.join(root,'user-a','CodeBuddyIDE','user-a','history',crypto.createHash('md5').update(path.normalize(cwd)).digest('hex'));
@@ -56,6 +56,35 @@ test('ownership migration moves all native paths and rolls back on a failed nati
   assert.deepEqual(files.collect('source').map(f=>f.source),original);
   await files.commit([{id:'source',before,after}],async()=>({changed:1}));
   assert.ok(files.collect('source').every(f=>f.source.includes(path.join('user-b','CodeBuddyIDE','user-b'))));
+});
+
+test('stale workspace index lock is reclaimed before ownership migration',async t=>{
+  const {files,base}=fixture(t,{indexLockTimeoutMs:500,indexLockStaleMs:1000});
+  const lock=path.join(base,'index.json.lock');
+  fs.mkdirSync(lock);
+  const old=new Date(Date.now()-60000);
+  fs.utimesSync(lock,old,old);
+  const before={conversationId:'source',userId:'user-a',cwd:'/fixture'},after={...before,userId:'user-b'};
+  await files.commit([{id:'source',before,after}],async()=>({changed:1}));
+  assert.ok(files.collect('source').every(file=>file.source.includes(path.join('user-b','CodeBuddyIDE','user-b'))));
+  assert.equal(fs.existsSync(lock),false);
+});
+
+test('fresh workspace index lock is waited for and a persisted lock fails without partial moves',async t=>{
+  const {files,base}=fixture(t,{indexLockTimeoutMs:200,indexLockStaleMs:60000});
+  const lock=path.join(base,'index.json.lock');
+  fs.mkdirSync(lock);
+  const before={conversationId:'source',userId:'user-a',cwd:'/fixture'},after={...before,userId:'user-b'};
+  const original=files.collect('source').map(file=>file.source);
+  await assert.rejects(files.commit([{id:'source',before,after}],async()=>({changed:1})),/工作区会话索引正在更新/);
+  assert.deepEqual(files.collect('source').map(file=>file.source),original);
+  fs.rmdirSync(lock);
+
+  fs.mkdirSync(lock);
+  const release=setTimeout(()=>fs.rmdirSync(lock),60);
+  t.after(()=>clearTimeout(release));
+  await files.commit([{id:'source',before,after}],async()=>({changed:1}));
+  assert.ok(files.collect('source').every(file=>file.source.includes(path.join('user-b','CodeBuddyIDE','user-b'))));
 });
 
 test('encrypted-transfer file mapping restores messages under a new owner and session identity',async t=>{

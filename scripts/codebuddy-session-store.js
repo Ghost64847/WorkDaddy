@@ -43,14 +43,18 @@ function createCodeBuddySessionStore({readItems, writeChanges}) {
     } catch (error) { db.close(); throw error; }
   }
   let writes = Promise.resolve();
+  let readableWrites = Promise.resolve();
   return {
     async all(sql, params=[]) {
-      await writes.catch(() => {});
+      // 后台迁移写入不阻塞只读查询：官方目录的每条事务本身是原子的，面板读取
+      // 可以立即看到已提交的部分，避免大批量归属迁移期间会话页一直停在加载中。
+      await readableWrites.catch(() => {});
       const db=await view();
       try { return db.prepare(sql).all(...params).map(row=>({...row})); }
       finally { db.close(); }
     },
-    run(sql, params=[]) {
+    run(sql, params=[], options={}) {
+      const background = !!(options && options.background === true);
       const work = writes.catch(() => {}).then(async () => {
         const db=await view();
         try {
@@ -75,7 +79,9 @@ function createCodeBuddySessionStore({readItems, writeChanges}) {
           return result;
         } finally { db.close(); }
       });
-      writes=work; return work;
+      writes=work.catch(() => {});
+      if (!background) readableWrites=readableWrites.catch(() => {}).then(() => work.catch(() => {}));
+      return work;
     },
   };
 }

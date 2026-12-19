@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
+const { execFileSync } = require('node:child_process');
 const { accountIdentity } = require('../scripts/account-identity');
 const test = require('node:test');
 const { normalizeTimestamp, shouldRefreshAccessToken, refreshAuthToken } = require('../scripts/token-refresh');
@@ -89,6 +90,9 @@ function daemonHarness(t, options = {}) {
   let requests = 0;
   let failWrite = false;
   const context = { accountIdentity, captureSessionPins: async () => {},
+    ...(options.currentAccount ? { currentAccount: options.currentAccount } : {}),
+    ...(options.readLiveAuthSnapshot ? { readLiveAuthSnapshot: options.readLiveAuthSnapshot } : {}),
+    ...(options.writeLiveAuthSnapshot ? { writeLiveAuthSnapshot: options.writeLiveAuthSnapshot } : {}),
     ...compat, fs: { ...fs, writeFileSync(...args) {
       if (failWrite && String(args[0]).startsWith(file)) throw new Error('fixture write failure');
       return fs.writeFileSync(...args);
@@ -101,6 +105,8 @@ function daemonHarness(t, options = {}) {
       return [{ uid: 'fixture', tokenExpiresAt: auth.expiresAt, lastRefreshTime: auth.lastRefreshTime }];
     },
     redactDiagnosticText: () => 'redacted', log() {},
+    pollRendererAccount: async () => 'timeout',
+    createOwnershipMigration: () => ({ enqueue: async () => null, cancel: () => false, status: () => null, pendingCount: () => 0 }),
     refreshAuthToken: async (auth, refreshOptions) => {
       requests++;
       await Promise.resolve();
@@ -251,4 +257,80 @@ test('unusable encryption templates stop before requesting a rotating refresh', 
   assert.ok((await h.refresh('fixture', { force: true })).error);
   assert.equal(h.counts(), 0);
   assert.equal(fs.readFileSync(h.file, 'utf8'), source);
+});
+
+test('current account refresh preserves live token when fresh and writes rotated credentials back when due', async t => {
+  const liveFresh = () => ({
+    file: '/live/workbuddy-desktop.info',
+    text: 'live-text',
+    stored: { account: { uid: 'fixture' }, auth: { accessToken: 'live-access', refreshToken: 'live-refresh', expiresAt: Date.now() + 7 * 86400000 } },
+    root: { account: { uid: 'fixture' }, auth: { accessToken: 'live-access', refreshToken: 'live-refresh', expiresAt: Date.now() + 7 * 86400000 } },
+  });
+  const skippedLive = daemonHarness(t, {
+    currentAccount: () => ({ uid: 'fixture' }),
+    readLiveAuthSnapshot: liveFresh,
+    writeLiveAuthSnapshot: () => { throw new Error('must not write live auth when token is fresh'); },
+  });
+  const skipped = await skippedLive.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(skipped.skipped, true);
+  assert.equal(skipped.root.auth.accessToken, 'live-access');
+  assert.equal(skippedLive.counts(), 0, 'fresh current account must not rotate the official refresh token');
+
+  const liveWrites = [];
+  const nearExpiry = () => {
+    const expiresAt = Date.now() + 60 * 1000;
+    return {
+      file: '/live/workbuddy-desktop.info',
+      text: 'live-text',
+      stored: { account: { uid: 'fixture' }, auth: { accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt } },
+      root: { account: { uid: 'fixture' }, auth: { accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt, lastRefreshTime: Date.now() - 86400000 } },
+    };
+  };
+  const due = daemonHarness(t, {
+    currentAccount: () => ({ uid: 'fixture' }),
+    readLiveAuthSnapshot: nearExpiry,
+    writeLiveAuthSnapshot: (_dir, uid, snapshot, root) => { liveWrites.push({ uid, snapshot, root }); return { written: true, files: 2 }; },
+  });
+  const refreshed = await due.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(refreshed.persisted, true);
+  assert.equal(refreshed.liveUpdated, true);
+  assert.equal(due.counts(), 1);
+  assert.equal(due.read().auth.refreshToken, 'new-refresh');
+  assert.equal(liveWrites.length, 1);
+  assert.equal(liveWrites[0].uid, 'fixture');
+  assert.equal(liveWrites[0].root.auth.refreshToken, 'new-refresh', 'rotated credentials must reach the official live login file');
+});
+
+test('lib live auth snapshot helpers update the official file and never overwrite concurrent official changes', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-live-auth-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const authFile = path.join(dir, 'workbuddy-desktop.info');
+  const initial = { account: { uid: 'fixture', nickname: 'Fixture' }, auth: { accessToken: 'old-access', refreshToken: 'old-refresh', expiresAt: Date.now() + 1000 } };
+  fs.writeFileSync(authFile, JSON.stringify(initial), { mode: 0o600 });
+  const libPath = path.join(__dirname, '../scripts/lib.js');
+  const script = `
+    const fs = require('node:fs');
+    const lib = require(${JSON.stringify(libPath)});
+    const authFile = process.env.WBSWITCH_AUTH_FILE;
+    const snapshot = lib.readLiveAuthSnapshot('', 'fixture');
+    if (!snapshot || snapshot.root.auth.accessToken !== 'old-access') process.exit(2);
+    const root = { ...snapshot.root, auth: { ...snapshot.root.auth, accessToken: 'new-access', refreshToken: 'new-refresh' } };
+    const written = lib.writeLiveAuthSnapshot('', 'fixture', snapshot, root);
+    const afterFirst = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    const stale = lib.readLiveAuthSnapshot('', 'fixture');
+    fs.writeFileSync(authFile, JSON.stringify({ ...stale.stored, auth: { ...stale.stored.auth, accessToken: 'official-access', refreshToken: 'official-refresh' } }));
+    const skipped = lib.writeLiveAuthSnapshot('', 'fixture', stale, root);
+    const final = JSON.parse(fs.readFileSync(authFile, 'utf8'));
+    process.stdout.write(JSON.stringify({ written, afterFirst: afterFirst.auth, skipped, final: final.auth }));
+  `;
+  const output = JSON.parse(execFileSync(process.execPath, ['-e', script], {
+    env: { ...process.env, WBSWITCH_PROFILE: 'workbuddy-cn', WBSWITCH_AUTH_FILE: authFile },
+    encoding: 'utf8',
+  }));
+  assert.equal(output.written.written, true);
+  assert.equal(output.afterFirst.accessToken, 'new-access');
+  assert.equal(output.afterFirst.refreshToken, 'new-refresh');
+  assert.equal(output.skipped.changed, true);
+  assert.equal(output.final.accessToken, 'official-access', 'concurrent official token rotation must not be overwritten');
+  assert.equal(output.final.refreshToken, 'official-refresh');
 });

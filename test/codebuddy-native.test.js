@@ -230,6 +230,45 @@ test('v2 session writes move ownership and reject unsupported workspace edits', 
   await assert.rejects(writeNativeSessionsV2.call(service, [{ id: 's1', before, after: { ...before, cwd: '/other' } }]), /不支持修改会话工作区/);
 });
 
+test('v2 ownership-only batches commit in a single transaction and broadcast every session', async () => {
+  const { writeNativeSessionsV2 } = require('../scripts/codebuddy-native');
+  const rows = new Map([
+    ['s1', { conversationId: 's1', userId: 'u1', cwd: '/w', title: 'a', status: 'Completed', revision: 5, updatedAt: 1 }],
+    ['s2', { conversationId: 's2', userId: 'u1', cwd: '/w', title: 'b', status: 'Completed', revision: 6, updatedAt: 2 }],
+  ]);
+  const calls = [];
+  let revision = 10;
+  const catalog = {
+    readOwned: async (_tx, id, userId) => (rows.get(id)?.userId === userId ? rows.get(id) : undefined),
+    nextRevision: async () => ++revision,
+    withImmediateTransaction: async fn => {
+      calls.push(['tx']);
+      return fn({
+        run: async (sql, params) => {
+          calls.push(['run', sql, params]);
+          const row = rows.get(params[3]);
+          if (!row) return { changes: 0 };
+          rows.set(row.conversationId, { ...row, userId: params[0], revision: params[1] });
+          return { changes: 1 };
+        },
+      });
+    },
+  };
+  const service = {
+    catalog: async () => catalog,
+    enqueueV2Write: fn => fn(),
+    broadcastV2: (...args) => calls.push(['broadcast', ...args]),
+  };
+  const changes = [...rows.values()].map(row => ({ id: row.conversationId, before: { ...row }, after: { ...row, userId: 'u2' } }));
+  const result = await writeNativeSessionsV2.call(service, changes);
+  assert.deepEqual(result, { changed: 2 });
+  assert.equal(calls.filter(call => call[0] === 'tx').length, 1, 'a large ownership migration must not start one transaction per session');
+  assert.equal(calls.filter(call => call[0] === 'run').length, 2);
+  assert.equal(calls.filter(call => call[0] === 'broadcast' && call[1] === 'upsert').length, 2);
+  assert.equal(rows.get('s1').userId, 'u2');
+  assert.equal(rows.get('s2').userId, 'u2');
+});
+
 test('v2 session items expose every account from the catalog', async () => {
   const { readSessionItemsV2 } = require('../scripts/codebuddy-native');
   const rows = new Map([

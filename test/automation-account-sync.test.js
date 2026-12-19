@@ -122,7 +122,8 @@ test('scheduled task account selection falls back to a scoped backup and shared 
 test('daemon display and scheduler wire the account-scoped helpers instead of silently hiding tasks', () => {
   assert.match(daemonSource, /readAccountAutomationsForDisplay\(DATA_DIR, uid\)/);
   assert.match(daemonSource, /selectScheduledTaskAccount\(task, uid, accounts\)/);
-  assert.match(daemonSource, /moveAutomationsToAccount\(DATA_DIR, uid\)/);
+  assert.match(daemonSource, /function migrateAutomationOwnership\(targetUid\)/);
+  assert.match(daemonSource, /moveAutomationsToAccount\(DATA_DIR, targetUid\)/);
   assert.match(daemonSource, /accountContextUnknown: display\.accountContextUnknown === true/);
   assert.match(daemonSource, /automationEntriesForTasks\(readAutomations\(DATA_DIR\), pool\)/);
   assert.match(injectSource, /id="wbs-auto-context-note"/);

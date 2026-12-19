@@ -260,3 +260,125 @@ test('daemon and panel expose the model quota endpoint, lamp and modal', () => {
   assert.match(injectSource, /wbs-quota-lamp is-/);
   assert.match(injectSource, /api\('\/api\/model-quota'\)/);
 });
+
+test('international quota service reads the console catalogue and queries Hy4 Flash and DeepSeek free quotas', async (t) => {
+  assert.deepEqual(quota.modelQuotaCatalogPaths({ id: 'workbuddy-ai', apiHost: 'https://www.workbuddy.ai' }),
+    ['/console/enterprises/personal/models', '/v2/enterprises/personal/models']);
+  assert.deepEqual(quota.modelQuotaCatalogPaths({ id: 'workbuddy-cn', apiHost: 'https://www.codebuddy.cn' }),
+    ['/v2/enterprises/personal/models', '/console/enterprises/personal/models']);
+  const catalog = {
+    productFeaturesConfig: {
+      ModelRateLimitCap: {
+        lines: [{ displayName: 'DeepSeek-V4.1-Flash', freeId: 'deepseek-v4.1-flash', paidId: 'deepseek-v4.1-flash-sg' }],
+      },
+    },
+    models: [
+      { id: 'hy4flash', name: 'Hy4 flash', credits: 'x0.03' },
+      { id: 'hy4flash-free', name: 'Hy4 flash', credits: 'x0.00' },
+      { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', credits: 'x0.00' },
+      { id: 'deepseek-v4.1-flash-sg', name: 'DeepSeek-V4.1-Flash', credits: 'x0.11' },
+      { id: 'quick-answer', name: 'quick-answer', credits: 'x0.00' },
+    ],
+  };
+  assert.deepEqual(quota.modelQuotaProgressIds({
+    lines: quota.normalizeModelQuotaLines(catalog),
+    models: quota.normalizeModelQuotaModels(catalog),
+  }), ['deepseek-v4.1-flash', 'hy4flash-free', 'quick-answer']);
+  const requests = [];
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  global.fetch = async (url, options = {}) => {
+    const target = String(url);
+    requests.push({ target, method: options.method || 'GET', body: options.body ? JSON.parse(options.body) : null });
+    if (target === 'https://www.workbuddy.ai/console/enterprises/personal/models') {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: catalog }) };
+    }
+    if (target === 'https://www.workbuddy.ai/v2/chat/rate-limit/progress') {
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          code: 0,
+          data: {
+            models: [
+              { model: 'deepseek-v4.1-flash', percent: 25, reset_at: 200 },
+              { model: 'hy4flash-free', percent: 60, reset_at: 0, status: 'normal' },
+            ],
+          },
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ error_msg: '404 Route Not Found' }) };
+  };
+  const store = createCreditUsageStore({ dbPath: path.join(tempDir(t), 'credit-usage.db'), profileId: 'workbuddy-ai' });
+  const service = quota.createModelQuotaService({
+    PROFILE: { id: 'workbuddy-ai', apiHost: 'https://www.workbuddy.ai' },
+    CREDIT_USAGE_STORE: store,
+    log: () => {},
+    currentUid: () => 'u1',
+    currentAccount: () => ({ uid: 'u1' }),
+    readAccountToken: async () => 'token',
+    getCachedAccount: () => ({ credits: 10 }),
+    listDailyUsage: async () => ({}),
+    syncCurrentUsage: async () => {},
+    refreshBilling: async () => false,
+    scanDayTokens: async () => [],
+    scanWindowTokens: async () => [],
+  });
+  const result = await service.resolve();
+  assert.ok(!requests.some((item) => item.target.includes('/v2/enterprises/personal/models')), 'AI must use the console catalogue endpoint');
+  const progress = requests.find((item) => item.method === 'POST');
+  assert.deepEqual(progress.body.models, ['deepseek-v4.1-flash', 'hy4flash-free', 'quick-answer']);
+  const deepseek = result.models.find((item) => item.id === 'deepseek-v4.1-flash');
+  assert.equal(deepseek.freeId, 'deepseek-v4.1-flash');
+  assert.equal(deepseek.paidId, 'deepseek-v4.1-flash-sg');
+  assert.equal(deepseek.remainPercent, 75);
+  assert.equal(deepseek.creditRate, 0);
+  const hy4Free = result.models.find((item) => item.id === 'hy4flash-free');
+  assert.equal(hy4Free.freeId, '');
+  assert.equal(hy4Free.remainPercent, 40);
+  assert.equal(hy4Free.creditRate, 0);
+  const hy4Paid = result.models.find((item) => item.id === 'hy4flash');
+  assert.equal(hy4Paid.remainPercent, null);
+  assert.equal(hy4Paid.creditRate, 0.03);
+});
+
+test('quota catalogue falls back to the alternate endpoint after a 404', async (t) => {
+  const originalFetch = global.fetch;
+  t.after(() => { global.fetch = originalFetch; });
+  const paths = [];
+  global.fetch = async (url) => {
+    const target = String(url);
+    paths.push(target);
+    if (target.endsWith('/v2/enterprises/personal/models')) return { ok: false, status: 404, json: async () => ({}) };
+    if (target.endsWith('/console/enterprises/personal/models')) {
+      return {
+        ok: true, status: 200,
+        json: async () => ({ code: 0, data: {
+          productFeaturesConfig: { ModelRateLimitCap: { lines: [{ freeId: 'hy4flash-free', paidId: 'hy4flash', displayName: 'Hy4 Flash' }] } },
+          models: [{ id: 'hy4flash-free', name: 'Hy4 flash', credits: 'x0.00' }],
+        } }),
+      };
+    }
+    if (target.endsWith('/v2/chat/rate-limit/progress')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { models: [{ model: 'hy4flash-free', percent: 10 }] } }) };
+    }
+    throw new Error('unexpected url ' + target);
+  };
+  const store = createCreditUsageStore({ dbPath: path.join(tempDir(t), 'credit-usage.db'), profileId: 'workbuddy-cn' });
+  const service = quota.createModelQuotaService({
+    PROFILE: { id: 'workbuddy-cn', apiHost: 'https://www.codebuddy.cn' },
+    CREDIT_USAGE_STORE: store,
+    log: () => {},
+    currentUid: () => 'u1',
+    currentAccount: () => ({ uid: 'u1' }),
+    readAccountToken: async () => 'token',
+    getCachedAccount: () => null,
+    listDailyUsage: async () => ({}),
+    syncCurrentUsage: async () => {},
+    refreshBilling: async () => false,
+  });
+  const result = await service.resolve();
+  assert.deepEqual(paths.slice(0, 2).map((url) => url.replace('https://www.codebuddy.cn', '')),
+    ['/v2/enterprises/personal/models', '/console/enterprises/personal/models']);
+  assert.equal(result.models.find((item) => item.id === 'hy4flash-free').remainPercent, 90);
+});

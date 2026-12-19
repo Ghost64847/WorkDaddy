@@ -4,6 +4,8 @@
  */
 'use strict';
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
 
 // ===== 与 daemon.js 同源的常量与函数（改动 daemon 时需同步此处）=====
 const WBS_SYSTEM_LEVEL_TOOLS = ['wsl', 'wsl.exe', 'wslconfig', 'wslconfig.exe', 'wmic', 'wmic.exe', 'sc', 'sc.exe', 'reg', 'reg.exe', 'schtasks', 'schtasks.exe'];
@@ -142,6 +144,25 @@ function freshSettings() {
   assert.strictEqual(s.sandbox.safeDeleteBulkThreshold, undefined);
   assert.ok(s.sandbox.dataSecurity === undefined || !('batchDeleteApprovalThreshold' in s.sandbox.dataSecurity));
   console.log('✓ 批量删除关闭：阈值键清理完成');
+}
+
+// 5. 全部开批量开关：整块可点、批量期间锁定并乐观同步、失败回滚、确认弹窗支持 Esc
+{
+  const src = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8');
+  assert.match(src, /<label class="wbs-nd-all-wrap"[^>]*>[\s\S]{0,240}<span class="wbs-switch wbs-nd-all-switch"><input type="checkbox" id="wbs-nd-all">[\s\S]{0,120}<span class="wbs-nd-all-label">全部开<\/span>[\s\S]{0,20}<\/label>/);
+  const start = src.indexOf('function bulkNoDisturb(enabled)');
+  const end = src.indexOf('/** 统一开关设置入口', start);
+  assert.ok(start > 0 && end > start, 'bulkNoDisturb block missing');
+  const bulk = src.slice(start, end);
+  assert.match(bulk, /ndSetBusy\(true\)/);
+  assert.match(bulk, /sw\.checked = enabled;/);
+  assert.match(bulk, /ndEnabledCount = enabled \? ND_DEFS\.length : 0;/);
+  assert.match(bulk, /previous\.forEach\(function \(item\) \{ item\.sw\.checked = item\.checked; \}\);/);
+  assert.match(bulk, /ndSyncFromSwitches\(\)/);
+  assert.match(bulk, /ndSetBusy\(false\)/);
+  assert.match(src, /wbs-nd-confirm-mask/);
+  assert.match(src, /function onKey\(e\)[\s\S]{0,260}cleanup\(\);\s*onCancel && onCancel\(\);/);
+  console.log('✓ 全部开批量开关：整块可点、批量期间锁定并乐观同步、失败回滚、Esc 可取消');
 }
 
 console.log('\n全部免打扰核心逻辑测试通过 ✅');

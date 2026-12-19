@@ -678,9 +678,16 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         会话内容与附件一致，忽略派生 artifact-index），已开启池的用户下次启动自动受控清理并备份；
 //         Hy4 额度标签补全 Flash；Windows 启动器并行启动 WorkBuddy 与后台服务，手动注入立即触发
 //         CDP 连接，取钥预热缩短主线程等待，修复更新后打开/加载特别慢。
+// 1.12.3：共享会话池开启后禁止切换账号（账号页切换按钮禁用，/api/switch、自动化切换与积分轮换建议
+//         均拒绝），会话页直接筛选全部账号，避免切号后归属迁移失败导致会话为空。
+// 1.12.4：修复国际版模型目录接口 404 导致 Hy4 Flash 额度不显示；国际版改用
+//         /console/enterprises/personal/models，免费模型额度进度同时查询 Hy4 Flash 与
+//         DeepSeek-V4.1-Flash，输入区额度徽标按当前所选免费模型显示；
+//         修复免打扰「全部开」批量开关状态不一致与文字不可点，批量期间锁定并乐观同步，
+//         失败回滚后重新读取真实状态，确认弹窗支持 Esc 取消。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.12.2';
-const DAEMON_BUILD_ID = 'release-1.12.2-shared-pool-dedupe-fast-startup';
+const DAEMON_VERSION = '1.12.4';
+const DAEMON_BUILD_ID = 'release-1.12.4-shared-pool-ai-quota';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -5134,6 +5141,9 @@ function automationSwitchAccount(account, options = {}) {
   const run = automationAccountSwitchTail.then(async () => {
     const uid = String(target.uid || '').trim();
     if (!uid) throw new Error('账号切换缺少 uid');
+    if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
+      throw new Error('共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池');
+    }
     const releaseAccountSwitch = await acquireAutomationAccountSwitch(options);
     let releaseRendererReload = null;
     try {
@@ -7114,6 +7124,7 @@ async function importSessionArchives(payload, targetUid, staged = false) {
   if (archives.length > MAX_SESSION_EXPORT_SESSIONS) throw new Error('单次最多导入 10000 个会话');
   const overrideUid = typeof targetUid === 'string' && targetUid.trim() ? validImportedSessionUid(targetUid) : '';
   const currentUid = String((currentAccount() || {}).uid || '').trim();
+  const poolOn = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
   const imported = [];
   const errors = [];
   for (const archive of archives) {
@@ -7121,7 +7132,7 @@ async function importSessionArchives(payload, targetUid, staged = false) {
     const oldId = String(record && record.id || '');
     if (!record || !isValidSessionId(oldId)) { errors.push('无效会话记录'); continue; }
     let ownerUid;
-    try { ownerUid = overrideUid || validImportedSessionUid(record.user_id || currentUid); }
+    try { ownerUid = overrideUid || validImportedSessionUid((poolOn && currentUid) || record.user_id || currentUid); }
     catch (error) { errors.push(error.message); continue; }
     const newId = crypto.randomUUID();
     try {
@@ -8013,6 +8024,7 @@ async function enableSharedSessionPool(options = {}) {
       },
     });
     if (removed) log(`[shared-pool] 已合并重复会话 removed=${removed} kept=${plan.keep.length} branches=${plan.branches.length} conflicts=${plan.conflicts.length} freedBytes=${freedBytes}`);
+    if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-enable').catch(() => {});
     return { settings, alreadyEnabled: false, deduped: settings.deduped, migrated, backupDir: backup.dir, warning, conflicts: plan.conflicts.length };
   } finally {
     if (release) { try { release(); } catch (_) {} }
@@ -14586,16 +14598,17 @@ function handleApi(req, res) {
           })
         .then((modelRateLimits) => {
           const withLimits = enriched.map((account) => Object.assign({}, account, { modelRateLimits: modelRateLimits[account.uid] || [] }));
+          const sharedPool = typeof sharedSessionPoolPublicStatus === 'function' ? sharedSessionPoolPublicStatus() : null;
           return listDailyUsage(withLimits, today)
           .then((summaries) => {
             const withUsage = withLimits.map((account) => summaries[account.uid]
               ? Object.assign({}, account, { todayUsage: summaries[account.uid] })
               : account);
-            return json(res, 200, { ok: true, checkinAutomationEnabled, current: currentAccount(), primaryUid: primaryAccountStore.get(), accountOrder: getAccountOrder(DATA_DIR), accounts: withUsage });
+            return json(res, 200, { ok: true, checkinAutomationEnabled, current: currentAccount(), primaryUid: primaryAccountStore.get(), accountOrder: getAccountOrder(DATA_DIR), sharedPool, accounts: withUsage });
           })
           .catch((error) => {
             log('[credits-usage] 读取本地今日用量失败: ' + error.message);
-            return json(res, 200, { ok: true, checkinAutomationEnabled, current: currentAccount(), primaryUid: primaryAccountStore.get(), accountOrder: getAccountOrder(DATA_DIR), accounts: withLimits });
+            return json(res, 200, { ok: true, checkinAutomationEnabled, current: currentAccount(), primaryUid: primaryAccountStore.get(), accountOrder: getAccountOrder(DATA_DIR), sharedPool, accounts: withLimits });
           });
         });
       });
@@ -14660,6 +14673,9 @@ function handleApi(req, res) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) return json(res, 400, { ok: false, error: 'uid 格式无效' });
       const current = currentAccount();
       if (!current || String(current.uid) !== uid) return json(res, 409, { ok: false, error: '当前账号已发生变化' });
+      if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
+        return json(res, 200, { ok: true, shouldSuggest: false });
+      }
       try {
         const file = accountBackupFile(uid);
         if (!fs.existsSync(file)) return json(res, 404, { ok: false, error: '账号备份不存在' });
@@ -15659,8 +15675,9 @@ function handleApi(req, res) {
   // archived=1 返回已归档会话；默认隐藏已归档会话，账号总额同样排除已归档。
   if (req.method === 'GET' && p === '/api/sessions') {
     normalizeAutoCopyLineages(DATA_DIR);
+    const poolOn = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
     const uidParam = url.searchParams.get('uid');
-    const uid = uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim();
+    const uid = poolOn ? '' : (uidParam === null ? (((currentAccount() || {}).uid || '').trim()) : uidParam.trim());
     const range = url.searchParams.get('range') || '7d';
     const archivedView = url.searchParams.get('archived') === '1';
     const rangeMs = sessionRangeMs(range);
@@ -17045,6 +17062,9 @@ function handleApi(req, res) {
     return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
+      if (typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled()) {
+        return json(res, 409, { ok: false, error: '共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池' });
+      }
       const releaseRendererReload = body.reload ? beginRendererReloadPriority() : null;
       let releaseAccountSwitch = null;
       try {
@@ -17613,6 +17633,7 @@ startupKeyReady.then(() => {
       }
       try { await healSharedPoolDuplicatesOnce('shared-pool-startup'); }
       catch (error) { log('[shared-pool] 启动合并重复会话失败: ' + error.message); }
+      if (typeof refreshWorkBuddySessionList === 'function') refreshWorkBuddySessionList(uid, 'shared-pool-startup').catch(() => {});
     })
     .catch((error) => log('[shared-pool] 启动归属对齐失败: ' + error.message));
 });

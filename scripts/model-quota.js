@@ -16,6 +16,14 @@ const MODEL_QUOTA_PROGRESS_BATCH_SIZE = 20;
 const MODEL_QUOTA_LOW_PERCENT = 20;
 const MODEL_QUOTA_TIMEOUT_MS = 8000;
 const MODEL_QUOTA_CATALOG_PATH = '/v2/enterprises/personal/models';
+const MODEL_QUOTA_AI_CATALOG_PATH = '/console/enterprises/personal/models';
+
+function modelQuotaCatalogPaths(profile) {
+  const id = String(profile && (profile.id || profile.profileId) || '').trim().toLowerCase();
+  return id === 'workbuddy-ai'
+    ? [MODEL_QUOTA_AI_CATALOG_PATH, MODEL_QUOTA_CATALOG_PATH]
+    : [MODEL_QUOTA_CATALOG_PATH, MODEL_QUOTA_AI_CATALOG_PATH];
+}
 
 // 本仓库约定的错误码语义：6000 是「今日用量已达上限」（模型用量限制），
 // 6004 只是「频率限制」（短时限流），不能拿它反推额度。
@@ -268,12 +276,42 @@ function normalizeModelQuotaRecord(record) {
 }
 
 function pickModelQuotaRecord(records, freeId) {
-  const key = String(freeId || '').toLowerCase();
+  const key = modelQuotaMatchKey(freeId);
   if (!key) return null;
   for (const record of records || []) {
     for (const name of record.models || []) {
-      if (String(name || '').toLowerCase() === key) return record;
+      if (modelQuotaMatchKey(name) === key) return record;
     }
+  }
+  return null;
+}
+
+/** 需要向官方进度接口查询额度的模型：免费额度行 + 目录中的免费模型。 */
+function modelQuotaProgressIds(catalog) {
+  const ids = new Set();
+  for (const line of (catalog && catalog.lines) || []) {
+    const id = String(line && line.freeId || '').trim();
+    if (id) ids.add(id);
+  }
+  for (const model of (catalog && catalog.models) || []) {
+    if (!model || !model.id) continue;
+    const id = String(model.id).trim();
+    if (!id) continue;
+    if (model.creditRate === 0 || /(?:^|-)free$/i.test(id)) ids.add(id);
+  }
+  return Array.from(ids);
+}
+
+function pickModelQuotaRecordForModel(records, model, line) {
+  const candidates = [];
+  if (line && line.freeId) candidates.push(line.freeId);
+  if (model && model.id) candidates.push(model.id);
+  if (model && Array.isArray(model.aliases)) {
+    for (const alias of model.aliases) candidates.push(alias);
+  }
+  for (const id of candidates) {
+    const record = pickModelQuotaRecord(records, id);
+    if (record) return record;
   }
   return null;
 }
@@ -302,17 +340,31 @@ function createModelQuotaService(deps) {
   const modelQuotaTokenBackfills = new Map();
 
   async function fetchModelQuotaCatalog(token) {
-    const res = await fetch(`${PROFILE.apiHost}${MODEL_QUOTA_CATALOG_PATH}`, {
-      headers: modelQuotaHeaders(token, false),
-      signal: AbortSignal.timeout(MODEL_QUOTA_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`模型目录接口 HTTP ${res.status}`);
-    const payload = await res.json();
-    if (!payload || (payload.code !== undefined && payload.code !== 0)) {
-      throw new Error((payload && payload.msg) || '模型目录接口返回异常');
+    let lastError = null;
+    for (const catalogPath of modelQuotaCatalogPaths(PROFILE)) {
+      let res;
+      try {
+        res = await fetch(`${PROFILE.apiHost}${catalogPath}`, {
+          headers: modelQuotaHeaders(token, false),
+          signal: AbortSignal.timeout(MODEL_QUOTA_TIMEOUT_MS),
+        });
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      if (res.status === 404) {
+        lastError = new Error(`模型目录接口 HTTP ${res.status}`);
+        continue;
+      }
+      if (!res.ok) throw new Error(`模型目录接口 HTTP ${res.status}`);
+      const payload = await res.json();
+      if (!payload || (payload.code !== undefined && payload.code !== 0)) {
+        throw new Error((payload && payload.msg) || '模型目录接口返回异常');
+      }
+      const data = payload.data || payload;
+      return { lines: normalizeModelQuotaLines(data), models: normalizeModelQuotaModels(data) };
     }
-    const data = payload.data || payload;
-    return { lines: normalizeModelQuotaLines(data), models: normalizeModelQuotaModels(data) };
+    throw lastError || new Error('模型目录接口不可用');
   }
 
   async function loadModelQuotaCatalog(uid, token) {
@@ -573,8 +625,8 @@ function createModelQuotaService(deps) {
       else if (typeof deps.refreshBilling === 'function') await deps.refreshBilling(uid, { from: stamp - 2 * MODEL_QUOTA_PERIOD_MS, token });
     } catch (_) {}
     const catalog = await loadModelQuotaCatalog(uid, token).catch(() => ({ lines: [], models: [] }));
-    const freeIds = catalog.lines.map((line) => line.freeId);
-    const records = freeIds.length ? await loadModelQuotaProgress(uid, token, freeIds).catch(() => []) : [];
+    const progressIds = modelQuotaProgressIds(catalog);
+    const records = progressIds.length ? await loadModelQuotaProgress(uid, token, progressIds).catch(() => []) : [];
     const day = todayStr();
     const limits = await STORE.listModelRateLimits([uid])
       .then((all) => (all && all[uid]) || [])
@@ -669,7 +721,7 @@ function createModelQuotaService(deps) {
       const key = modelQuotaMatchKey(model.id);
       const keys = [key].concat((model.aliases || []).map(modelQuotaMatchKey).filter(Boolean));
       const line = catalog.lines.find((item) => modelQuotaMatchKey(item.freeId) === key) || null;
-      const record = line ? pickModelQuotaRecord(records, line.freeId) : null;
+      const record = pickModelQuotaRecordForModel(records, model, line);
       let limit = null;
       for (const item of limits) {
         if (!item || keys.indexOf(modelQuotaMatchKey(item.modelId)) === -1) continue;
@@ -818,7 +870,7 @@ function createModelQuotaService(deps) {
       });
     }
     // 先能用的，再限流中的，再估得出剩余的，最后按倍率从低到高：关键行不滚动就能看到。
-    const rank = (row) => (row.freeId ? 0 : (row.limitResetAt ? 1 : (row.estimatePercent !== null ? 2 : 3)));
+    const rank = (row) => (row.freeId || (row.creditRate === 0 && typeof row.remainPercent === 'number') ? 0 : (row.limitResetAt ? 1 : (row.estimatePercent !== null ? 2 : 3)));
     models.sort((a, b) => {
       const diff = rank(a) - rank(b);
       if (diff) return diff;
@@ -873,6 +925,9 @@ module.exports = {
   createModelQuotaService,
   MODEL_QUOTA_EXHAUST_REASON,
   MODEL_QUOTA_TOKEN_METRIC,
+  modelQuotaCatalogPaths,
+  modelQuotaProgressIds,
+  pickModelQuotaRecordForModel,
   normalizeModelQuotaLines,
   normalizeModelQuotaModels,
   normalizeModelQuotaBadges,

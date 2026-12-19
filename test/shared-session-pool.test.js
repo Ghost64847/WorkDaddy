@@ -262,3 +262,117 @@ test('one-time shared pool startup healing removes unlinked copies, backs up and
   const second = await h.ctx.healSharedPoolDuplicatesOnce('test');
   assert.equal(second, null, 'revision marker must prevent repeat scans on every startup');
 });
+
+test('pool mode rejects manual switch requests and automated account switching', async () => {
+  const routeStart = daemonSource.indexOf("  if (req.method === 'POST' && p === '/api/switch')");
+  const routeEnd = daemonSource.indexOf('\n  return json(res, 404', routeStart);
+  assert.ok(routeStart > 0 && routeEnd > routeStart);
+  let switches = 0;
+  const routeCtx = vm.createContext({
+    readBody: async req => req.body,
+    json: (_, status, body) => ({ status, body }),
+    sharedSessionPoolEnabled: () => true,
+    switchAccountForProfile: () => { switches++; return { uid: 'two' }; },
+  });
+  vm.runInContext('async function switchRoute(req, res) { const p = "/api/switch";\n' + daemonSource.slice(routeStart, routeEnd) + '\n}', routeCtx);
+  const rejected = await routeCtx.switchRoute({ method: 'POST', body: { uid: 'two', reload: true } }, {});
+  assert.equal(rejected.status, 409);
+  assert.match(rejected.body.error, /共享会话池已开启.*不能切换账号/);
+  assert.equal(switches, 0, 'pool mode must reject before replacing auth or reloading');
+
+  const autoStart = daemonSource.indexOf('function automationSwitchAccount(');
+  const autoEnd = daemonSource.indexOf('function automationNotificationNamespace(', autoStart);
+  assert.ok(autoStart > 0 && autoEnd > autoStart);
+  let acquired = 0;
+  const autoCtx = vm.createContext({
+    automationAccountSwitchTail: Promise.resolve(),
+    sharedSessionPoolEnabled: () => true,
+    acquireAutomationAccountSwitch: async () => { acquired++; return () => {}; },
+    currentAccount: () => ({ uid: 'one' }),
+    log: () => {},
+  });
+  vm.runInContext(daemonSource.slice(autoStart, autoEnd), autoCtx);
+  await assert.rejects(autoCtx.automationSwitchAccount({ uid: 'two' }), /共享会话池已开启.*不能切换账号/);
+  assert.equal(acquired, 0, 'automation switching must fail before acquiring the switch lock');
+});
+
+test('pool mode always lists sessions from all accounts while normal mode still filters by uid', async () => {
+  const start = daemonSource.indexOf("  if (req.method === 'GET' && p === '/api/sessions')");
+  const end = daemonSource.indexOf('  // Lightweight sidebar index', start);
+  assert.ok(start > 0 && end > start);
+  const rows = [
+    { id: 'a', user_id: 'one', title: 'A', cwd: '/repo', created_at: 1, updated_at: 1, last_activity_at: 1 },
+    { id: 'b', user_id: 'two', title: 'B', cwd: '/repo', created_at: 2, updated_at: 2, last_activity_at: 2 },
+  ];
+  const build = (poolOn) => {
+    const queries = [];
+    const ctx = vm.createContext({
+      req: { method: 'GET' }, p: '/api/sessions', res: {},
+      PROFILE: { kind: 'workbuddy', dataRoot: '/tmp' },
+      DATA_DIR: '/tmp/workdaddy',
+      normalizeAutoCopyLineages: () => {},
+      canonicalWorkspace: lib.canonicalWorkspace,
+      currentAccount: () => ({ uid: 'one' }),
+      sharedSessionPoolEnabled: () => poolOn,
+      sessionRangeMs: () => 0,
+      sqliteQuery: async (sql, params = []) => { queries.push(params); return rows; },
+      getAutoCopyRules: () => ({ allSessions: false, sessionIds: [], workspaces: [], allLineages: {}, branchSessionIds: [] }),
+      dedupeAutoCopySessionRows: list => list,
+      readSessionArchiveMap: () => ({}),
+      sessionSync: { readSessionSizes: async () => new Map() },
+      isEmptyPendingDraftRow: () => false,
+      json: (_, status, body) => ({ status, body }),
+      queries,
+    });
+    vm.runInContext('async function sessionsRoute(req, res, url) {\n' + daemonSource.slice(start, end) + '\n}', ctx);
+    return ctx;
+  };
+  const pool = build(true);
+  const pooled = await pool.sessionsRoute(pool.req, pool.res, new URL('http://localhost/api/sessions?uid=one&range=all'));
+  assert.equal(pooled.status, 200);
+  assert.deepEqual(pooled.body.sessions.map(row => row.id), ['a', 'b']);
+  assert.equal(pooled.body.uid, '');
+  assert.deepEqual(Array.from(pool.queries[0]), [], 'pool mode must not add a user_id clause');
+
+  const normal = build(false);
+  const currentOnly = await normal.sessionsRoute(normal.req, normal.res, new URL('http://localhost/api/sessions?range=all'));
+  assert.equal(currentOnly.status, 200);
+  assert.deepEqual(Array.from(normal.queries[0]), ['one'], 'normal mode keeps filtering by the current account');
+});
+
+test('shared pool UI locks account switching and forces the all-accounts session filter', () => {
+  const accountsRenderStart = injectSource.indexOf('    function render(data)');
+  const accountsRender = injectSource.slice(accountsRenderStart, injectSource.indexOf('    function updateAccountSummary(', accountsRenderStart));
+  assert.match(accountsRender, /var poolOn = !!\(state\.sharedPool && state\.sharedPool\.enabled\)/);
+  assert.match(accountsRender, /' disabled aria-disabled="true"'/);
+  assert.match(injectSource, /共享会话池已开启，所有账号共用同一份会话，不能切换账号，请先关闭共享会话池/);
+  assert.match(injectSource, /function syncAccountSwitchButtons\(\)/);
+  assert.match(daemonSource, /const sharedPool = typeof sharedSessionPoolPublicStatus === 'function' \? sharedSessionPoolPublicStatus\(\) : null/);
+
+  const filterStart = injectSource.indexOf('    function updateSessionAccountSelect()');
+  const filterEnd = injectSource.indexOf('    // 加载账号下拉（当前账号', filterStart);
+  assert.ok(filterStart > 0 && filterEnd > filterStart);
+  const select = { value: '', disabled: false, title: '' };
+  const ctx = vm.createContext({
+    sessionsPane: { querySelector: selector => selector === '#wbs-sess-account-select' ? select : null },
+    sessionsState: { uid: 'other-account', sharedPool: { enabled: true } },
+  });
+  vm.runInContext(injectSource.slice(filterStart, filterEnd), ctx);
+  ctx.updateSessionAccountSelect();
+  assert.equal(ctx.sessionsState.uid, '', 'shared pool forces the all-accounts view');
+  assert.equal(select.value, '*');
+  assert.equal(select.disabled, true);
+  assert.match(select.title, /共享会话池已开启，直接显示全部账号会话/);
+  ctx.sessionsState.sharedPool = { enabled: false };
+  ctx.updateSessionAccountSelect();
+  assert.equal(ctx.sessionsState.uid, undefined, 'disabling the pool restores the current-account view');
+  assert.equal(select.value, '');
+  assert.equal(select.disabled, false);
+
+  const seamless = injectSource.slice(injectSource.indexOf('    function startSeamlessLogin('), injectSource.indexOf('    // ===== 主题系统'));
+  assert.match(seamless, /if \(sharedPoolEnabledNow\(\)\) \{[\s\S]*?已保存新账号「/);
+  assert.ok(seamless.indexOf('sharedPoolEnabledNow()') < seamless.indexOf('requestAccountSwitch({ uid: uid, reload: true })'));
+  const rotation = injectSource.slice(injectSource.indexOf('    function showRotationNotice(candidate)'), injectSource.indexOf('    function formatRotationEta('));
+  assert.match(rotation, /if \(sharedPoolEnabledNow\(\) \|\| !candidate \|\| !candidate\.uid\) return;/);
+  assert.match(daemonSource, /shouldSuggest: false \}\);[\s\S]{0,80}accountBackupFile\(uid\)/);
+});

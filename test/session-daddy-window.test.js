@@ -49,6 +49,38 @@ test('Hy4 quota chip detector only activates for Hy4 flash', () => {
   assert.equal(hidden.currentSelectedModelIsHy4Flash(), false);
 });
 
+test('quota chip selects the free row for Hy4 Flash and DeepSeek in the selected model', () => {
+  const visible = (textContent) => [{ getClientRects: () => [{}], textContent }];
+  const start = source.indexOf('    function currentSelectedModelIsHy4Flash()');
+  const end = source.indexOf('    function ensureHy4QuotaChip()', start);
+  const models = [
+    { id: 'hy4flash', name: 'Hy4 flash', creditRate: 0.03, freeId: '', remainPercent: null },
+    { id: 'hy4flash-free', name: 'Hy4 flash', creditRate: 0, freeId: '', remainPercent: 40 },
+    { id: 'deepseek-v4.1-flash', name: 'DeepSeek-V4.1-Flash', creditRate: 0, freeId: 'deepseek-v4.1-flash', remainPercent: 75 },
+    { id: 'deepseek-v4.1-flash-sg', name: 'DeepSeek-V4.1-Flash', creditRate: 0.11, freeId: '', remainPercent: null },
+    { id: 'auto', name: 'Fast', creditRate: 0.15, freeId: '', remainPercent: null },
+  ];
+  const load = (label) => {
+    const ctx = vm.createContext({
+      document: { querySelectorAll: (selector) => selector === '.cr-model-selector__trigger-label' ? visible(label) : [] },
+      conversationUsage: { quota: { models } },
+    });
+    vm.runInContext(source.slice(start, end), ctx);
+    return ctx;
+  };
+  const hy4 = load('Hy4 flash');
+  assert.equal(hy4.selectedModelQuotaRow().id, 'hy4flash-free');
+  assert.equal(hy4.modelQuotaRowHasOfficialQuota(hy4.selectedModelQuotaRow()), true);
+  const deepseek = load('DeepSeek-V4.1-Flash');
+  assert.equal(deepseek.selectedModelQuotaRow().id, 'deepseek-v4.1-flash');
+  assert.equal(deepseek.modelQuotaRowHasOfficialQuota(deepseek.selectedModelQuotaRow()), true);
+  const fast = load('Fast');
+  assert.equal(fast.selectedModelQuotaRow().id, 'auto');
+  assert.equal(fast.modelQuotaRowHasOfficialQuota(fast.selectedModelQuotaRow()), false);
+  assert.match(source, /function selectedModelQuotaRow\(root\)/);
+  assert.match(source, /wbsTranslateString\(' 额度 ', WBS_LANGUAGE\)/);
+});
+
 
 test('Hy4 quota chip label includes Flash to match the selected model name', () => {
   assert.match(source, /'Hy4 Flash 额度 ':/);

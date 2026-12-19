@@ -142,6 +142,8 @@ function parseFile(file, root, options) {
   for (const line of text.split(/\r?\n/)) {
     if (!line || line.charCodeAt(0) !== 123) continue;
     stats.lines++;
+    // 不含 "usage" 字段的行不可能产出调用记录，跳过昂贵的 JSON.parse。
+    if (line.indexOf('"usage"') === -1) continue;
     let record;
     try { record = JSON.parse(line); } catch (_) { stats.badJson++; continue; }
     if (!record || typeof record !== 'object' || record.isSnapshotUpdate) continue;
@@ -173,11 +175,20 @@ function parseFile(file, root, options) {
   return { relative, calls, stats };
 }
 
+// 缓存文件可达数百 MB：按 mtime/size 记住最近一次解析结果，避免每次请求都同步
+// 重读并 JSON.parse 整个缓存（实测 234MB：读 0.5s + 解析 0.75s，期间阻塞事件循环）。
+let cacheMemo = { file: '', mtimeMs: 0, size: 0, data: null };
+
 function readCache(file) {
   if (!file) return null;
   try {
+    const st = fs.statSync(file);
+    if (cacheMemo.file === file && cacheMemo.mtimeMs === st.mtimeMs && cacheMemo.size === st.size && cacheMemo.data) {
+      return cacheMemo.data;
+    }
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!data || data.version !== CACHE_VERSION || !data.files) return null;
+    cacheMemo = { file, mtimeMs: st.mtimeMs, size: st.size, data };
     return data;
   } catch (_) { return null; }
 }
@@ -189,6 +200,10 @@ function writeCache(file, data) {
     const temp = file + '.tmp-' + process.pid;
     fs.writeFileSync(temp, JSON.stringify(data), 'utf8');
     fs.renameSync(temp, file);
+    try {
+      const st = fs.statSync(file);
+      cacheMemo = { file, mtimeMs: st.mtimeMs, size: st.size, data };
+    } catch (_) {}
   } catch (_) { /* 缓存写失败不影响查询 */ }
 }
 

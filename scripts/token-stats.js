@@ -11,6 +11,9 @@ const TOKEN_FIELDS = {
   cacheWrite: ['cache_write_input_tokens', 'cacheWriteInputTokens', 'cache_creation_input_tokens', 'cache_write_tokens', 'prompt_cache_write_tokens', 'cacheWriteTokens', 'cachedWriteTokens'],
 };
 
+// 快速预筛：不含任何 token 用量字段名的行不可能产出用量记录，跳过昂贵的 JSON.parse。
+const USAGE_FIELD_HINT = new RegExp('"(?:' + Array.from(new Set(Object.values(TOKEN_FIELDS).flat())).join('|') + ')"\\s*:');
+
 function numberField(value, fields) {
   for (const field of fields) {
     const number = Number(value && value[field]);
@@ -211,6 +214,16 @@ function parseRecords(root, options = {}) {
     catch (_) { parseErrors++; parseErrorFiles.add(relative); continue; }
     for (const line of lines) {
       if (!line.trim()) continue;
+      if (!USAGE_FIELD_HINT.test(line)) {
+        // 快速跳过不含用量字段的行，同时保持原有 parseErrors 统计口径。
+        const candidate = options.legacyParseErrors
+          ? /^\s*[\[{]/.test(line)
+          : /^\s*\{/.test(line) && /"(?:usage|input_tokens|output_tokens|model)"/i.test(line);
+        if (candidate) {
+          try { JSON.parse(line); } catch (_) { parseErrors++; parseErrorFiles.add(relative); }
+        }
+        continue;
+      }
       let record;
       try { record = JSON.parse(line); } catch (_) {
         // Only object-like lines are likely structured records. WorkBuddy may
@@ -303,11 +316,20 @@ function cacheFile(root, options = {}) {
   return options.cacheFile || path.join(root, '.workdaddy-token-stats-cache.json');
 }
 
+// 缓存文件可达数百 MB：按 mtime/size 记住最近一次解析结果，避免每次请求都同步
+// 重读并 JSON.parse 整个缓存（期间阻塞 daemon 事件循环）。
+let statsCacheMemo = { file: '', mtimeMs: 0, size: 0, value: null };
+
 function readCache(file) {
   try {
+    const st = fs.statSync(file);
+    if (statsCacheMemo.file === file && statsCacheMemo.mtimeMs === st.mtimeMs && statsCacheMemo.size === st.size && statsCacheMemo.value) {
+      return statsCacheMemo.value;
+    }
     const value = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!value || value.version !== CACHE_VERSION || !Array.isArray(value.historicalBuckets) || !value.todayFiles || typeof value.todayFiles !== 'object') return null;
     if (Object.values(value.todayFiles).some(item => !item || !Array.isArray(item.entries))) return null;
+    statsCacheMemo = { file, mtimeMs: st.mtimeMs, size: st.size, value };
     return value;
   } catch (_) { return null; }
 }
@@ -328,6 +350,10 @@ function writeCache(file, payload) {
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
     fs.renameSync(tmp, file);
+    try {
+      const st = fs.statSync(file);
+      statsCacheMemo = { file, mtimeMs: st.mtimeMs, size: st.size, value: payload };
+    } catch (_) {}
     return true;
   } catch (_) { return false; /* cache failure must not break statistics */ }
 }
@@ -542,6 +568,41 @@ function subagentParent(relativePath) {
 
 // 任意毫秒时间窗的模型维度 token 消耗：额度反推按「触发限额前 24 小时」和
 // 本账号周期窗口精确取区间（含缓存未命中输入 + 输出 + 缓存写入，计入子智能体）。
+// 按文件缓存解析出的用量记录（仅 usage 元数据，不含消息正文）。窗口查询会按 mtime
+// 跳过窗口起点之前就不再写入的文件；同一文件未变化时复用解析结果，避免每次打开
+// 面板都对几十 GB 的转录做同步全量 JSON.parse，阻塞 daemon 事件循环。
+const windowParseCache = new Map();
+const WINDOW_PARSE_CACHE_LIMIT = 6000;
+const WINDOW_MTIME_SLACK_MS = 10 * 60 * 1000;
+
+function parseWindowFileRecords(root, file, options, now) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return null; }
+  const cacheable = typeof options.readRecords !== 'function';
+  const cached = cacheable ? windowParseCache.get(file) : null;
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    windowParseCache.delete(file);
+    windowParseCache.set(file, cached);
+    return cached.records;
+  }
+  const parsed = parseRecords(root, {
+    ...options,
+    now,
+    lowerBound: 0,
+    upperBound: Number.MAX_SAFE_INTEGER,
+    files: [file],
+    sourceSession: (f) => subagentParent(path.relative(root, f)) || path.posix.basename(String(f || '').split(path.sep).join('/'), '.jsonl'),
+  });
+  const records = parsed.records;
+  if (cacheable) {
+    if (windowParseCache.size >= WINDOW_PARSE_CACHE_LIMIT) {
+      windowParseCache.delete(windowParseCache.keys().next().value);
+    }
+    windowParseCache.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, records });
+  }
+  return records;
+}
+
 function scanTokenWindow(root, options = {}) {
   const from = Number(options.from);
   const to = Number(options.to);
@@ -549,24 +610,26 @@ function scanTokenWindow(root, options = {}) {
     return { models: [], total: 0, totals: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 } };
   }
   const now = Number(options.now) || Date.now();
-  const files = Array.isArray(options.files) ? options.files : allJsonlFiles(root, options.maxFiles || 5000);
-  const parsed = parseRecords(root, {
-    ...options,
-    now,
-    lowerBound: 0,
-    upperBound: Number.MAX_SAFE_INTEGER,
-    files,
-    sourceSession: (file) => subagentParent(path.relative(root, file)) || path.posix.basename(String(file || '').split(path.sep).join('/'), '.jsonl'),
+  const allFiles = Array.isArray(options.files) ? options.files : allJsonlFiles(root, options.maxFiles || 5000);
+  // 文件最后写入时间早于窗口起点的，不可能含窗口内的记录：跳过整文件读取。
+  const files = allFiles.filter((file) => {
+    try { return fs.statSync(file).mtimeMs >= from - WINDOW_MTIME_SLACK_MS; } catch (_) { return false; }
   });
-  for (const entry of parsed.records) {
+  const records = [];
+  for (const file of files) {
+    const list = parseWindowFileRecords(root, file, options, now);
+    if (!list || !list.length) continue;
+    for (const item of list) records.push(item);
+  }
+  for (const entry of records) {
     const parent = subagentParent(entry.file);
     if (parent) {
       entry.sourceSession = parent;
       entry.account = '';
     }
   }
-  const deduped = distinctRecords(parsed.records, options)
-    .filter((record) => record.timestamp >= from && record.timestamp < to);
+  const inWindow = records.filter((record) => record.timestamp >= from && record.timestamp < to);
+  const deduped = distinctRecords(inWindow, options);
   const accountFilter = String(options.account || '').trim();
   const byModel = new Map();
   const totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0, calls: 0 };

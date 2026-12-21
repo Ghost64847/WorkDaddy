@@ -696,9 +696,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         失败/未确认按递增间隔后台重试并落盘待迁移状态（重启可恢复）；CodeDaddy 切号同样
 //         迁移共享池归属；会话页空列表时检测归属错位并提供「切回当前账号」一键修复；
 //         账号页、自动化切号与积分轮换建议恢复可切号。
+// 1.13.1：修复 issue #23 使用中掉登录——打开账号面板的后台批量刷新跳过当前
+//         正在使用的账号（含多设备），避免 WorkDaddy 与官方客户端交替轮换 refresh
+//         token 互相顶成 revoked；切号前等待进行中的刷新落盘并备份实时登录态。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.13.0';
-const DAEMON_BUILD_ID = 'release-1.13.0-shared-pool-switch';
+const DAEMON_VERSION = '1.13.1';
+const DAEMON_BUILD_ID = 'release-1.13.1-active-account-refresh-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -2982,11 +2985,23 @@ function restorePendingOwnershipMigration() {
 
 async function switchAccountForProfile(uid, options = {}) {
   await captureSessionPins();
+  // 等待进行中的 token 刷新落盘后再切号：刷新写回官方登录文件与 switchTo 写入
+  // 若交错，会让官方客户端短时间内看到两个账号的认证态，触发 storage_changed
+  // 掉登录（issue #23）。刷新任务自带 uid 去重，这里只等待、不重复发起。
+  if (typeof accountTokenRefreshes !== 'undefined' && accountTokenRefreshes.size) {
+    await Promise.allSettled(Array.from(accountTokenRefreshes.values()));
+  }
   if (!codeBuddyNative) {
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
       backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
     if (sharing && sharing.resumed) log('[switch] 共享个性化来源已变化，已按上次共享副本继续同步');
     if (sharing && sharing.reason === 'source-changed') log('[switch] 共享个性化没有可用来源，本次切换跳过个性化同步');
+    // 切号前先备份实时登录态：官方客户端可能已自行轮换 token，若不回写备份，
+    // 切走后旧账号的备份仍是过期凭据，切回时会因 revoked 掉登录（issue #23）。
+    if (typeof fs !== 'undefined' && typeof backupCurrent === 'function' &&
+        typeof AUTH_FILE === 'string' && AUTH_FILE && fs.existsSync(AUTH_FILE)) {
+      backupCurrent(DATA_DIR, log);
+    }
     let switched;
     try { switched = await switchTo(DATA_DIR, uid, log); }
     catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
@@ -6339,6 +6354,14 @@ async function refreshAllAccountTokensOnPanelOpen() {
       while (next < accounts.length) {
         const index = next++;
         const uid = accounts[index].uid;
+        // 当前账号正在被官方客户端使用（含多设备登录）：后台强制轮换它的 refresh
+        // token 会与官方客户端自己的刷新交替进行，把对方的 token 顶成 revoked，
+        // WorkBuddy 据此判定 authentication.storage_changed 并掉登录（issue #23）。
+        // 这类活跃账号由官方客户端自行刷新，WorkDaddy 只维护备份，不主动轮换。
+        if (isCurrentAccountUid(uid)) {
+          results[index] = { refreshed: false, skipped: true, failed: false, reason: 'active-account' };
+          continue;
+        }
         try {
           const result = await refreshAccountBackupToken(uid, { dailyKeepalive: true, force: true });
           results[index] = { refreshed: result.refreshed === true, skipped: result.skipped === true, failed: !!result.error };

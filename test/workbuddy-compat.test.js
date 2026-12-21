@@ -282,17 +282,26 @@ test('Windows encrypted-field lookup keeps WorkBuddy key providers available for
 /** 独立子进程里加载 lib.js（HOME/APPDATA 指向临时目录），返回 JSON 结果。 */
 function runLibInChild(root, expression, envExtra = {}) {
   const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); process.stdout.write(JSON.stringify(${expression}))`;
+  const env = {
+    ...process.env,
+    HOME: root,
+    LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
+    APPDATA: path.join(root, 'AppData', 'Roaming'),
+    XDG_DATA_HOME: path.join(root, '.local', 'share'),
+    XDG_CONFIG_HOME: path.join(root, '.config'),
+  };
+  // 宿主 WorkBuddy 进程注入的 WORKBUDDY_CONFIG_DIR / CODEBUDDY_CONFIG_DIR 会被
+  // profiles.resolveWorkBuddyDataRoot 采信，把 dataRoot 拉回真实 ~/.workbuddy，
+  // 让隔离失效并可能写到真实登录文件（issue #23）。子进程隔离先清掉这些宿主变量，
+  // 再套用调用方显式传入的 envExtra（例如用例特意构造的 WBSWITCH_AUTH_FILE）。
+  delete env.WORKBUDDY_CONFIG_DIR;
+  delete env.CODEBUDDY_CONFIG_DIR;
+  delete env.WORKBUDDY_DATA_FOLDER_NAME;
+  delete env.WBSWITCH_AUTH_FILE;
+  Object.assign(env, envExtra);
   const result = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      HOME: root,
-      LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
-      APPDATA: path.join(root, 'AppData', 'Roaming'),
-      XDG_DATA_HOME: path.join(root, '.local', 'share'),
-      XDG_CONFIG_HOME: path.join(root, '.config'),
-      ...envExtra,
-    },
+    env,
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout || 'null');

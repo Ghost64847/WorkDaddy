@@ -66,7 +66,7 @@ const PROFILES = {
     sessionDb: path.join(home, '.workbuddy', 'workbuddy.db'),
     modelsFile: path.join(home, '.workbuddy', 'models.json'),
     // billing/积分/签到/无感登录 API host（与 auth.domain 一致；国际版为 www.workbuddy.ai）
-    apiHost: 'https://www.codebuddy.cn',
+    apiHost: 'https://www.workbuddy.cn',
     capabilities: { accounts: true, sessions: true, models: true, stashPrompt: true, theme: true, checkin: true, growthDaily: true, sharedPool: true },
     targetHints: ['workbuddy'],
   },

@@ -169,6 +169,7 @@ const {
   getAccountOrder,
   setAccountOrder,
   setAccountNote,
+  isAccountMultiDevice,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
 const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
@@ -701,7 +702,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         token 互相顶成 revoked；切号前等待进行中的刷新落盘并备份实时登录态。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.13.1';
-const DAEMON_BUILD_ID = 'release-1.13.1-active-account-refresh-fix';
+const DAEMON_BUILD_ID = 'release-1.13.1-auth-domain-active-refresh-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -2128,6 +2129,9 @@ function buildSeamlessAuthFile(tokenData, accData, accountSnapshot) {
     const issuer = tokenIssuerOrigin(accessToken);
     if (issuer) domain = issuer.replace(/^https?:\/\//i, '').split('/')[0];
   }
+  if (!domain && typeof WB_API_ENDPOINT === 'string' && WB_API_ENDPOINT) {
+    try { domain = new URL(WB_API_ENDPOINT).hostname; } catch (_) {}
+  }
   let expiresAt = normTs(rawToken.expiresAt != null ? rawToken.expiresAt : rawToken.expires_at);
   if (expiresAt == null) {
     const expiresIn = Number(rawToken.expiresIn != null ? rawToken.expiresIn : rawToken.expires_in);
@@ -2992,15 +2996,22 @@ async function switchAccountForProfile(uid, options = {}) {
     await Promise.allSettled(Array.from(accountTokenRefreshes.values()));
   }
   if (!codeBuddyNative) {
+    const targetUid = String(uid || '');
+    let sourceUid = String((currentAccount() || {}).uid || '');
     const sharing = PROFILE.kind === 'workbuddy' ? syncSharedPersonaForSwitch({ dataRoot: PROFILE.dataRoot,
-      backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid: String((currentAccount() || {}).uid || ''), targetUid: String(uid) }) : null;
+      backupRoot: DATA_DIR, accounts: listAccounts(DATA_DIR), sourceUid, targetUid }) : null;
     if (sharing && sharing.resumed) log('[switch] 共享个性化来源已变化，已按上次共享副本继续同步');
     if (sharing && sharing.reason === 'source-changed') log('[switch] 共享个性化没有可用来源，本次切换跳过个性化同步');
     // 切号前先备份实时登录态：官方客户端可能已自行轮换 token，若不回写备份，
     // 切走后旧账号的备份仍是过期凭据，切回时会因 revoked 掉登录（issue #23）。
-    if (typeof fs !== 'undefined' && typeof backupCurrent === 'function' &&
+    // 进行中的刷新已在函数开头全部等待落盘，这里只读取当前最新登录文件。
+    sourceUid = String((currentAccount() || {}).uid || '') || sourceUid;
+    if (typeof fs !== 'undefined' && typeof backupCurrent === 'function' && sourceUid &&
         typeof AUTH_FILE === 'string' && AUTH_FILE && fs.existsSync(AUTH_FILE)) {
-      backupCurrent(DATA_DIR, log);
+      try { backupCurrent(DATA_DIR, log); }
+      catch (error) {
+        log(`[switch] 切换前备份当前账号失败: ${error && error.message || error}`);
+      }
     }
     let switched;
     try { switched = await switchTo(DATA_DIR, uid, log); }
@@ -4622,7 +4633,8 @@ async function quitWorkBuddy() {
   }
 
   // 先尝试正常退出（给 Electron 一次处理机会），再强制 kill 并验证。
-  await runCommand('osascript', ['-e', `tell application "${WORKBUDDY_APP_NAME}" to quit`]);
+  // osascript 可能等待系统自动化授权/无响应，超时后由 pkill 兜底，避免假退出卡死。
+  await runCommand('osascript', ['-e', `tell application "${WORKBUDDY_APP_NAME}" to quit`], { timeoutMs: 3000 });
   if (await waitForWorkBuddyExit(2500)) return true;
   await runCommand('pkill', ['-f', WORKBUDDY_APP]);
   if (await waitForWorkBuddyExit(2500)) return true;
@@ -6172,6 +6184,30 @@ function listAccountsWithRuntimeTokenCache() {
   });
 }
 
+function isLegacyWorkBuddyCnDomain(auth) {
+  if (PROFILE.id !== 'workbuddy-cn') return false;
+  let profileHost = '';
+  try { profileHost = new URL(PROFILE.apiHost).hostname.toLowerCase(); } catch (_) { return false; }
+  if (profileHost !== 'www.workbuddy.cn') return false;
+  const raw = auth && (auth.domain || '');
+  let host = '';
+  try {
+    host = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(String(raw)) ? String(raw) : `https://${String(raw)}`).hostname.toLowerCase();
+  } catch (_) { return false; }
+  return host === 'codebuddy.cn' || host.endsWith('.codebuddy.cn');
+}
+
+function accountBackupNeedsWorkBuddyDomainMigration(uid) {
+  if (PROFILE.id !== 'workbuddy-cn' || !uid) return false;
+  try {
+    const raw = JSON.parse(fs.readFileSync(accountBackupFile(uid), 'utf8'));
+    const auth = raw && raw.auth && typeof raw.auth === 'object' ? raw.auth : {};
+    return isLegacyWorkBuddyCnDomain(auth);
+  } catch (_) {
+    return false;
+  }
+}
+
 /** 刷新备份账号凭证：临期惰性刷新，或当天尚未成功刷新时执行保活。 */
 async function refreshAccountBackupToken(uid, options = {}) {
   if (accountTokenRefreshes.has(uid)) return accountTokenRefreshes.get(uid);
@@ -6266,7 +6302,7 @@ async function performAccountTokenRefresh(uid, options) {
     if (cached && cached.signature !== sourceSignature) backupAuthRuntimeCache.delete(uid);
     if (cached && cached.signature === sourceSignature && cached.pendingPersistence) {
       const persisted = persistRefreshedAccount(uid, file, root, stored, sourceSignature, sourceText);
-      if (persisted.persisted && isCurrent) return Object.assign(persisted, await syncRefreshedLiveAuth(uid, root, null));
+      if (persisted.persisted && (isCurrent || isCurrentAccountUid(uid))) return Object.assign(persisted, await syncRefreshedLiveAuth(uid, root, null));
       return persisted;
     }
   } catch (_) {
@@ -6300,6 +6336,11 @@ async function performAccountTokenRefresh(uid, options) {
   }
   const auth = root && root.auth && typeof root.auth === 'object' ? root.auth : null;
   if (!auth) return { root, skipped: true, reason: 'no-auth' };
+  // 多设备账号的 refresh token 可能已被其他设备轮换：本机只读/备份现有凭据，
+  // 不主动调用刷新接口，避免把另一台设备踢下线或触发服务端吊销。
+  if (typeof isAccountMultiDevice === 'function' && isAccountMultiDevice(DATA_DIR, uid)) {
+    return { root, skipped: true, multiDevice: true };
+  }
   const now = Date.now();
   const persisted = persistedTokenRefreshState(uid, sourceSignature);
   const authLastRefreshTime = normalizeTokenTimestamp(auth.lastRefreshTime) || 0;
@@ -6308,11 +6349,13 @@ async function performAccountTokenRefresh(uid, options) {
   const lastRefreshDay = lastRefreshTime === null ? null : todayStr(new Date(lastRefreshTime));
   const dailyDue = options.dailyKeepalive === true &&
     (lastRefreshDay === null || lastRefreshDay !== todayStr(new Date(now)));
+  const legacyCnDomain = isLegacyWorkBuddyCnDomain(auth);
   if (isCurrent) {
     // 当前账号的官方客户端会自行刷新；只有访问令牌临近过期/过期时才代为刷新，
-    // 避免每天打开面板就轮换正在使用的 refresh token。
-    if (!shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
-  } else {
+    // 避免每天打开面板就轮换正在使用的 refresh token。旧 codebuddy.cn 域令牌
+    // 需要通过当前 workbuddy.cn 接口刷新迁移，不再因访问令牌尚未过期而跳过。
+    if (!legacyCnDomain && !shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
+  } else if (!legacyCnDomain) {
     if (options.dailyKeepalive === true && !dailyDue) return { root, skipped: true };
     if (options.force !== true && !dailyDue && !shouldRefreshAccessToken(auth, now)) return { root, skipped: true };
   }
@@ -6336,7 +6379,7 @@ async function performAccountTokenRefresh(uid, options) {
   backupAuthRuntimeCache.set(uid, { signature: sourceSignature, root: nextRoot, pendingPersistence: true });
   const persistedResult = persistRefreshedAccount(uid, file, nextRoot, stored, sourceSignature, sourceText);
   if (!persistedResult.persisted) return persistedResult;
-  if (isCurrent) return Object.assign(persistedResult, await syncRefreshedLiveAuth(uid, nextRoot, liveSnapshot));
+  if (isCurrent || isCurrentAccountUid(uid)) return Object.assign(persistedResult, await syncRefreshedLiveAuth(uid, nextRoot, liveSnapshot));
   return persistedResult;
 }
 
@@ -6359,8 +6402,12 @@ async function refreshAllAccountTokensOnPanelOpen() {
         // WorkBuddy 据此判定 authentication.storage_changed 并掉登录（issue #23）。
         // 这类活跃账号由官方客户端自行刷新，WorkDaddy 只维护备份，不主动轮换。
         if (isCurrentAccountUid(uid)) {
-          results[index] = { refreshed: false, skipped: true, failed: false, reason: 'active-account' };
-          continue;
+          // 旧 codebuddy.cn 域的当前账号仍需通过 workbuddy.cn 刷新迁移一次，
+          // 其余活跃账号由官方客户端自行刷新，WorkDaddy 不主动轮换。
+          if (!accountBackupNeedsWorkBuddyDomainMigration(uid)) {
+            results[index] = { refreshed: false, skipped: true, failed: false, reason: 'active-account' };
+            continue;
+          }
         }
         try {
           const result = await refreshAccountBackupToken(uid, { dailyKeepalive: true, force: true });

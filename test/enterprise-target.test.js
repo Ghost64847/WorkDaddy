@@ -417,7 +417,7 @@ test('macOS official app keeps the canonical auth filename', () => {
       profileId: 'workbuddy-cn', platform: 'darwin', home,
     });
     assert.equal(target.authFile, canonical);
-    assert.equal(target.apiHost, 'https://www.codebuddy.cn');
+    assert.equal(target.apiHost, 'https://www.workbuddy.cn');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

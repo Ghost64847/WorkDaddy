@@ -49,8 +49,19 @@ test('account notes survive backup refresh and ordering without changing auth fi
   assert.deepEqual(lib.setAccountNote(dir, { uid: 'a', note: '工作账号\n下周续费' }), { uid: 'a', note: '工作账号\n下周续费' });
   lib.updateMeta(dir, { uid: 'a', nickname: 'refreshed' });
   assert.equal(lib.listAccounts(dir)[0].note, '工作账号\n下周续费');
+  assert.equal(lib.listAccounts(dir)[0].multiDevice, false);
+  assert.deepEqual(lib.setAccountNote(dir, { uid: 'a', note: '工作账号\n下周续费', multiDevice: true }),
+    { uid: 'a', note: '工作账号\n下周续费', multiDevice: true });
+  assert.equal(lib.isAccountMultiDevice(dir, 'a'), true);
+  assert.equal(lib.listAccounts(dir)[0].multiDevice, true);
+  lib.updateMeta(dir, { uid: 'a', nickname: 'refreshed' });
+  assert.equal(lib.listAccounts(dir)[0].note, '工作账号\n下周续费');
+  assert.equal(lib.isAccountMultiDevice(dir, 'a'), true, 'multi-device flag survives backup refresh');
   assert.deepEqual(fs.readFileSync(backup), before);
   assert.equal(lib.setAccountNote(dir, { uid: 'a', note: '' }).note, '');
+  assert.equal(lib.isAccountMultiDevice(dir, 'a'), true, 'note-only updates preserve the multi-device flag');
+  assert.equal(lib.setAccountNote(dir, { uid: 'a', note: '', multiDevice: false }).multiDevice, false);
+  assert.equal(lib.isAccountMultiDevice(dir, 'a'), false);
 });
 
 test('account notes reject invalid identities, deleted accounts and invalid text', t => {
@@ -63,6 +74,9 @@ test('account notes reject invalid identities, deleted accounts and invalid text
   }
   for (const note of [null, 1, {}, 'x'.repeat(2001)]) {
     assert.throws(() => lib.setAccountNote(dir, { uid: 'a', note }));
+  }
+  for (const multiDevice of [null, 1, 'true', {}]) {
+    assert.throws(() => lib.setAccountNote(dir, { uid: 'a', note: '', multiDevice }), /多设备/);
   }
   assert.equal(lib.setAccountNote(dir, { uid: 'a', note: 'x'.repeat(2000) }).note.length, 2000);
   fs.unlinkSync(path.join(lib.accountsDir(dir), 'a.info'));

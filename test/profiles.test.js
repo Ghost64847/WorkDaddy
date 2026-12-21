@@ -40,7 +40,7 @@ test('WorkBuddy AI enables the theme capability alongside domestic WorkBuddy', (
 });
 
 test('各 profile 的 API host 与 auth.domain 一致（签到/积分/无感登录）', () => {
-  assert.equal(getProfile('workbuddy-cn').apiHost, 'https://www.codebuddy.cn');
+  assert.equal(getProfile('workbuddy-cn').apiHost, 'https://www.workbuddy.cn');
   assert.equal(getProfile('workbuddy-ai').apiHost, 'https://www.workbuddy.ai');
   assert.equal(getProfile('codebuddy-cn').apiHost, 'https://www.codebuddy.cn');
   assert.equal(getProfile('codebuddy-intl').apiHost, 'https://www.codebuddy.ai');

@@ -42,7 +42,7 @@ test('workbuddy switch backs up live auth state before switching', () => {
   const end = daemon.indexOf('function scheduleBackup(', start);
   const body = daemon.slice(start, end);
   // workbuddy 分支也必须先备份实时登录态（此前只有 codeBuddyNative 分支有）
-  assert.match(body, /fs\.existsSync\(AUTH_FILE\)\) \{\s*\n\s*backupCurrent\(DATA_DIR, log\);/);
+  assert.match(body, /fs\.existsSync\(AUTH_FILE\)\)[\s\S]{0,120}backupCurrent\(DATA_DIR, log\);/);
   const backupAt = body.indexOf('backupCurrent(DATA_DIR, log);');
   const switchAt = body.indexOf('switchTo(DATA_DIR, uid, log)');
   assert.ok(backupAt >= 0 && switchAt > backupAt, 'backup must precede switchTo in workbuddy branch');
@@ -50,5 +50,5 @@ test('workbuddy switch backs up live auth state before switching', () => {
 
 test('patch version bumped and build id reflects the fix', () => {
   assert.match(daemon, /const DAEMON_VERSION = '1\.13\.1';/);
-  assert.match(daemon, /release-1\.13\.1-active-account-refresh-fix/);
+  assert.match(daemon, /release-1\.13\.1-auth-domain-active-refresh-fix/);
 });

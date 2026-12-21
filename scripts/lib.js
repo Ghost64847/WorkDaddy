@@ -2382,6 +2382,7 @@ function updateMeta(dataDir, info, { preserveBinding = false } = {}) {
     authIssuer: info.authIssuer || prev.authIssuer || '',
     sort: Number.isSafeInteger(prev.sort) && prev.sort > 0 ? prev.sort : 0,
     note: typeof prev.note === 'string' ? prev.note : '',
+    multiDevice: prev.multiDevice === true,
     firstSeen: prev.firstSeen || now,
     lastSeen: now,
   };
@@ -2622,16 +2623,32 @@ function setAccountOrder(dataDir, value) {
   return getAccountOrder(dataDir);
 }
 
-/** 备注仅写入当前 profile 的元数据，保留认证备份和其他账号设置。 */
+/** 备注与多设备标记仅写入当前 profile 的元数据，保留认证备份和其他账号设置。 */
 function setAccountNote(dataDir, value) {
   if (!value || typeof value.uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(value.uid) ||
       ['__proto__', 'prototype', 'constructor'].includes(value.uid)) throw new Error('无效的账号');
-  if (typeof value.note !== 'string' || value.note.length > 2000) throw new Error('备注不能超过 2000 个字符');
+  const hasNote = value.note !== undefined;
+  if (hasNote && (typeof value.note !== 'string' || value.note.length > 2000)) throw new Error('备注不能超过 2000 个字符');
+  const hasMultiDevice = value.multiDevice !== undefined;
+  if (hasMultiDevice && typeof value.multiDevice !== 'boolean') throw new Error('无效的多设备设置');
   if (!fs.existsSync(backupPath(dataDir, value.uid))) throw new Error('账号不存在或已删除');
   const meta = readMeta(dataDir);
-  meta.accounts[value.uid] = Object.assign({}, meta.accounts[value.uid], { note: value.note });
+  const next = Object.assign({}, meta.accounts[value.uid]);
+  const note = hasNote ? value.note : (typeof next.note === 'string' ? next.note : '');
+  next.note = note;
+  if (hasMultiDevice) next.multiDevice = value.multiDevice;
+  meta.accounts[value.uid] = next;
   writeMeta(dataDir, meta);
-  return { uid: value.uid, note: value.note };
+  const result = { uid: value.uid, note };
+  if (hasMultiDevice) result.multiDevice = next.multiDevice === true;
+  return result;
+}
+
+function isAccountMultiDevice(dataDir, uid) {
+  const id = String(uid || '').trim();
+  if (!id) return false;
+  const account = readMeta(dataDir).accounts[id];
+  return !!(account && account.multiDevice === true);
 }
 
 /** 列出所有已备份账号（直接读备份文件提取展示字段，按最近刷新时间倒序） */
@@ -2656,6 +2673,7 @@ function listAccounts(dataDir) {
       uid,
       sort: Number.isSafeInteger(savedSort) && savedSort > 0 ? savedSort : 0,
       note: typeof (orderMeta.accounts[uid] || {}).note === 'string' ? orderMeta.accounts[uid].note : '',
+      multiDevice: (orderMeta.accounts[uid] || {}).multiDevice === true,
       nickname: '',
       phone: '',
       uin: '',
@@ -2891,6 +2909,7 @@ module.exports = {
   getAccountOrder,
   setAccountOrder,
   setAccountNote,
+  isAccountMultiDevice,
   readModelsFile,
   writeModelsFile,
   writeModelBackup,

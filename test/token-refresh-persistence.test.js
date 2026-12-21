@@ -85,6 +85,7 @@ function daemonHarness(t, options = {}) {
   const file = path.join(dir, 'accounts/fixture.info');
   const stored = fixture();
   if (options.profile) stored.auth.domain = options.profile.apiHost;
+  if (options.authDomain) stored.auth.domain = options.authDomain;
   fs.writeFileSync(file, JSON.stringify(options.plaintext
     ? compat.wdCompatDecryptAuthJson(stored) : stored), { mode: 0o600 });
   let requests = 0;
@@ -96,8 +97,9 @@ function daemonHarness(t, options = {}) {
     ...compat, fs: { ...fs, writeFileSync(...args) {
       if (failWrite && String(args[0]).startsWith(file)) throw new Error('fixture write failure');
       return fs.writeFileSync(...args);
-    } }, path, process, DATA_DIR: dir, PROFILE: options.profile || { apiHost: 'https://fixture.invalid' },
+    } }, path, process, DATA_DIR: dir, PROFILE: options.profile || options.profileMeta || { apiHost: 'https://fixture.invalid' },
     normalizeTokenTimestamp: normalizeTimestamp, shouldRefreshAccessToken,
+    ...(typeof options.isAccountMultiDevice === 'function' ? { isAccountMultiDevice: options.isAccountMultiDevice } : {}),
     todayStr: (d = new Date()) => d.toISOString().slice(0, 10),
     accountBackupFile: () => file,
     listAccounts: () => {
@@ -119,6 +121,7 @@ function daemonHarness(t, options = {}) {
         } }) };
       } });
       return { ok: true, auth: { ...auth, accessToken: 'new-access', refreshToken: 'new-refresh',
+        ...(options.nextDomain ? { domain: options.nextDomain } : {}),
         lastRefreshTime: Date.now(), expiresAt: Date.now() + 28 * 86400000 } };
     },
   };
@@ -189,7 +192,7 @@ for (const profileId of ['codebuddy-cn', 'codebuddy-intl']) {
       assert.equal(result.nativeSwitched, true);
       assert.equal(h.nativeStored().auth.accessToken, 'new-access');
       assert.equal(h.nativeStored().auth.refreshToken, 'new-refresh');
-      assert.equal(h.nativeStored().auth.domain, PROFILES[profileId].apiHost);
+      assert.equal(h.nativeStored().auth.domain, new URL(PROFILES[profileId].apiHost).hostname);
       assert.equal(h.read().auth.refreshToken, 'new-refresh');
       assert.equal(h.counts(), 1);
     });
@@ -333,4 +336,110 @@ test('lib live auth snapshot helpers update the official file and never overwrit
   assert.equal(output.skipped.changed, true);
   assert.equal(output.final.accessToken, 'official-access', 'concurrent official token rotation must not be overwritten');
   assert.equal(output.final.refreshToken, 'official-refresh');
+});
+
+test('multi-device accounts never rotate refresh tokens in the background', async t => {
+  let currentUid = 'other';
+  const liveWrites = [];
+  const h = daemonHarness(t, {
+    currentAccount: () => ({ uid: currentUid }),
+    isAccountMultiDevice: () => true,
+    readLiveAuthSnapshot: () => currentUid === 'fixture' ? {
+      file: '/live/workbuddy-desktop.info',
+      text: 'live-text',
+      stored: { account: { uid: 'fixture' }, auth: { accessToken: 'live-access', refreshToken: 'live-refresh', expiresAt: Date.now() - 1000 } },
+      root: { account: { uid: 'fixture' }, auth: { accessToken: 'live-access', refreshToken: 'live-refresh', expiresAt: Date.now() - 1000 } },
+    } : null,
+    writeLiveAuthSnapshot: (...args) => { liveWrites.push(args); return { written: true, files: 2 }; },
+  });
+  const background = await h.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(background.skipped, true);
+  assert.equal(background.multiDevice, true);
+  assert.equal(h.counts(), 0);
+  assert.equal(h.read().auth.refreshToken, 'old-refresh');
+  currentUid = 'fixture';
+  const current = await h.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(current.skipped, true);
+  assert.equal(current.multiDevice, true);
+  assert.equal(current.root.auth.refreshToken, 'live-refresh');
+  assert.equal(h.counts(), 0, 'multi-device accounts rely on the official client for token refresh');
+  assert.equal(liveWrites.length, 0);
+});
+
+test('legacy codebuddy.cn tokens migrate through the official workbuddy.cn endpoint even when still fresh', async t => {
+  const h = daemonHarness(t, {
+    profileMeta: { id: 'workbuddy-cn', apiHost: 'https://www.workbuddy.cn' },
+    authDomain: 'www.codebuddy.cn',
+    nextDomain: 'www.workbuddy.cn',
+  });
+  const result = await h.refresh('fixture', { dailyKeepalive: true, force: true });
+  assert.equal(result.persisted, true);
+  assert.equal(h.counts(), 1, 'fresh legacy-domain tokens must be refreshed to migrate the domain');
+  assert.equal(h.read().auth.domain, 'www.workbuddy.cn');
+});
+
+test('refresh that becomes current while in flight writes rotated credentials to live auth', async t => {
+  let currentUid = 'other';
+  const liveWrites = [];
+  const h = daemonHarness(t, {
+    currentAccount: () => ({ uid: currentUid }),
+    readLiveAuthSnapshot: () => null,
+    writeLiveAuthSnapshot: (_dir, uid, _snapshot, root) => {
+      liveWrites.push({ uid, root });
+      return { written: true, files: 2 };
+    },
+    onRefresh: () => { currentUid = 'fixture'; },
+  });
+  const result = await h.refresh('fixture', { force: true });
+  assert.equal(result.persisted, true);
+  assert.equal(result.liveUpdated, true);
+  assert.equal(liveWrites.length, 1);
+  assert.equal(liveWrites[0].uid, 'fixture');
+  assert.equal(liveWrites[0].root.auth.refreshToken, 'new-refresh');
+});
+
+test('switch waits for in-flight refreshes and snapshots live auth before replacing the login file', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../scripts/daemon.js'), 'utf8');
+  const seam = source.slice(source.indexOf('async function switchAccountForProfile('), source.indexOf('\nfunction scheduleBackup('));
+  let resolveSource;
+  let resolveTarget;
+  const sourceRefresh = new Promise((resolve) => { resolveSource = resolve; });
+  const targetRefresh = new Promise((resolve) => { resolveTarget = resolve; });
+  const events = [];
+  let liveToken = 'old-source';
+  let targetBackupToken = 'old-target';
+  const context = vm.createContext({
+    captureSessionPins: async () => {},
+    codeBuddyNative: null,
+    PROFILE: { kind: 'workbuddy', dataRoot: '/tmp/persona' },
+    DATA_DIR: '/tmp/data',
+    AUTH_FILE: '/tmp/auth/workbuddy-desktop.info',
+    fs: { existsSync: () => true },
+    log() {},
+    listAccounts: () => [],
+    currentAccount: () => ({ uid: 'source' }),
+    syncSharedPersonaForSwitch: () => null,
+    accountTokenRefreshes: new Map([['source', sourceRefresh], ['target', targetRefresh]]),
+    backupCurrent: () => { events.push('backup:' + liveToken); },
+    switchTo: async (_dir, uid) => {
+      events.push('switch:' + uid + ':' + targetBackupToken);
+      return { uid };
+    },
+  });
+  vm.runInContext(seam, context);
+  const pending = context.switchAccountForProfile('target');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, [], 'switch must wait for the outgoing refresh to settle');
+  liveToken = 'rotated-source';
+  resolveSource();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(events, [], 'switch must wait for the incoming refresh to settle');
+  targetBackupToken = 'rotated-target';
+  resolveTarget();
+  const result = await pending;
+  assert.equal(result.uid, 'target');
+  assert.deepEqual(events, [
+    'backup:rotated-source',
+    'switch:target:rotated-target',
+  ]);
 });

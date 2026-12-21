@@ -84,3 +84,42 @@ test('refreshAuthToken falls back to snake_case fields when camelCase fields are
   assert.equal(result.auth.accessToken, 'new-access');
   assert.equal(result.auth.refreshToken, 'new-refresh');
 });
+
+test('refreshAuthToken migrates legacy codebuddy.cn domain to the official endpoint domain', async () => {
+  const payload = Buffer.from(JSON.stringify({ iss: 'https://www.workbuddy.cn/auth/realms/copilot' })).toString('base64url');
+  let initials = null;
+  const result = await refreshAuthToken({
+    accessToken: 'old-access',
+    refreshToken: 'old-refresh',
+    domain: 'www.codebuddy.cn',
+    expiresAt: Date.now() + 7 * 86400000,
+  }, {
+    apiHost: 'https://www.workbuddy.cn',
+    fetchImpl: async (_url, init) => {
+      initials = init;
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: {
+        accessToken: `header.${payload}.sig`, refreshToken: 'new-refresh', expiresIn: 3600,
+      } }) };
+    },
+  });
+  assert.equal(result.ok, true);
+  assert.equal(initials.headers['X-Domain'], 'www.workbuddy.cn');
+  assert.equal(initials.headers['X-Auth-Refresh-Source'], 'plugin');
+  assert.equal(result.auth.domain, 'www.workbuddy.cn');
+});
+
+test('refreshAuthToken aborts a hung refresh request', async () => {
+  const result = await refreshAuthToken({ refreshToken: 'old-refresh' }, {
+    apiHost: 'https://api.example.test',
+    timeoutMs: 20,
+    fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        reject(error);
+      });
+    }),
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /超时/);
+});

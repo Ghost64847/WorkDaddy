@@ -45,3 +45,7 @@ test('logout refuses ambiguity and never deletes auth when stopping the host fai
   assert.deepEqual(success.actions, ['quit', 'unlink', 'unlink', 'marker', 'marker', 'relaunch']);
   assert.deepEqual(success.markers, [LEGACY, MIRROR]);
 });
+
+test('macOS fake logout bounds osascript so pkill fallback still runs', () => {
+  assert.match(source, /runCommand\('osascript'[^\n]*timeoutMs:\s*3000/);
+});

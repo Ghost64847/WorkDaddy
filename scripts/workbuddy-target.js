@@ -377,7 +377,7 @@ function buildTargetFromBinary(options = {}) {
       authFile,
       sessionDb: posixPath.join(dataRoot, 'workbuddy.db'),
       modelsFile: posixPath.join(dataRoot, 'models.json'),
-      apiHost: ai ? 'https://www.workbuddy.ai' : 'https://www.codebuddy.cn',
+      apiHost: ai ? 'https://www.workbuddy.ai' : 'https://www.workbuddy.cn',
       // 归属提示必须能区分「同一应用的多个实例」。CN 与 AI 的可执行文件**同名**
       // （都叫 workbuddy），若把裸应用名写进 targetHints，海外版会把国内版的页面
       // 认成自己的注入目标，导致跨实例注入。改用「安装目录 + 端专属标记」，
@@ -402,7 +402,7 @@ function buildTargetFromBinary(options = {}) {
     const ai = profileId === 'workbuddy-ai';
     const workbuddyRoot = posixPath.join(home, ai ? '.workbuddy-ai' : '.workbuddy');
     const authFile = findMacAuthFile(extensionAuth, appName, profileId);
-    let apiHost = ai ? 'https://www.workbuddy.ai' : 'https://www.codebuddy.cn';
+    let apiHost = ai ? 'https://www.workbuddy.ai' : 'https://www.workbuddy.cn';
     try {
       if (fs.existsSync(authFile)) {
         apiHost = apiHostFromAuth(JSON.parse(fs.readFileSync(authFile, 'utf8'))) || apiHost;

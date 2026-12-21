@@ -700,9 +700,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.13.1：修复 issue #23 使用中掉登录——打开账号面板的后台批量刷新跳过当前
 //         正在使用的账号（含多设备），避免 WorkDaddy 与官方客户端交替轮换 refresh
 //         token 互相顶成 revoked；切号前等待进行中的刷新落盘并备份实时登录态。
+// 1.13.2：修复切号互斥锁可能永久卡死——CDP 调用支持真实超时并在断线时中止未完成
+//         请求；切号前外观同步超时后继续切号；切号锁增加诊断日志与陈旧锁强制回收。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.13.1';
-const DAEMON_BUILD_ID = 'release-1.13.1-auth-domain-active-refresh-fix';
+const DAEMON_VERSION = '1.13.2';
+const DAEMON_BUILD_ID = 'release-1.13.2-account-switch-lock-cdp-timeout-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -3389,18 +3391,49 @@ async function cdpMouseMove(source, x, y, extra = {}) {
   await cdpSend('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
 }
 
-function cdpSend(method, params = {}, _retry = 0) {
+function rejectPendingCdpRequests(reason) {
+  const pending = Array.from(cdp.pending.entries());
+  cdp.pending.clear();
+  let aborted = 0;
+  for (const [, entry] of pending) {
+    aborted++;
+    try {
+      if (entry && entry.timer) clearTimeout(entry.timer);
+      if (entry && typeof entry.reject === 'function') entry.reject(new Error(reason || 'CDP 连接已关闭'));
+    } catch (_) {}
+  }
+  return aborted;
+}
+
+function cdpSend(method, params = {}, _retry = 0, options = {}) {
   if (!cdp.ws || cdp.ws.readyState !== 1) return Promise.reject(new Error('CDP 未连接'));
   const id = ++cdp.id;
+  const timeoutMs = Number(options && options.timeoutMs);
   return new Promise((resolve, reject) => {
-    cdp.pending.set(id, { resolve, reject });
-    cdp.ws.send(JSON.stringify({ id, method, params }));
+    const entry = { resolve, reject, timer: null };
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      entry.timer = setTimeout(() => {
+        if (cdp.pending.get(id) !== entry) return;
+        cdp.pending.delete(id);
+        if (typeof log === 'function') log(`[cdp] 请求超时已中止: ${String(method).slice(0, 80)} (${Math.round(timeoutMs)}ms)`);
+        reject(new Error(`CDP 请求超时: ${method} (${Math.round(timeoutMs)}ms)`));
+      }, timeoutMs);
+      if (entry.timer && typeof entry.timer.unref === 'function') entry.timer.unref();
+    }
+    cdp.pending.set(id, entry);
+    try {
+      cdp.ws.send(JSON.stringify({ id, method, params }));
+    } catch (error) {
+      cdp.pending.delete(id);
+      if (entry.timer) clearTimeout(entry.timer);
+      reject(error);
+    }
   }).catch((e) => {
     // "the tab is inactive"：Electron 窗口失焦/最小化/被遮挡时页面 lifecycle 变 inactive，
     // CDP 命令（尤其 Input.*、Page.captureScreenshot、Page.reload）会被拒绝。
     // 自动激活页面后重试一次，避免外部调用方暴露这个错误。
     if (_retry < 1 && /inactive/i.test(String((e && e.message) || e))) {
-      return cdpActivatePage().then(() => cdpSend(method, params, _retry + 1));
+      return cdpActivatePage().then(() => cdpSend(method, params, _retry + 1, options));
     }
     throw e;
   });
@@ -3489,6 +3522,7 @@ async function connectCdp() {
         const p = cdp.pending.get(msg.id);
         if (p) {
           cdp.pending.delete(msg.id);
+          if (p.timer) clearTimeout(p.timer);
           msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result);
         }
         return;
@@ -3499,11 +3533,15 @@ async function connectCdp() {
       cdp.connected = false;
       cdp.error = `连接 ${cdp.port} WebSocket 失败`;
       log(`[cdp] 连接错误: ${cdp.error}`);
+      const aborted = rejectPendingCdpRequests(`CDP 连接错误: ${cdp.error}`);
+      if (aborted) log(`[cdp] 连接错误，已中止 ${aborted} 个未完成请求`);
       resolve(false);
     };
     ws.onclose = () => {
       cdp.connected = false;
       cdp.ws = null;
+      const aborted = rejectPendingCdpRequests('CDP 连接已断开');
+      if (aborted) log(`[cdp] 连接断开，已中止 ${aborted} 个未完成请求`);
       if (pendingReloadInjection) settlePendingReloadInjection(pendingReloadInjection, false);
       log('[cdp] 连接已断开，5 秒后重连');
     };
@@ -5225,11 +5263,48 @@ async function assertSessionSyncIdle(sessionIds = []) {
   if (busy) throw new Error('当前账号有会话仍在运行，请等待完成或停止后再同步');
 }
 
-async function assertAccountSwitchIdle() {
-  if (accountSwitchInProgress) throw new Error('账号正在切换，请稍后重试');
+const ACCOUNT_SWITCH_LOCK_STALE_MS = 120000;
+let accountSwitchLockOwner = '';
+let accountSwitchLockStartedAt = 0;
+let accountSwitchLockToken = 0;
+function accountSwitchLockLog(message) {
+  if (typeof log !== 'function') return;
+  const text = typeof redactLogText === 'function' ? redactLogText(String(message)) : String(message);
+  log(text.slice(0, 240));
+}
+
+async function assertAccountSwitchIdle(owner = 'switch') {
+  const now = Date.now();
+  const ownerLabel = String(owner || 'switch').slice(0, 40);
+  if (accountSwitchInProgress) {
+    const heldMs = accountSwitchLockStartedAt ? Math.max(0, now - accountSwitchLockStartedAt) : 0;
+    if (heldMs < ACCOUNT_SWITCH_LOCK_STALE_MS) {
+      accountSwitchLockLog(`[switch-lock] 拒绝获取 owner=${ownerLabel} 持有者=${accountSwitchLockOwner || 'unknown'} held=${heldMs}ms`);
+      throw new Error('账号正在切换，请稍后重试');
+    }
+    accountSwitchLockLog(`[switch-lock] 检测到陈旧切号锁 owner=${ownerLabel} 持有者=${accountSwitchLockOwner || 'unknown'} held=${heldMs}ms，强制回收`);
+    accountSwitchInProgress = false;
+  }
   if (autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) throw new Error('会话同步尚未完成，请稍后切换账号');
   accountSwitchInProgress = true;
-  return () => { accountSwitchInProgress = false; };
+  const token = ++accountSwitchLockToken;
+  accountSwitchLockOwner = ownerLabel;
+  accountSwitchLockStartedAt = now;
+  accountSwitchLockLog(`[switch-lock] 获取 owner=${ownerLabel} token=${token}`);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (token !== accountSwitchLockToken || accountSwitchLockOwner !== ownerLabel) {
+      accountSwitchLockLog(`[switch-lock] 忽略过期释放 owner=${ownerLabel} token=${token}`);
+      return;
+    }
+    const heldMs = Math.max(0, Date.now() - accountSwitchLockStartedAt);
+    accountSwitchInProgress = false;
+    accountSwitchLockOwner = '';
+    accountSwitchLockStartedAt = 0;
+    accountSwitchLockLog(`[switch-lock] 释放 owner=${ownerLabel} token=${token} held=${heldMs}ms`);
+  };
 }
 
 let automationAccountSwitchTail = Promise.resolve();
@@ -5288,7 +5363,7 @@ async function acquireAutomationAccountSwitch(options) {
       for (const job of autoCopyJobs.values()) if (job.targetUid === uid) latest = job;
       assertAutoCopySucceeded(latest);
       // No await between the idle check and claiming the synchronous switch lock.
-      return assertAccountSwitchIdle();
+      return assertAccountSwitchIdle('automation-switch');
     }
     const pending = Array.from(autoCopyJobs.values()).find(job => job.status === 'queued' || job.status === 'running');
     automationSwitchProgress(options, 'waiting-sync', pending);
@@ -11757,6 +11832,7 @@ function getTheme(id) {
 // 在官方加载目标账号前迁移当前外观。WorkBuddy syncCloudTheme 优先消费
 // currentTheme + pendingSync.theme，再由官方队列同步云端；只写 currentTheme
 // 会被启动时的旧云端选择覆盖。这里不安装 hook，也不改其他账号或皮肤 CSS。
+const ACCOUNT_SWITCH_THEME_TIMEOUT_MS = 1500;
 function accountSwitchThemeExpression(targetUid) {
   return `(async function () {
     var uid = ${JSON.stringify(targetUid)};
@@ -11803,15 +11879,34 @@ function accountSwitchThemeExpression(targetUid) {
 }
 
 async function preserveAccountSwitchTheme(targetUid) {
-  if (!PROFILE.capabilities.theme || PROFILE.capabilities.themeTakeover === false || !cdp.connected) return false;
+  if (!PROFILE.capabilities.theme) {
+    log('[theme] 切号前外观同步跳过: 当前客户端未启用外观同步');
+    return false;
+  }
+  if (PROFILE.capabilities.themeTakeover === false) {
+    log('[theme] 切号前外观同步跳过: 当前客户端未接管主题');
+    return false;
+  }
+  if (!cdp.connected) {
+    log('[theme] 切号前外观同步跳过: WorkBuddy 未连接');
+    return false;
+  }
+  const startedAt = Date.now();
   try {
     const result = await cdpSend('Runtime.evaluate', {
-      expression: accountSwitchThemeExpression(targetUid), returnByValue: true, awaitPromise: true, timeout: 1500,
-    });
-    return !!(result && !result.exceptionDetails && result.result && result.result.value && result.result.value.prepared);
-  } catch (_) {
-    // 外观迁移失败不阻断登录文件切换；不输出账号配置、皮肤资源或 CDP 异常内容。
-    log('[theme] 切换前外观同步未完成');
+      expression: accountSwitchThemeExpression(targetUid), returnByValue: true, awaitPromise: true,
+    }, 0, { timeoutMs: ACCOUNT_SWITCH_THEME_TIMEOUT_MS });
+    const prepared = !!(result && !result.exceptionDetails && result.result && result.result.value && result.result.value.prepared);
+    const elapsedMs = Math.max(0, Date.now() - startedAt);
+    if (prepared) log(`[theme] 切号前外观同步完成 (${elapsedMs}ms)`);
+    else log(`[theme] 切号前外观同步跳过: 未发现可迁移的当前外观 (${elapsedMs}ms)`);
+    return prepared;
+  } catch (error) {
+    const elapsedMs = Math.max(0, Date.now() - startedAt);
+    const raw = String((error && error.message) || error || 'unknown');
+    const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : '外观同步异常').replace(/\s+/g, ' ').slice(0, 160);
+    // 外观迁移失败不阻断登录文件切换，也不输出账号配置或皮肤资源。
+    log(`[theme] 切号前外观同步未完成 (${elapsedMs}ms)，继续切换: ${redacted}`);
     return false;
   }
 }
@@ -17367,7 +17462,7 @@ function handleApi(req, res) {
       try {
         // 只记录源账号；自动复制队列会在 renderer 刷新并完成组件注入后重新规划。
         // 不在这里预规划，否则大量会话的同步 SQLite/文件扫描会让切换界面长时间无响应。
-        releaseAccountSwitch = await assertAccountSwitchIdle();
+        releaseAccountSwitch = await assertAccountSwitchIdle('api-switch');
         const sourceAccount = currentAccount() || {};
         const sourceUid = String(sourceAccount.uid || '').trim();
         let currentConversationRow = null;

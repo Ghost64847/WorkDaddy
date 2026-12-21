@@ -24,7 +24,8 @@ scripts/picker-internal.js
 # 工作区元数据（WorkBuddy 项目数据，不入库）
 .workbuddy/
 .workbuddy-ai/
-
+.idea/
+.codebuddy/
 # 本地维护文档与排查记录
 /.private-docs/
 

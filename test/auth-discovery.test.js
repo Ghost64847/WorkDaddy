@@ -47,21 +47,35 @@ function auth(uid, issuer, lastLogin = false) {
   };
 }
 
+function isolatedChildEnv(root, profile, dataDir) {
+  const env = {
+    ...process.env,
+    HOME: root,
+    USERPROFILE: root,
+    APPDATA: path.join(root, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
+    XDG_DATA_HOME: path.join(root, '.local', 'share'),
+    XDG_CONFIG_HOME: path.join(root, '.config'),
+    WBSWITCH_PROFILE: profile,
+    WBSWITCH_DATA_DIR: dataDir,
+  };
+  // 宿主 WorkBuddy 进程会把真实数据目录注入 WORKBUDDY_CONFIG_DIR / CODEBUDDY_CONFIG_DIR
+  // （以及 WORKBUDDY_DATA_FOLDER_NAME），profiles.resolveWorkBuddyDataRoot 会采信它们并
+  // 把 dataRoot 拉回真实 ~/.workbuddy —— 即使 HOME 已隔离，switchTo 的 5.13 auth 镜像
+  // 仍会写进真实 ~/.workbuddy/auth/workbuddy-desktop.info（issue #23：测试用 uid "target"
+  // 覆盖了用户真实登录态）。隔离子进程必须清掉这些宿主变量。
+  delete env.WORKBUDDY_CONFIG_DIR;
+  delete env.CODEBUDDY_CONFIG_DIR;
+  delete env.WORKBUDDY_DATA_FOLDER_NAME;
+  delete env.WBSWITCH_AUTH_FILE;
+  return env;
+}
+
 function run(root, dataDir, code, profile = 'workbuddy-cn', prelude = '') {
   const script = `${prelude}\nconst lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${code}`;
   const result = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      HOME: root,
-      USERPROFILE: root,
-      APPDATA: path.join(root, 'AppData', 'Roaming'),
-      LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
-      XDG_DATA_HOME: path.join(root, '.local', 'share'),
-      XDG_CONFIG_HOME: path.join(root, '.config'),
-      WBSWITCH_PROFILE: profile,
-      WBSWITCH_DATA_DIR: dataDir,
-    },
+    env: isolatedChildEnv(root, profile, dataDir),
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout || 'null');
@@ -159,7 +173,9 @@ test('explicit WBSWITCH_AUTH_FILE keeps the legacy single-file behavior', () => 
   const file = path.join(f.authDir, 'legacy-name.info');
   fs.writeFileSync(file, JSON.stringify({ account: { uid: 'legacy' }, auth: {} }));
   const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); process.stdout.write(JSON.stringify(lib.readAuthFile().uid))`;
-  const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env: { ...process.env, WBSWITCH_AUTH_FILE: file, WBSWITCH_DATA_DIR: f.dataDir } });
+  const env = isolatedChildEnv(f.root, 'workbuddy-cn', f.dataDir);
+  env.WBSWITCH_AUTH_FILE = file;
+  const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', env });
   try {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout), 'legacy');

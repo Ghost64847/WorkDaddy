@@ -74,19 +74,28 @@ function auth(uid, lastRefreshTime = 1) {
 
 function run(root, dataDir, code) {
   const script = `const lib=require(${JSON.stringify(path.join(__dirname, '..', 'scripts', 'lib.js'))}); ${code}`;
+  const env = {
+    ...process.env,
+    HOME: root,
+    USERPROFILE: root,
+    APPDATA: path.join(root, 'AppData', 'Roaming'),
+    LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
+    XDG_DATA_HOME: path.join(root, '.local', 'share'),
+    XDG_CONFIG_HOME: path.join(root, '.config'),
+    WBSWITCH_PROFILE: 'workbuddy-cn',
+    WBSWITCH_DATA_DIR: dataDir,
+  };
+  // 宿主 WorkBuddy 进程会把真实数据目录注入 WORKBUDDY_CONFIG_DIR / CODEBUDDY_CONFIG_DIR，
+  // profiles.resolveWorkBuddyDataRoot 采信它后 dataRoot 会指回真实 ~/.workbuddy；此时
+  // switchTo 写入的 5.13 auth 镜像会落到真实 ~/.workbuddy/auth/workbuddy-desktop.info，
+  // 用测试 uid（如 target）顶掉真实登录态（issue #23）。隔离子进程必须清掉这些宿主变量。
+  delete env.WORKBUDDY_CONFIG_DIR;
+  delete env.CODEBUDDY_CONFIG_DIR;
+  delete env.WORKBUDDY_DATA_FOLDER_NAME;
+  delete env.WBSWITCH_AUTH_FILE;
   const result = spawnSync(process.execPath, ['-e', script], {
     encoding: 'utf8',
-    env: {
-      ...process.env,
-      HOME: root,
-      USERPROFILE: root,
-      APPDATA: path.join(root, 'AppData', 'Roaming'),
-      LOCALAPPDATA: path.join(root, 'AppData', 'Local'),
-      XDG_DATA_HOME: path.join(root, '.local', 'share'),
-      XDG_CONFIG_HOME: path.join(root, '.config'),
-      WBSWITCH_PROFILE: 'workbuddy-cn',
-      WBSWITCH_DATA_DIR: dataDir,
-    },
+    env,
   });
   assert.equal(result.status, 0, result.stderr);
   return JSON.parse(result.stdout || 'null');

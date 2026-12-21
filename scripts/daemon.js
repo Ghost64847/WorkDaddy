@@ -2990,6 +2990,10 @@ function restorePendingOwnershipMigration() {
 }
 
 async function switchAccountForProfile(uid, options = {}) {
+  const switchStartedAt = Date.now();
+  const targetLabel = String(uid || '').slice(0, 64);
+  const profileId = PROFILE && (PROFILE.id || PROFILE.kind) ? String(PROFILE.id || PROFILE.kind) : 'unknown';
+  log(`[switch] 开始写入新登录态 target=${targetLabel || '-'} profile=${profileId} pendingTokenRefreshes=${typeof accountTokenRefreshes !== 'undefined' && accountTokenRefreshes.size ? accountTokenRefreshes.size : 0}`);
   await captureSessionPins();
   // 等待进行中的 token 刷新落盘后再切号：刷新写回官方登录文件与 switchTo 写入
   // 若交错，会让官方客户端短时间内看到两个账号的认证态，触发 storage_changed
@@ -2997,6 +3001,7 @@ async function switchAccountForProfile(uid, options = {}) {
   if (typeof accountTokenRefreshes !== 'undefined' && accountTokenRefreshes.size) {
     await Promise.allSettled(Array.from(accountTokenRefreshes.values()));
   }
+  log(`[switch] 会话状态与令牌刷新已准备完成 target=${targetLabel || '-'} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms`);
   if (!codeBuddyNative) {
     const targetUid = String(uid || '');
     let sourceUid = String((currentAccount() || {}).uid || '');
@@ -3016,8 +3021,16 @@ async function switchAccountForProfile(uid, options = {}) {
       }
     }
     let switched;
-    try { switched = await switchTo(DATA_DIR, uid, log); }
-    catch (error) { if (sharing && sharing.rollback) sharing.rollback(); throw error; }
+    try {
+      switched = await switchTo(DATA_DIR, uid, log);
+      log(`[switch] 登录态文件已写入 target=${targetUid.slice(0, 64) || '-'} source=${sourceUid.slice(0, 64) || '-'} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms`);
+    } catch (error) {
+      const raw = String((error && error.message) || error || 'unknown');
+      const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : raw).replace(/\s+/g, ' ').slice(0, 180);
+      log(`[switch] 登录态文件写入失败 target=${targetUid.slice(0, 64) || '-'} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms error=${redacted}`);
+      if (sharing && sharing.rollback) sharing.rollback();
+      throw error;
+    }
     // 先完成登录态切换，再把会话归属迁到新账号。迁移失败不影响登录，
     // 但会把错误回传给面板，避免用户以为会话已经跟随。
     let sharedPoolMigration = null;
@@ -4078,6 +4091,9 @@ function reloadCodeBuddyIdePages() {
 
 async function reloadWorkBuddyPage(options = {}) {
   if (!cdp.connected) throw new Error('CDP 未连接，无法自动刷新窗口');
+  const reloadStartedAt = Date.now();
+  const reloadTarget = options && options.account ? String(options.account.uid || '').slice(0, 64) : '';
+  log(`[cdp] 开始刷新 WorkBuddy 页面 target=${reloadTarget || '-'} waitForInjection=${options.waitForInjection !== false}`);
   const withTimeout = (promise, ms, label) => new Promise((resolve, reject) => {
     let settled = false;
     const timer = setTimeout(() => {
@@ -4140,6 +4156,9 @@ async function reloadWorkBuddyPage(options = {}) {
       }
     }
   }
+  if (options.account && PROFILE.kind === 'workbuddy') {
+    log(`[cdp] 页面刷新方式: ${navigationPlan ? '按账号快照导航' : '清除快照后重载并验证'} target=${reloadTarget || '-'}`);
+  }
   const pending = armPendingReloadInjection(frameId);
   try {
     let navigated = false;
@@ -4149,6 +4168,7 @@ async function reloadWorkBuddyPage(options = {}) {
         if (navigation && navigation.errorText) throw new Error(navigation.errorText);
         navigated = true;
         if (options.account && PROFILE.kind === 'workbuddy') markAccountSync(true, false);
+        log(`[cdp] 已按账号快照导航页面 (${Math.max(0, Date.now() - reloadStartedAt)}ms)`);
       } catch (_) {
         log('[cdp] 账号快照导航失败，回退页面刷新');
       }
@@ -4164,6 +4184,7 @@ async function reloadWorkBuddyPage(options = {}) {
         if (!cleared) throw new Error('无法清除旧账号快照，请重新打开 WorkDaddy 后重试切换');
       }
       await withTimeout(cdpSend('Page.reload', { ignoreCache: false }), 10000, '刷新 WorkBuddy 页面');
+      log(`[cdp] 已发送页面刷新命令 (${Math.max(0, Date.now() - reloadStartedAt)}ms)`);
       if (options.account && PROFILE.kind === 'workbuddy') {
         // 5.12.x 的 watcher 可能在新页面上稍后才 reconcile；刷新后再给一次短暂
         // 验证窗口，确认新账号确实生效，避免把失败当作成功返回给面板。
@@ -4184,15 +4205,20 @@ async function reloadWorkBuddyPage(options = {}) {
           try {
             await readRendererAccountSnapshot(options.account.uid);
             verified = true;
+            log('[cdp] 验证超时后补救读取确认新账号已生效');
           } catch (_) {}
         }
         if (verified) {
           markAccountSync(true, false);
+          log(`[cdp] 页面刷新后账号身份验证通过 (${Math.max(0, Date.now() - reloadStartedAt)}ms)`);
         } else {
           markAccountSync(false, true, 'main-process-auth-cache');
           log('[cdp] 页面刷新后 WorkBuddy 仍未加载新账号，需要重启客户端');
         }
       }
+    }
+    if (options.account && PROFILE.kind === 'workbuddy') {
+      log(`[cdp] 切号后页面刷新流程结束 target=${reloadTarget || '-'} restartRequired=${accountSync ? accountSync.restartRequired === true : false} verified=${accountSync ? accountSync.verified === true : false} reason=${accountSync && accountSync.reason ? accountSync.reason : '-'} elapsed=${Math.max(0, Date.now() - reloadStartedAt)}ms`);
     }
     if (options.waitForInjection === false) return true;
     const mounted = await pending.ready;
@@ -4200,6 +4226,9 @@ async function reloadWorkBuddyPage(options = {}) {
     return mounted;
   } catch (error) {
     settlePendingReloadInjection(pending, false);
+    const raw = String((error && error.message) || error || 'unknown');
+    const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : raw).replace(/\s+/g, ' ').slice(0, 180);
+    log(`[cdp] 刷新 WorkBuddy 页面失败 target=${reloadTarget || '-'} elapsed=${Math.max(0, Date.now() - reloadStartedAt)}ms error=${redacted}`);
     throw error;
   }
 }
@@ -5285,7 +5314,14 @@ async function assertAccountSwitchIdle(owner = 'switch') {
     accountSwitchLockLog(`[switch-lock] 检测到陈旧切号锁 owner=${ownerLabel} 持有者=${accountSwitchLockOwner || 'unknown'} held=${heldMs}ms，强制回收`);
     accountSwitchInProgress = false;
   }
-  if (autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) throw new Error('会话同步尚未完成，请稍后切换账号');
+  if (autoCopyWorkerRunning || autoCopyQueue.length || sessionCopyLocks.size) {
+    const busyReasons = [];
+    if (autoCopyWorkerRunning) busyReasons.push('auto-copy-worker');
+    if (autoCopyQueue.length) busyReasons.push(`auto-copy-queue=${autoCopyQueue.length}`);
+    if (sessionCopyLocks.size) busyReasons.push(`session-copy-locks=${sessionCopyLocks.size}`);
+    accountSwitchLockLog(`[switch-lock] 等待会话同步完成 owner=${ownerLabel} reasons=${busyReasons.join(',') || 'unknown'}`);
+    throw new Error('会话同步尚未完成，请稍后切换账号');
+  }
   accountSwitchInProgress = true;
   const token = ++accountSwitchLockToken;
   accountSwitchLockOwner = ownerLabel;
@@ -5376,7 +5412,18 @@ function automationSwitchAccount(account, options = {}) {
   const run = automationAccountSwitchTail.then(async () => {
     const uid = String(target.uid || '').trim();
     if (!uid) throw new Error('账号切换缺少 uid');
-    const releaseAccountSwitch = await acquireAutomationAccountSwitch(options);
+    const automationStartedAt = Date.now();
+    log(`[automation-switch] 请求自动切号 target=${uid.slice(0, 64)} restore=${!!options.restore}`);
+    let releaseAccountSwitch = null;
+    try {
+      releaseAccountSwitch = await acquireAutomationAccountSwitch(options);
+    } catch (error) {
+      const raw = String((error && error.message) || error || 'unknown');
+      const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : raw).replace(/\s+/g, ' ').slice(0, 180);
+      log(`[automation-switch] 等待切号锁失败 target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms error=${redacted}`);
+      throw error;
+    }
+    log(`[automation-switch] 已获取切号锁 target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
     let releaseRendererReload = null;
     try {
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
@@ -5393,7 +5440,11 @@ function automationSwitchAccount(account, options = {}) {
           ]);
         } catch (_) {}
         if (liveCheckTimer) clearTimeout(liveCheckTimer);
-        if (!liveMatches) throw new Error('新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务');
+        if (!liveMatches) {
+          log(`[automation-switch] 目标已是当前账号但 renderer 身份未确认 target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
+          throw new Error('新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务');
+        }
+        log(`[automation-switch] 目标已是当前账号，已验证 renderer 身份 target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
         return { ok: true, uid, switched: false };
       }
       automationSwitchProgress(options, options.restore ? 'restoring-account' : 'switching-account');
@@ -5401,6 +5452,7 @@ function automationSwitchAccount(account, options = {}) {
       await preserveAccountSwitchTheme(uid);
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
       const acct = await switchAccountForProfile(uid);
+      log(`[automation-switch] 登录态切换完成 source=${sourceUid || '-'} target=${String((acct && acct.uid) || uid).slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
       let automationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
       let officialAutomationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
       if (sourceUid && sourceUid !== uid && typeof automationSyncEnabled === 'function' && automationSyncEnabled()) {
@@ -5414,6 +5466,7 @@ function automationSwitchAccount(account, options = {}) {
       pendingAutomationAccountSwitch = { account: { uid: acct.uid, nickname: acct.nickname } };
       const switchSync = {};
       await reloadWorkBuddyPage({ account: acct, accountSync: switchSync });
+      log(`[automation-switch] 窗口刷新完成 target=${String(acct.uid).slice(0, 64)} restartRequired=${switchSync.restartRequired === true} verified=${switchSync.verified === true} reason=${switchSync.reason || '-'} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
       if (switchSync.restartRequired) {
         // 旧主进程身份仍在使用；继续派发 pageReady 会让自动化在错误账号上执行。
         throw new Error('新账号尚未在 WorkBuddy 中生效，请重启客户端后重试自动化任务');
@@ -5433,13 +5486,17 @@ function automationSwitchAccount(account, options = {}) {
       releaseRendererReload = null;
       if (job) await waitAutomationSyncJob(job, options);
       if (options.isCancelled && options.isCancelled()) throw new Error('任务已停止');
+      log(`[automation-switch] 自动切号成功 target=${String(acct.uid).slice(0, 64)} syncJob=${job ? job.id : '-'} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms`);
       return { ok: true, uid: acct.uid, nickname: acct.nickname, switched: true, syncJobId: job ? job.id : null, automationSync, officialAutomationSync };
     } catch (error) {
+      const raw = String((error && error.message) || error || 'unknown');
+      const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : raw).replace(/\s+/g, ' ').slice(0, 180);
+      log(`[automation-switch] 自动切号失败 target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - automationStartedAt)}ms error=${redacted}`);
       pendingAutomationAccountSwitch = null;
       throw error;
     } finally {
       if (releaseRendererReload) releaseRendererReload();
-      releaseAccountSwitch();
+      if (releaseAccountSwitch) releaseAccountSwitch();
       automationSwitchProgress(options, 'executing');
     }
   });
@@ -11892,6 +11949,7 @@ async function preserveAccountSwitchTheme(targetUid) {
     return false;
   }
   const startedAt = Date.now();
+  log(`[theme] 切号前外观同步开始 target=${String(targetUid || '').slice(0, 64) || '-'} timeout=${ACCOUNT_SWITCH_THEME_TIMEOUT_MS}ms`);
   try {
     const result = await cdpSend('Runtime.evaluate', {
       expression: accountSwitchThemeExpression(targetUid), returnByValue: true, awaitPromise: true,
@@ -11899,7 +11957,16 @@ async function preserveAccountSwitchTheme(targetUid) {
     const prepared = !!(result && !result.exceptionDetails && result.result && result.result.value && result.result.value.prepared);
     const elapsedMs = Math.max(0, Date.now() - startedAt);
     if (prepared) log(`[theme] 切号前外观同步完成 (${elapsedMs}ms)`);
-    else log(`[theme] 切号前外观同步跳过: 未发现可迁移的当前外观 (${elapsedMs}ms)`);
+    else {
+      const rawException = result && result.exceptionDetails
+        ? String((result.exceptionDetails.exception && result.exceptionDetails.exception.description) || result.exceptionDetails.text || '页面脚本异常')
+        : '';
+      const exceptionText = rawException && typeof redactLogText === 'function' ? redactLogText(rawException) : rawException;
+      const detail = exceptionText
+        ? '页面脚本异常: ' + String(exceptionText).replace(/\s+/g, ' ').slice(0, 120)
+        : '未发现可迁移的当前外观';
+      log(`[theme] 切号前外观同步跳过: ${detail} (${elapsedMs}ms)`);
+    }
     return prepared;
   } catch (error) {
     const elapsedMs = Math.max(0, Date.now() - startedAt);
@@ -17457,6 +17524,8 @@ function handleApi(req, res) {
     return readBody(req).then(async (body) => {
       const uid = (body.uid || '').trim();
       if (!uid) return json(res, 400, { ok: false, error: '缺少 uid' });
+      const switchStartedAt = Date.now();
+      let switchSourceUid = '';
       const releaseRendererReload = body.reload ? beginRendererReloadPriority() : null;
       let releaseAccountSwitch = null;
       try {
@@ -17465,9 +17534,11 @@ function handleApi(req, res) {
         releaseAccountSwitch = await assertAccountSwitchIdle('api-switch');
         const sourceAccount = currentAccount() || {};
         const sourceUid = String(sourceAccount.uid || '').trim();
+        switchSourceUid = sourceUid;
         let currentConversationRow = null;
         let currentConversationId = isValidSessionId(String(body.currentConversationId || '').trim())
           ? String(body.currentConversationId).trim() : '';
+        log(`[switch] 收到手动切号请求 source=${sourceUid || '-'} target=${uid.slice(0, 64)} reload=${body.reload ? 'yes' : 'no'} conversation=${currentConversationId || '-'}`);
         // Renderer projection state can briefly retain the destination id from
         // the previous rotation. Never carry an id into the next account unless
         // the session index proves it belongs to the account being replaced.
@@ -17486,6 +17557,7 @@ function handleApi(req, res) {
         if (sessionAccountAmbiguous(sourceUid)) currentConversationId = '';
         if (sourceUid !== uid) await preserveAccountSwitchTheme(uid);
         const acct = await switchAccountForProfile(uid);
+        log(`[switch] 登录态切换完成 target=${String((acct && acct.uid) || uid).slice(0, 64)} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms nativeSwitched=${!!(acct && acct.nativeSwitched)}`);
         if (typeof alignOfficialAutomationWatermark === 'function') await alignOfficialAutomationWatermark(sourceUid, uid);
         const hint = acct.nativeSwitched ? '原生登录态已切换，无需重启客户端' : '登录文件已切换，请刷新窗口使新账号生效';
         let automationSync = { enabled: false, copied: 0, skipped: 0, total: 0 };
@@ -17555,6 +17627,7 @@ function handleApi(req, res) {
             log(`[switch] CDP 刷新失败: ${e.message}`);
           }
         }
+        if (body.reload) log(`[switch] 窗口刷新阶段结束 reloaded=${reloaded} restartRequired=${switchSync.restartRequired === true} verified=${switchSync.verified === true} reason=${switchSync.reason || '-'} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms`);
         // 空间规则可能因切换前后的会话索引时序暂时无法生成初始计划，但规则本身仍需触发复制任务；
         // 任务规则通常能直接命中，所以旧逻辑只表现为“任务能复制、空间不复制”。
         const sourceRules = sourceUid ? getAutoCopyRules(DATA_DIR, sourceUid) : { allSessions: false, sessionIds: [], workspaces: [] };
@@ -17571,6 +17644,7 @@ function handleApi(req, res) {
           : null;
         const restartRequired = switchSync.restartRequired === true;
         const poolOn = typeof sharedSessionPoolEnabled === 'function' && sharedSessionPoolEnabled();
+        log(`[switch] 手动切号成功 target=${String(acct.uid).slice(0, 64)} reloaded=${reloaded} restartRequired=${restartRequired} verified=${switchSync.verified === true} autoCopyJob=${autoCopyJob ? autoCopyJob.id : '-'} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms`);
         return json(res, 200, {
           ok: true,
           uid: acct.uid,
@@ -17589,6 +17663,9 @@ function handleApi(req, res) {
             : (reloaded ? '已切换并触发窗口刷新' : hint),
         });
       } catch (e) {
+        const raw = String((e && e.message) || e || 'unknown');
+        const redacted = (typeof redactLogText === 'function' ? redactLogText(raw) : raw).replace(/\s+/g, ' ').slice(0, 180);
+        log(`[switch] 手动切号失败 source=${switchSourceUid || '-'} target=${uid.slice(0, 64)} elapsed=${Math.max(0, Date.now() - switchStartedAt)}ms error=${redacted}`);
         return json(res, 500, { ok: false, error: e.message });
       } finally {
         if (releaseRendererReload) releaseRendererReload();

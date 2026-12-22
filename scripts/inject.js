@@ -2507,6 +2507,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var WBS_ACCOUNT_NOTE_HOVER_KEY = 'workdaddy.account.noteHover.' + PROFILE_ID;
   var WBS_GROWTH_PLAN_HOVER_KEY = 'workdaddy.account.growthPlanHover.' + PROFILE_ID;
   var WBS_I18N_EN = {
+    'CDP 连接已断开': 'CDP connection closed',
+    '页面脚本异常': 'Renderer script error',
     '未分组': 'Ungrouped',
     '分组': 'Group',
     '管理分组': 'Manage groups',

@@ -516,7 +516,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //          刷新结果不把解密后的 token 写回加密备份。
 // 1.2.188：关闭主题接管时跟随 WorkBuddy AI 的原生 agent-ui-theme，避免旧快照覆盖官方浅色/深色选择。
 // 1.2.189：毛玻璃底色等待移至 daemon，避免后台页面定时器节流拖延开关和壁纸加载。
-// 1.2.191：CodeDaddy 共用完整面板，通过本机 CDP 适配通信、原生登录态和会话缓存。
+// 1.2.191：WorkDaddy Code 共用完整面板，通过本机 CDP 适配通信、原生登录态和会话缓存。
 // 1.2.10：合并会话、用量、启动器及 CodeBuddy IDE 注入重试与积分刷新修复。
 // 1.2.11：IDE workbench 共用完整面板后修正浮层确认探针（认 .wbs-root）；
 //         原生账号菜单去重样式移入完整面板注入路径，修复"多个头像"回归。
@@ -524,7 +524,7 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         扩展宿主 indexCache（TTL 5min）不因外部写 index.json 失效，侧边栏
 //         此前要等缓存过期或重启才显示同步的会话。
 // 1.2.11：账号切换刷新只依赖页面重载与同步完成后的列表刷新，避免官方列表重复合并。
-// 1.2.13：CodeDaddy 用量统计改为扫描官方历史树（含客户端已删除与无登记的会话，
+// 1.2.13：WorkDaddy Code 用量统计改为扫描官方历史树（含客户端已删除与无登记的会话，
 //         按拥有目录归属账号），弹窗增加刷新按钮，修复部分日期 Token 记为 0；
 //         Token 统计复用 15s 内的枚举结果并跳过无变化缓存重写，积分历史同步
 //         改为节流落盘（任务结束前强制写一次）。
@@ -580,21 +580,21 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.2.85：成长计划连续登录奖励支持在面板内直接领取到对应账号。
 // 1.2.91：更新源切换为 Ghost64847/WorkDaddy，面板与安装包的仓库链接同步。
 // 1.2.92：关于页 GitHub / 问题反馈改由 daemon 调用系统浏览器打开（渲染进程拦截 target=_blank）。
-// 1.2.93：CodeDaddy 5.x 会话大小改按原生 projects 转录统计；README 移除社区支持并更新 Star History。
+// 1.2.93：WorkDaddy Code 5.x 会话大小改按原生 projects 转录统计；README 移除社区支持并更新 Star History。
 // 1.2.94：账号读取跳过空的 account 占位对象，继续回退 allAccounts（WorkBuddy 5.12.x）。
 // 1.2.95：恢复 Gitee 镜像更新降级源（Ghost47/WorkDaddy），README 增加镜像入口。
-// 1.2.96：Windows 发布补齐 CodeDaddy CN / CodeDaddy 的 Setup.exe 与 Portable ZIP。
-// 1.2.97：macOS 旧锁 PID 复用校验；CodeDaddy 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
-// 1.2.98：macOS CN 启动器排除 CodeDaddy 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
-// 1.2.99：CodeDaddy 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
+// 1.2.96：Windows 发布补齐 WorkDaddy Code CN / WorkDaddy Code 的 Setup.exe 与 Portable ZIP。
+// 1.2.97：macOS 旧锁 PID 复用校验；WorkDaddy Code 原生调试连接用完即断，避免拖住 CodeBuddy 退出。
+// 1.2.98：macOS CN 启动器排除 WorkDaddy Code 的 9224 端口，避免 WorkDaddy 连错 CDP 后不注入。
+// 1.2.99：WorkDaddy Code 会话同步支持 5.x 原生 projects 正文，并修复原生调试连接并发关闭。
 // 1.2.100：面板高度上限避开 WorkBuddy 顶部 64px 拖拽区，并增加「恢复默认高度」入口。
 // 1.3.0：MINOR。面板高度按窗口顶部拖拽区实测调整（最大 innerHeight-80，最小 400 保证一行账号完整可见）。
 // 1.3.1：面板高度「恢复默认」移到主题页，移除双击把手的重置手势。
 // 1.3.2：切号 touch/等待 reconcile 修复 WorkBuddy 5.12.x 回写旧账号；删除后复选框残留修复；
 //         全部账号空间组显示账号名；过滤 Pending 空草稿（列表与自动复制）；
 //         WORKDADDY_WB_EXE 指向不存在路径时回退自动探测（#5），启动日志披露 WBSWITCH_AUTH_FILE 覆盖（#4）；
-//         修复 CodeDaddy 主题页永远没有「面板高度/恢复默认」卡（被嵌进壁纸分支字符串）。
-// 1.3.3：修复 CodeDaddy IDE 面板积分到期浮层透明导致的 UI 重叠；主题切换改走
+//         修复 WorkDaddy Code 主题页永远没有「面板高度/恢复默认」卡（被嵌进壁纸分支字符串）。
+// 1.3.3：修复 WorkDaddy Code IDE 面板积分到期浮层透明导致的 UI 重叠；主题切换改走
 //         发起页对应的 cdp-ide 连接，避免只开 IDE 窗口时误报「CDP 未连接」。
 //         WorkBuddy 5.13+ 主进程不再重读外部登录文件：切号后如实返回
 //         restartRequired，由面板提示用户重启客户端，不再静默回退刷新（#6）。
@@ -694,15 +694,19 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         预筛不含用量字段的行，并按 mtime/size 缓存统计缓存文件，避免打开面板或会话用量时
 //         同步扫描整份转录阻塞 daemon 事件循环，导致账号/会话/切号接口超时。
 // 1.13.0：共享会话池重新支持切换账号：切号后归属迁移改为等待 renderer 确认新账号再执行，
-//         失败/未确认按递增间隔后台重试并落盘待迁移状态（重启可恢复）；CodeDaddy 切号同样
+//         失败/未确认按递增间隔后台重试并落盘待迁移状态（重启可恢复）；WorkDaddy Code 切号同样
 //         迁移共享池归属；会话页空列表时检测归属错位并提供「切回当前账号」一键修复；
 //         账号页、自动化切号与积分轮换建议恢复可切号。
 // 1.13.1：修复 issue #23 使用中掉登录——打开账号面板的后台批量刷新跳过当前
 //         正在使用的账号（含多设备），避免 WorkDaddy 与官方客户端交替轮换 refresh
 //         token 互相顶成 revoked；切号前等待进行中的刷新落盘并备份实时登录态。
+// 1.13.2：修复 issue #24/#27 今日已使用积分偏小——每次同步重拉本地当天全部记录，
+//         覆盖官方事后修订的 credit；打开面板时所有账号都会同步今日用量；
+//         已验证 0 用量也展示「今日已使用 0」，保持账号卡片排版一致；
+//         CodeBuddy 增强包品牌统一为 WorkDaddy Code CN / WorkDaddy Code。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.13.1';
-const DAEMON_BUILD_ID = 'release-1.13.1-auth-domain-active-refresh-fix';
+const DAEMON_VERSION = '1.13.2';
+const DAEMON_BUILD_ID = 'release-1.13.2-credit-usage-refetch-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -1277,7 +1281,7 @@ function selectUpdateAsset(source, rel) {
     typeof a.browser_download_url === 'string' &&
     a.browser_download_url.startsWith(source.downloadRoot + '/')
   );
-  const packageName = PROFILE.packageName || ({'workbuddy-cn':'WorkDaddy','workbuddy-ai':'WorkDaddy-AI','codebuddy-cn':'CodeDaddy-CN','codebuddy-intl':'CodeDaddy'})[PROFILE.id];
+  const packageName = PROFILE.packageName || ({'workbuddy-cn':'WorkDaddy','workbuddy-ai':'WorkDaddy-AI','codebuddy-cn':'WorkDaddy-Code-CN','codebuddy-intl':'WorkDaddy-Code'})[PROFILE.id];
   if (!packageName) return null;
   const matches = (asset, suffix) => asset.name.startsWith(packageName + '-') &&
     new RegExp('^' + packageName + '-' + suffix + '$', 'i').test(asset.name);
@@ -2940,7 +2944,7 @@ function migrateAutomationOwnership(targetUid) {
   return moved;
 }
 
-// CodeDaddy 切号后共享池归属迁移放后台串行执行，不阻塞切换响应和面板刷新；
+// WorkDaddy Code 切号后共享池归属迁移放后台串行执行，不阻塞切换响应和面板刷新；
 // 原生登录态已由官方服务确认，迁移期间会话查询走非阻塞读取。
 let codeBuddyPoolOwnershipTail = Promise.resolve();
 function queueCodeBuddyPoolOwnershipMigration(targetUid) {
@@ -3792,7 +3796,7 @@ async function ideSyncScan() {
   }
 }
 
-// [CodeDaddy 主题] IDE 主窗口的面板由 cdp-ide 连接注入；主连接只绑定
+// [WorkDaddy Code 主题] IDE 主窗口的面板由 cdp-ide 连接注入；主连接只绑定
 // agentManager.html，用户只开 IDE 窗口时 cdp.connected 为 false。主题切换
 // 必须跟随发起请求的页面，否则会误报「CDP 未连接」或改到另一个窗口。
 function normalizeThemePageUrl(value) {
@@ -4024,7 +4028,7 @@ async function cdpLoop() {
   }
 }
 
-// CodeDaddy/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换成功后必须
+// WorkDaddy Code/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换成功后必须
 // 刷新 IDE 页面，否则菜单里的账号名/积分仍是上一个账号的。
 function reloadCodeBuddyIdePages() {
   let reloaded = 0;
@@ -5439,7 +5443,7 @@ async function planAutomationSoftDelete(ids) {
   return { wanted, missing, verified, extra, targetIds: targetIds.concat(extra.map(row => String(row.id || '')).filter(Boolean)) };
 }
 
-// CodeDaddy 没有 WorkBuddy 式回收站：直接删除文件与数据库行，不登记 7 天账本。
+// WorkDaddy Code 没有 WorkBuddy 式回收站：直接删除文件与数据库行，不登记 7 天账本。
 async function hardDeleteAutomationSessions(rows, ids, reason) {
   if (codeBuddyFiles) {
     try { await assertSessionSyncIdle(ids); }
@@ -6251,7 +6255,7 @@ function isCurrentAccountUid(uid) {
 
 // 当前账号刷新成功（refresh token 可能已被服务端轮换）后，把同一份新凭据同步给
 // 官方客户端正在使用的登录态：WorkBuddy 写回官方登录文件及其 5.13 镜像，
-// CodeDaddy 写回原生会话存储。否则官方客户端仍用旧 refresh token，下一次刷新会
+// WorkDaddy Code 写回原生会话存储。否则官方客户端仍用旧 refresh token，下一次刷新会
 // 被判 revoked 并要求重新登录（issue #23）。
 async function syncRefreshedLiveAuth(uid, root, liveSnapshot) {
   if (!isCurrentAccountUid(uid)) return { liveUpdated: false, liveSkipped: true };
@@ -8241,7 +8245,7 @@ async function migrateCodeBuddyPoolOwnership(targetUid, reason = 'shared-pool') 
       const message = String(error && error.message || error);
       const indexLocked = !!(error && error.code === 'CODEBUDDY_INDEX_LOCKED') || /工作区会话索引正在更新/.test(message);
       if (!indexLocked || attempt >= retryDelays.length) throw error;
-      log(`[${reason}] CodeDaddy 会话索引被占用，${retryDelays[attempt]}ms 后重试归属迁移`);
+      log(`[${reason}] WorkDaddy Code 会话索引被占用，${retryDelays[attempt]}ms 后重试归属迁移`);
       await sleep(retryDelays[attempt]);
     }
   }
@@ -8251,7 +8255,7 @@ async function migrateCodeBuddyPoolOwnershipOnce(target, reason = 'shared-pool')
   try { rows = await sqliteQuery('SELECT id, user_id FROM sessions WHERE deleted_at IS NULL;'); }
   catch (error) {
     if (/no such table|does not exist/i.test(String(error && error.message || ''))) {
-      log(`[${reason}] 共享会话池 CodeDaddy 会话总线未就绪 跳过本次归属迁移`);
+      log(`[${reason}] 共享会话池 WorkDaddy Code 会话总线未就绪 跳过本次归属迁移`);
       return { sessions: 0, spaces: 0, events: 0 };
     }
     throw error;
@@ -8278,7 +8282,7 @@ async function migrateCodeBuddyPoolOwnershipOnce(target, reason = 'shared-pool')
   try {
     if (typeof adoptAutoCopySessions === 'function') adoptAutoCopySessions(DATA_DIR, target, null);
   } catch (error) { log(`[${reason}] 同步 lineage 归属失败: ${error.message}`); }
-  if (moved) log(`[${reason}] 共享会话池归属迁移 CodeDaddy -> ${String(target).slice(0, 8)} sessions=${moved}`);
+  if (moved) log(`[${reason}] 共享会话池归属迁移 WorkDaddy Code -> ${String(target).slice(0, 8)} sessions=${moved}`);
   return { sessions: moved, spaces: 0, events: 0 };
 }
 
@@ -10908,7 +10912,7 @@ function currentAccount() {
 // transcript (providerData.error.code 6004), which the workbench renderer cannot
 // observe because the chat runs in a separate vscode-webview iframe. Read a
 // bounded tail of recently active transcripts so the shared model-limit badge
-// also works for CodeDaddy, without scraping logs or fabricating quota states.
+// also works for WorkDaddy Code, without scraping logs or fabricating quota states.
 const CODEBUDDY_LIMIT_RECENT_MS = 2 * 3600 * 1000;
 const CODEBUDDY_LIMIT_TAIL_BYTES = 1024 * 1024;
 const codeBuddyLimitFileCache = new Map();
@@ -12381,7 +12385,7 @@ async function applyThemeByCdp(id, options = {}) {
     stopSystemThemePolling();
   }
   const applyGeneration = themeApplyGeneration;
-  // CodeDaddy 的 IDE 面板走 cdp-ide；pageUrl 用于选中用户正在看的窗口。
+  // WorkDaddy Code 的 IDE 面板走 cdp-ide；pageUrl 用于选中用户正在看的窗口。
   // 自动恢复（无 pageUrl）仍优先主连接，主连接不可用时再落到 IDE 窗口。
   let themeIdeEntry = null;
   if (typeof findThemeIdeEntry === 'function') {
@@ -13763,16 +13767,15 @@ async function syncCurrentCreditUsage(uid, accessToken) {
     if (state && Number.isFinite(state.lastSuccessAt) && nowMs - state.lastSuccessAt < CREDIT_USAGE_REFRESH_MS) {
       return CREDIT_USAGE_STORE.dailyUsageForUid(uid, todayStr(now));
     }
-    const lastSuccessAt = state && Number.isFinite(state.lastSuccessAt) && state.lastSuccessAt <= nowMs
-      ? new Date(state.lastSuccessAt)
-      : now;
-    const startTime = startOfLocalDay(lastSuccessAt);
+    // 官方账单会在请求结束后事后上调 credit。若只按 anchor 增量拉取，旧记录
+    // 永远不会再被读取，升级后的数值就被本地旧值冻结（issue #24/#27）。每次同步
+    // 都从本地当天 0 点全量重拉，再由 INSERT ... ON CONFLICT DO UPDATE 覆盖旧值。
+    const startTime = startOfLocalDay(now);
     const result = await fetchUsageSinceAnchor({
       accessToken,
       apiHost: PROFILE.apiHost || 'https://www.workbuddy.cn',
       startTime,
       endTime: now,
-      anchorRequestId: state && state.anchorRequestId,
     });
     await CREDIT_USAGE_STORE.saveSuccessfulSync({
       uid,
@@ -14920,16 +14923,15 @@ function handleApi(req, res) {
         if (isAccountIdentityExpired(accountMeta)) return json(res, 401, { ok: false, expired: true, error: '登录身份过期' });
         const tk = wdCompatAuthToken(j.auth);
         if (!tk) return json(res, 400, { ok: false, error: '备份中无 accessToken' });
-        const current = currentAccount();
-        const shouldSyncUsage = !!(current && current.uid === uid);
-        const usagePromise = shouldSyncUsage
-          ? syncCurrentCreditUsage(uid, tk)
-            .then((value) => ({ synced: true, value }))
-            .catch((error) => {
-              log('[credits-usage] 当前账号增量同步失败: ' + error.message);
-              return { synced: false };
-            })
-          : Promise.resolve({ synced: false });
+        // 面板打开时会逐个账号请求 /api/credits；所有账号都同步今日用量，
+        // 否则非当前账号会停在最后一次同步时刻，切号前看不到最新消耗（issue #27）。
+        // 并发与频率仍由 syncCurrentCreditUsage 按 uid 去重和 15 秒节流。
+        const usagePromise = syncCurrentCreditUsage(uid, tk)
+          .then((value) => ({ synced: true, value }))
+          .catch((error) => {
+            log('[credits-usage] 账号用量同步失败: ' + error.message);
+            return { synced: false };
+          });
         const [r, usage] = await Promise.all([fetchCredits(tk, j.account), usagePromise]);
         const payload = {
           ok: true,
@@ -15002,7 +15004,7 @@ function handleApi(req, res) {
     if (url.searchParams.get('cacheStatus') === '1') return json(res, 200, { ok: true, cacheReady: tokenStatsCacheReady(PROFILE.dataRoot, codeBuddyFiles ? {cacheFile:path.join(DATA_DIR,'token-stats-cache.json')} : {}) });
     const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days') || 7)));
     const accounts = listAccounts(DATA_DIR);
-    // CodeDaddy history trees name their own owner, so its usage no longer
+    // WorkDaddy Code history trees name their own owner, so its usage no longer
     // depends on the live session registry: conversations deleted in the client
     // keep their files, and history without a session record must not blank out
     // a day. 5.x keeps usage in <dataRoot>/projects/*.jsonl instead, which the
@@ -17421,7 +17423,7 @@ function handleApi(req, res) {
             // renderer). The pending injection remains in place and the copy
             // worker will yield on it before touching session files.
             if (PROFILE.kind === 'codebuddy') {
-              // CodeDaddy/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换
+              // WorkDaddy Code/CodeBuddy IDE 的账号菜单读取渲染层缓存；原生会话切换
               // 成功后必须刷新 IDE 页面，否则菜单仍显示上一个账号的名称。
               const ideReloads = reloadCodeBuddyIdePages();
               if (ideReloads > 0) {
@@ -17958,7 +17960,7 @@ function runAutomationSchedules() {
 startupKeyReady.then(() => { automationSchedulerReady = true; runAutomationSchedules(); });
 const automationScheduleTimer = setInterval(runAutomationSchedules, 1000);
 automationScheduleTimer.unref && automationScheduleTimer.unref();
-// CodeDaddy 的聊天界面在 webview iframe 内，渲染进程观察不到限流错误；
+// WorkDaddy Code 的聊天界面在 webview iframe 内，渲染进程观察不到限流错误；
 // WorkBuddy 5.13+ 的后台/子代理/已关闭会话错误也可能未被渲染层观察到。
 // 定时读取当前账号最近会话的原生转录尾部，把 6004/6000 限制补进模型限制面板。
 if (PROFILE.kind === 'codebuddy' || PROFILE.kind === 'workbuddy') {

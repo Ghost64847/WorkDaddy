@@ -71,8 +71,8 @@ test('Windows release builds all four profiles and uploads eight packages', () =
   const build = workflow('build.yml');
   assert.match(build, /foreach \(\$profile in @\('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'\)\)/);
   for (const name of [
-    'WorkDaddy-Setup', 'WorkDaddy-AI-Setup', 'CodeDaddy-CN-Setup', 'CodeDaddy-Setup',
-    'WorkDaddy-Portable', 'WorkDaddy-AI-Portable', 'CodeDaddy-CN-Portable', 'CodeDaddy-Portable',
+    'WorkDaddy-Setup', 'WorkDaddy-AI-Setup', 'WorkDaddy-Code-CN-Setup', 'WorkDaddy-Code-Setup',
+    'WorkDaddy-Portable', 'WorkDaddy-AI-Portable', 'WorkDaddy-Code-CN-Portable', 'WorkDaddy-Code-Portable',
   ]) {
     assert.ok(build.includes(name + '-$version'), `Windows 产物清单缺少 ${name}`);
     assert.ok(build.includes('release/windows/' + name + '-*.'),

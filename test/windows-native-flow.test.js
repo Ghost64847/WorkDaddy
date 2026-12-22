@@ -144,7 +144,7 @@ test('installer prefers the newest registered official client without replacing 
   assert.match(native, /target\.Binary\+"\\r\\n"\+version\+"\\r\\n"\+clientType/);
 });
 
-test('CodeDaddy installer page targets CodeBuddy instead of WorkBuddy', () => {
+test('WorkDaddy Code installer page targets CodeBuddy instead of WorkBuddy', () => {
   const installer = read('scripts/win/workdaddy.iss');
   assert.match(installer, /function ExpectedClientDisplayName\(\)/);
   assert.match(installer, /if '\{#ProfileId\}' = 'codebuddy-cn' then[\s\S]*Result := 'CodeBuddy CN'/);
@@ -256,7 +256,7 @@ test('native helper resolves versioned official WorkBuddy and matches its instal
   assert.match(match, /expectedNames = \[\]string\{officialWorkBuddyAppName\(profile\)\}/);
 });
 
-test('CodeDaddy installer rejects a wrong executable before native process inspection', () => {
+test('WorkDaddy Code installer rejects a wrong executable before native process inspection', () => {
   const installer = read('scripts/win/workdaddy.iss');
   assert.match(installer, /function SelectedClientFile\(const Candidate: String\): Boolean/);
   assert.match(installer, /Pos\('codebuddy', Lowercase\('\{#ProfileId\}'\)\) = 1/);

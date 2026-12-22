@@ -28,6 +28,6 @@ test('header writes version subtitle as text with a safe unknown-version fallbac
   assert.equal(label.textContent, '5.5.3 (1.2.0)');
   render(root, { userAgent: 'Chrome/138.0.0.0' }, '1.2.0', clientVersion);
   assert.equal(label.textContent, '(1.2.0)');
-  render(root,{userAgent:'CodeBuddy/4.12.1'},'1.2.192',clientVersion,{apiTransport:'cdp'},'CodeDaddy CN');
-  assert.equal(label.textContent,'(v1.2.192 for CodeDaddy CN)');
+  render(root,{userAgent:'CodeBuddy/4.12.1'},'1.2.192',clientVersion,{apiTransport:'cdp'},'WorkDaddy Code CN');
+  assert.equal(label.textContent,'(v1.2.192 for WorkDaddy Code CN)');
 });

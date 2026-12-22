@@ -2,7 +2,7 @@
 
 **言語：** [简体中文](README.md) · [English](README_en.md) · [日本語](README_ja.md)
 
-> **WorkDaddy / CodeDaddy は、WorkBuddy と CodeBuddy のデスクトップクライアントに、アカウントごとのバックアップ、アカウントの切り替え、セッションの移行、モデルの管理、オートメーションを追加します。WorkBuddy では、静かな承認、自動継続、プロンプトの退避、定型文、5 種類のテーマにも対応しています。アカウントと設定はあなたのコンピューターの中にとどまります。**
+> **WorkDaddy / WorkDaddy Code は、WorkBuddy と CodeBuddy のデスクトップクライアントに、アカウントごとのバックアップ、アカウントの切り替え、セッションの移行、モデルの管理、オートメーションを追加します。WorkBuddy では、静かな承認、自動継続、プロンプトの退避、定型文、5 種類のテーマにも対応しています。アカウントと設定はあなたのコンピューターの中にとどまります。**
 > ローカルのループバックでの CDP インジェクション · 公式のインストールが変更されることはありません。
 
 **Chrome DevTools Protocol（CDP）** をもとに作られた、[WorkBuddy](https://www.workbuddy.cn/)、[WorkBuddy AI](https://www.workbuddy.ai/)、[CodeBuddy CN](https://www.codebuddy.cn/)、[CodeBuddy](https://www.codebuddy.ai/) 向けのデスクトップの拡張ツールです。
@@ -28,8 +28,8 @@ CodeBuddy への対応は **Electron クライアントのウィンドウ** を�
 | --- | --- | --- |
 | WorkBuddy（中国本土版） | WorkDaddy | `workbuddy-cn` |
 | WorkBuddy AI（国際版） | WorkDaddy AI | `workbuddy-ai` |
-| CodeBuddy CN（中国本土版、Electron） | CodeDaddy CN | `codebuddy-cn` |
-| CodeBuddy（国際版、Electron） | CodeDaddy | `codebuddy-intl` |
+| CodeBuddy CN（中国本土版、Electron） | WorkDaddy Code CN | `codebuddy-cn` |
+| CodeBuddy（国際版、Electron） | WorkDaddy Code | `codebuddy-intl` |
 
 - 注：CodeBuddy では Enhance のページは表示されず、Theme のページではテーマの外観、フローティングロボットの設定、カスタムしたパネルの高さの復元が提供されます。
 
@@ -76,14 +76,14 @@ CodeBuddy への対応は **Electron クライアントのウィンドウ** を�
 
 ### macOS
 
-1. [Releases](../../releases) から、お使いのクライアントに合った `WorkDaddy-x.y.z.dmg`、`WorkDaddy-AI-x.y.z.dmg`、`CodeDaddy-CN-x.y.z.dmg`、または `CodeDaddy-x.y.z.dmg` をダウンロードします。
+1. [Releases](../../releases) から、お使いのクライアントに合った `WorkDaddy-x.y.z.dmg`、`WorkDaddy-AI-x.y.z.dmg`、`WorkDaddy-Code-CN-x.y.z.dmg`、または `WorkDaddy-Code-x.y.z.dmg` をダウンロードします。
 2. DMG を開き、アプリを **アプリケーション** にドラッグします。
 3. Apple がアプリに悪意のあるソフトウェアが含まれていないことを確認できない、と macOS に表示された場合：
    1. **システム設定 → プライバシーとセキュリティ** を開きます。
    2. ブロックされた WorkDaddy のアプリを見つけ、**このまま開く** を選びます。
    3. ログインのパスワードで確認します。
       ![インストールのガイド](docs/images/install-guide.png)
-4. 対応する WorkDaddy / CodeDaddy のアプリを起動します。ローカルのデーモンが起動し、クライアントにパネルが注入されます。macOS のランチャーはローカルにインストールされた Node.js を使います。Node.js 22.13 以降をおすすめします。
+4. 対応する WorkDaddy / WorkDaddy Code のアプリを起動します。ローカルのデーモンが起動し、クライアントにパネルが注入されます。macOS のランチャーはローカルにインストールされた Node.js を使います。Node.js 22.13 以降をおすすめします。
 5. ロボットのボタンが表示されたら、準備は完了です。
 
 #### 企業向け / VPC のクライアント
@@ -99,13 +99,13 @@ node scripts/workbuddy-target.js --configure --platform darwin \
 
 ### Windows
 
-1. [Releases](../../releases) から、お使いのクライアントに合った `WorkDaddy-Setup-x.y.z.exe`、`WorkDaddy-AI-Setup-x.y.z.exe`、`CodeDaddy-CN-Setup-x.y.z.exe`、または `CodeDaddy-Setup-x.y.z.exe` をダウンロードします。
+1. [Releases](../../releases) から、お使いのクライアントに合った `WorkDaddy-Setup-x.y.z.exe`、`WorkDaddy-AI-Setup-x.y.z.exe`、`WorkDaddy-Code-CN-Setup-x.y.z.exe`、または `WorkDaddy-Code-Setup-x.y.z.exe` をダウンロードします。
 2. インストーラーを実行します。
 3. デスクトップのショートカットから、対応するブランドを起動します。
 
 #### Windows のポータブル版の ZIP
 
-対応する `<brand>-Portable-x.y.z.zip` を使ってください。`<brand>` は `WorkDaddy`、`WorkDaddy-AI`、`CodeDaddy-CN`、または `CodeDaddy` です。書き込み可能なディレクトリに展開し、`Start-WorkDaddy.cmd` または `WorkDaddyLauncher.exe` を実行します。新しい ZIP に置き換える前に、`Stop-WorkDaddy.cmd` を実行してください。
+対応する `<brand>-Portable-x.y.z.zip` を使ってください。`<brand>` は `WorkDaddy`、`WorkDaddy-AI`、`WorkDaddy-Code-CN`、または `WorkDaddy-Code` です。書き込み可能なディレクトリに展開し、`Start-WorkDaddy.cmd` または `WorkDaddyLauncher.exe` を実行します。新しい ZIP に置き換える前に、`Stop-WorkDaddy.cmd` を実行してください。
 
 ポータブル版のパッケージは、ショートカットやアンインストールの項目を作成しません。バックアップは ZIP の中ではなく、現在のユーザーの `%APPDATA%\WorkDaddy` に残ります。同じプロファイルのインストール版とポータブル版を同時に実行しないでください。ポータブル版では、パネルのインストーラーによる更新は使えません。
 
@@ -123,14 +123,14 @@ Ubuntu / Debian 向けのパッケージが `amd64` と `arm64` で提供され�
 | --- | --- | --- |
 | WorkDaddy | `WorkDaddy_x.y.z_<arch>.deb` | `/opt/workdaddy` / `workdaddy` |
 | WorkDaddy AI | `WorkDaddy-AI_x.y.z_<arch>.deb` | `/opt/workdaddy-ai` / `workdaddy-ai` |
-| CodeDaddy CN | `CodeDaddy-CN_x.y.z_<arch>.deb` | `/opt/codedaddy-cn` / `codedaddy-cn` |
-| CodeDaddy | `CodeDaddy_x.y.z_<arch>.deb` | `/opt/codedaddy` / `codedaddy` |
+| WorkDaddy Code CN | `WorkDaddy-Code-CN_x.y.z_<arch>.deb` | `/opt/workdaddy-code-cn` / `workdaddy-code-cn` |
+| WorkDaddy Code | `WorkDaddy-Code_x.y.z_<arch>.deb` | `/opt/workdaddy-code` / `workdaddy-code` |
 
 1. [Releases](../../releases) から対応するファイルをダウンロードします。`<arch>` には `amd64` または `arm64` を選びます。
 2. ダウンロードしたディレクトリからインストールします。例：
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
+   sudo apt install ./WorkDaddy-Code-CN_1.3.1_amd64.deb
    ```
 
 3. アプリケーションのメニューから対応するブランドを起動し、指示に従って CDP を有効にします。CodeBuddy の場合は、その Electron クライアントのウィンドウを開きます。
@@ -140,14 +140,14 @@ Ubuntu / Debian 向けのパッケージが `amd64` と `arm64` で提供され�
 ```bash
 bash /opt/workdaddy/scripts/launch-gui-linux.sh cn
 bash /opt/workdaddy-ai/scripts/launch-gui-linux.sh ai
-bash /opt/codedaddy-cn/scripts/launch-gui-linux.sh codebuddy-cn
-bash /opt/codedaddy/scripts/launch-gui-linux.sh codebuddy-intl
+bash /opt/workdaddy-code-cn/scripts/launch-gui-linux.sh codebuddy-cn
+bash /opt/workdaddy-code/scripts/launch-gui-linux.sh codebuddy-intl
 ```
 
 必要に応じて、プロファイルの systemd のユーザーサービスを有効にします。例：
 
 ```bash
-WBSWITCH_PROFILE=codebuddy-cn bash /opt/codedaddy-cn/scripts/systemd-install-linux.sh
+WBSWITCH_PROFILE=codebuddy-cn bash /opt/workdaddy-code-cn/scripts/systemd-install-linux.sh
 ```
 
 アンインストールするには `sudo apt remove <package-name>` を使います。`~/.config/WorkDaddy` の下のアカウントのバックアップと実行時のデータは保持されます。Linux では現在、パネルからの更新に対応していません。アップグレードするには、新しい DEB をインストールしてください。
@@ -294,7 +294,7 @@ Accounts のページの右上にある **Export** と **Import** を使いま�
 
 このプロジェクトは **[GNU Affero General Public License v3.0](LICENSE)**（`SPDX-License-Identifier: AGPL-3.0-or-later`）のもとでライセンスされています。
 
-- WorkDaddy / CodeDaddy は、WorkBuddy と CodeBuddy のためのローカルの UI と使いやすさの拡張を提供するもので、**どちらの公式の製品とも提携していません**。
+- WorkDaddy / WorkDaddy Code は、WorkBuddy と CodeBuddy のためのローカルの UI と使いやすさの拡張を提供するもので、**どちらの公式の製品とも提携していません**。
 - WorkBuddy、CodeBuddy、それらの商標、公式のアセットは、それぞれの所有者に帰属します。このプロジェクトは、どちらの製品からも公式に認可や支持を受けていません。
 - サードパーティのテーマ、壁紙、背景画像はデモンストレーションのために提供しています。商用利用の前に、その権利を確認してください。
 

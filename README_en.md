@@ -2,7 +2,7 @@
 
 **Language:** [简体中文](README.md) · [English](README_en.md) · [日本語](README_ja.md)
 
-> **WorkDaddy / CodeDaddy enhance WorkBuddy and CodeBuddy desktop clients with separate account backups, account switching, session migration, model management, and automations. WorkBuddy also supports quiet approvals, auto-continue, prompt stashing, quick phrases, and five themes. Accounts and configuration stay on your computer.**
+> **WorkDaddy / WorkDaddy Code enhance WorkBuddy and CodeBuddy desktop clients with separate account backups, account switching, session migration, model management, and automations. WorkBuddy also supports quiet approvals, auto-continue, prompt stashing, quick phrases, and five themes. Accounts and configuration stay on your computer.**
 > Local loopback CDP injection · the official installation is never modified.
 
 A desktop enhancement tool for [WorkBuddy](https://www.workbuddy.cn/), [WorkBuddy AI](https://www.workbuddy.ai/), [CodeBuddy CN](https://www.codebuddy.cn/), and [CodeBuddy](https://www.codebuddy.ai/), built on **Chrome DevTools Protocol (CDP)**.
@@ -28,8 +28,8 @@ CodeBuddy support targets its **Electron client window**; the chat composer runs
 | --- | --- | --- |
 | WorkBuddy mainland | WorkDaddy | `workbuddy-cn` |
 | WorkBuddy AI international | WorkDaddy AI | `workbuddy-ai` |
-| CodeBuddy CN mainland (Electron) | CodeDaddy CN | `codebuddy-cn` |
-| CodeBuddy international (Electron) | CodeDaddy | `codebuddy-intl` |
+| CodeBuddy CN mainland (Electron) | WorkDaddy Code CN | `codebuddy-cn` |
+| CodeBuddy international (Electron) | WorkDaddy Code | `codebuddy-intl` |
 
 - Note: CodeBuddy does not show the Enhance page; its Theme page provides native theme appearance, floating robot settings, and panel-height restore.
 
@@ -77,14 +77,14 @@ Install and sign in to the official client first, then choose the matching packa
 
 ### macOS
 
-1. Download `WorkDaddy-x.y.z.dmg`, `WorkDaddy-AI-x.y.z.dmg`, `CodeDaddy-CN-x.y.z.dmg`, or `CodeDaddy-x.y.z.dmg` for your client from [Releases](../../releases).
+1. Download `WorkDaddy-x.y.z.dmg`, `WorkDaddy-AI-x.y.z.dmg`, `WorkDaddy-Code-CN-x.y.z.dmg`, or `WorkDaddy-Code-x.y.z.dmg` for your client from [Releases](../../releases).
 2. Open the DMG and drag the app into **Applications**.
 3. If macOS says Apple cannot check the app for malicious software:
    1. Open **System Settings → Privacy & Security**.
    2. Find the blocked WorkDaddy app and choose **Open Anyway**.
    3. Confirm with your login password.
       ![Installation guide](docs/images/install-guide.png)
-4. Launch the matching WorkDaddy / CodeDaddy app. It starts its local daemon and injects the panel into your client. The macOS launcher uses your local Node.js installation; Node.js 22.13 or newer is recommended.
+4. Launch the matching WorkDaddy / WorkDaddy Code app. It starts its local daemon and injects the panel into your client. The macOS launcher uses your local Node.js installation; Node.js 22.13 or newer is recommended.
 5. Once the robot button appears, you are ready to go.
 
 #### Enterprise / VPC clients
@@ -100,13 +100,13 @@ node scripts/workbuddy-target.js --configure --platform darwin \
 
 ### Windows
 
-1. Download `WorkDaddy-Setup-x.y.z.exe`, `WorkDaddy-AI-Setup-x.y.z.exe`, `CodeDaddy-CN-Setup-x.y.z.exe`, or `CodeDaddy-Setup-x.y.z.exe` for your client from [Releases](../../releases).
+1. Download `WorkDaddy-Setup-x.y.z.exe`, `WorkDaddy-AI-Setup-x.y.z.exe`, `WorkDaddy-Code-CN-Setup-x.y.z.exe`, or `WorkDaddy-Code-Setup-x.y.z.exe` for your client from [Releases](../../releases).
 2. Run the installer.
 3. Launch the matching brand from its desktop shortcut.
 
 #### Windows portable ZIPs
 
-Use the matching `<brand>-Portable-x.y.z.zip`, where `<brand>` is `WorkDaddy`, `WorkDaddy-AI`, `CodeDaddy-CN`, or `CodeDaddy`. Extract it to a writable directory, then run `Start-WorkDaddy.cmd` or `WorkDaddyLauncher.exe`. Run `Stop-WorkDaddy.cmd` before replacing it with a newer ZIP.
+Use the matching `<brand>-Portable-x.y.z.zip`, where `<brand>` is `WorkDaddy`, `WorkDaddy-AI`, `WorkDaddy-Code-CN`, or `WorkDaddy-Code`. Extract it to a writable directory, then run `Start-WorkDaddy.cmd` or `WorkDaddyLauncher.exe`. Run `Stop-WorkDaddy.cmd` before replacing it with a newer ZIP.
 
 Portable packages do not create shortcuts or uninstall entries. Backups remain under the current user’s `%APPDATA%\WorkDaddy`, not inside the ZIP. Do not run installed and portable copies of the same profile together. Portable editions do not use the panel’s installer updater.
 
@@ -124,14 +124,14 @@ Ubuntu / Debian packages are available for `amd64` and `arm64`, with a matching 
 | --- | --- | --- |
 | WorkDaddy | `WorkDaddy_x.y.z_<arch>.deb` | `/opt/workdaddy` / `workdaddy` |
 | WorkDaddy AI | `WorkDaddy-AI_x.y.z_<arch>.deb` | `/opt/workdaddy-ai` / `workdaddy-ai` |
-| CodeDaddy CN | `CodeDaddy-CN_x.y.z_<arch>.deb` | `/opt/codedaddy-cn` / `codedaddy-cn` |
-| CodeDaddy | `CodeDaddy_x.y.z_<arch>.deb` | `/opt/codedaddy` / `codedaddy` |
+| WorkDaddy Code CN | `WorkDaddy-Code-CN_x.y.z_<arch>.deb` | `/opt/workdaddy-code-cn` / `workdaddy-code-cn` |
+| WorkDaddy Code | `WorkDaddy-Code_x.y.z_<arch>.deb` | `/opt/workdaddy-code` / `workdaddy-code` |
 
 1. Download the matching file from [Releases](../../releases), choosing `amd64` or `arm64` for `<arch>`.
 2. Install it from your download directory, for example:
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
+   sudo apt install ./WorkDaddy-Code-CN_1.3.1_amd64.deb
    ```
 
 3. Launch the matching brand from the application menu and follow the instructions to enable CDP. For CodeBuddy, open its Electron client window.
@@ -141,14 +141,14 @@ All four packages can coexist and do not enable login autostart by default. With
 ```bash
 bash /opt/workdaddy/scripts/launch-gui-linux.sh cn
 bash /opt/workdaddy-ai/scripts/launch-gui-linux.sh ai
-bash /opt/codedaddy-cn/scripts/launch-gui-linux.sh codebuddy-cn
-bash /opt/codedaddy/scripts/launch-gui-linux.sh codebuddy-intl
+bash /opt/workdaddy-code-cn/scripts/launch-gui-linux.sh codebuddy-cn
+bash /opt/workdaddy-code/scripts/launch-gui-linux.sh codebuddy-intl
 ```
 
 Optionally enable a systemd user service for your profile, for example:
 
 ```bash
-WBSWITCH_PROFILE=codebuddy-cn bash /opt/codedaddy-cn/scripts/systemd-install-linux.sh
+WBSWITCH_PROFILE=codebuddy-cn bash /opt/workdaddy-code-cn/scripts/systemd-install-linux.sh
 ```
 
 Uninstall with `sudo apt remove <package-name>`. Account backups and runtime data under `~/.config/WorkDaddy` are retained. Linux does not currently support updates from the panel; install the newer DEB to upgrade.
@@ -295,7 +295,7 @@ A separate `SECURITY.md` may provide an expanded threat model; when it is not in
 
 This project is licensed under the **[GNU Affero General Public License v3.0](LICENSE)** (`SPDX-License-Identifier: AGPL-3.0-or-later`).
 
-- WorkDaddy / CodeDaddy provide local UI and usability enhancements for WorkBuddy and CodeBuddy and **are not affiliated with either official product**.
+- WorkDaddy / WorkDaddy Code provide local UI and usability enhancements for WorkBuddy and CodeBuddy and **are not affiliated with either official product**.
 - WorkBuddy, CodeBuddy, their trademarks, and official assets belong to their respective owners. This project is not officially authorized or endorsed by either product.
 - Third-party themes, wallpapers, and background images are provided for demonstration; check their rights before commercial use.
 

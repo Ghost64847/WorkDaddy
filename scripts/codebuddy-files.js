@@ -46,7 +46,7 @@ function findNativeTranscripts(dataRoot, id) {
 function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', resolveAccountUid = uid => uid, indexLockTimeoutMs, indexLockStaleMs}) {
   const rows = new Map();
   nativeDataRoot = nativeDataRoot ? path.resolve(nativeDataRoot) : '';
-  // 工作区 index.json 与 CodeDaddy 官方 HistoryManager 共用 proper-lockfile
+  // 工作区 index.json 与 WorkDaddy Code 官方 HistoryManager 共用 proper-lockfile
   // 目录锁：短暂占用要等待，异常退出遗留的陈旧锁允许回收；等待和回收阈值
   // 都保持有界，避免一次锁冲突让切号/启动迁移卡住几十秒。
   const INDEX_LOCK_TIMEOUT_MS = Number.isFinite(indexLockTimeoutMs) ? Math.max(0, indexLockTimeoutMs) : 5000;
@@ -277,7 +277,7 @@ function createCodeBuddyFiles({root, sync, nativeRoot: nativeDataRoot = '', reso
     }
     return {totalBytes,fingerprint:hash(JSON.stringify(markers))};
   }
-  // CodeDaddy keeps each conversation's request log inside the owning account's
+  // WorkDaddy Code keeps each conversation's request log inside the owning account's
   // history tree. Statistics read that tree instead of the live session
   // registry: a conversation deleted in the client keeps its files, and history
   // left by an older install has no session record at all — both still hold real

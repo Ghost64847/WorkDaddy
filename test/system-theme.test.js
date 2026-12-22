@@ -284,7 +284,7 @@ function codebuddyThemeContext(overrides = {}) {
 
 const IDE_PAGE_URL = 'vscode-file://vscode-app/Applications/CodeBuddy%20CN.app/Contents/Resources/app/out/vs/code/electron-browser/workbench/workbench.html';
 
-test('CodeDaddy IDE panel applies themes over its cdp-ide connection when the main CDP is offline', async () => {
+test('WorkDaddy Code IDE panel applies themes over its cdp-ide connection when the main CDP is offline', async () => {
   const calls = [];
   const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
   const context = codebuddyThemeContext({
@@ -302,7 +302,7 @@ test('CodeDaddy IDE panel applies themes over its cdp-ide connection when the ma
   assert.match(calls[0].params.expression, /wbsSyncNativeTheme/);
 });
 
-test('CodeDaddy agentManager theme requests stay on the main CDP connection', async () => {
+test('WorkDaddy Code agentManager theme requests stay on the main CDP connection', async () => {
   let ideCalls = 0, mainCalls = 0;
   const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
   const context = codebuddyThemeContext({
@@ -316,7 +316,7 @@ test('CodeDaddy agentManager theme requests stay on the main CDP connection', as
   assert.equal(mainCalls, 1);
 });
 
-test('automatic CodeDaddy theme restore falls back to the IDE connection without a pageUrl', async () => {
+test('automatic WorkDaddy Code theme restore falls back to the IDE connection without a pageUrl', async () => {
   let ideCalls = 0;
   const entry = { url: IDE_PAGE_URL, ws: { readyState: 1 }, closed: false };
   const context = codebuddyThemeContext({

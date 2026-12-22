@@ -32,6 +32,26 @@ test('四个客户端 profile 使用独立数据源和能力开关', () => {
   assert.equal(getProfile('codebuddy-cn').capabilities.enhance, false);
 });
 
+test('CodeBuddy 增强包品牌已统一为 WorkDaddy Code CN / WorkDaddy Code', () => {
+  assert.equal(PROFILES['codebuddy-cn'].appName, 'WorkDaddy Code CN');
+  assert.equal(PROFILES['codebuddy-cn'].packageName, 'WorkDaddy-Code-CN');
+  assert.equal(PROFILES['codebuddy-intl'].appName, 'WorkDaddy Code');
+  assert.equal(PROFILES['codebuddy-intl'].packageName, 'WorkDaddy-Code');
+  const root = path.join(__dirname, '..');
+  const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+  for (const file of ['scripts/build-mac-dmg.sh', 'scripts/build-win-zip.sh', 'scripts/build-win-installer.ps1', 'scripts/build-win-release.ps1', 'scripts/build-linux-deb.sh', 'scripts/install-win.ps1', 'scripts/uninstall-win.ps1', 'scripts/apply-update.ps1', 'scripts/windows-native/main.go', '.github/workflows/build.yml', '.github/ISSUE_TEMPLATE/feedback.yml', 'README.md', 'README_en.md', 'README_ja.md', 'AGENTS.md']) {
+    assert.doesNotMatch(read(file), /CodeDaddy/i, `${file} 仍包含旧品牌名`);
+  }
+  assert.match(read('scripts/build-mac-dmg.sh'), /PACKAGE_APP_NAME="WorkDaddy Code CN"; OUT="release\/macos\/WorkDaddy-Code-CN-/);
+  assert.match(read('scripts/build-mac-dmg.sh'), /PACKAGE_APP_NAME="WorkDaddy Code"; OUT="release\/macos\/WorkDaddy-Code-/);
+  assert.match(read('scripts/build-win-zip.sh'), /PACKAGE_NAME="WorkDaddy Code CN"; OUT="release\/windows\/WorkDaddy-Code-CN-/);
+  assert.match(read('scripts/build-win-zip.sh'), /PACKAGE_NAME="WorkDaddy Code"; OUT="release\/windows\/WorkDaddy-Code-/);
+  assert.match(read('scripts/build-linux-deb.sh'), /build_package codebuddy-cn workdaddy-code-cn \/opt\/workdaddy-code-cn 'WorkDaddy Code CN'/);
+  assert.match(read('scripts/build-linux-deb.sh'), /build_package codebuddy-intl workdaddy-code \/opt\/workdaddy-code 'WorkDaddy Code'/);
+  assert.match(read('.github/workflows/build.yml'), /WorkDaddy-Code-CN-Setup-\$version\.exe/);
+  assert.match(read('.github/workflows/build.yml'), /WorkDaddy-Code-Setup-\$version\.exe/);
+});
+
 test('WorkBuddy AI enables the theme capability alongside domestic WorkBuddy', () => {
   assert.equal(PROFILES['workbuddy-cn'].capabilities.theme, true);
   assert.equal(PROFILES['workbuddy-ai'].capabilities.theme, true);

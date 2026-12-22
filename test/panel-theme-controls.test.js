@@ -373,7 +373,7 @@ test('CodeBuddy theme choices use native system/light/dark mode without takeover
   assert.equal(context.currentThemeId, 'system');
 });
 
-test('CodeDaddy theme requests carry the originating workbench page URL', async () => {
+test('WorkDaddy Code theme requests carry the originating workbench page URL', async () => {
   const requests = [];
   const pageUrl = 'vscode-file://vscode-app/Applications/CodeBuddy%20CN.app/Contents/Resources/app/out/vs/code/electron-browser/workbench/workbench.html';
   const context = {

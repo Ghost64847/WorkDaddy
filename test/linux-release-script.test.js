@@ -92,6 +92,10 @@ test('Linux release builds a versioned, self-contained Debian package without ro
   assert.match(source, /build_package ai workdaddy-ai \/opt\/workdaddy-ai/);
   assert.match(source, /WorkDaddy_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
   assert.match(source, /WorkDaddy-AI_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
+  assert.match(source, /build_package codebuddy-cn workdaddy-code-cn \/opt\/workdaddy-code-cn 'WorkDaddy Code CN'/);
+  assert.match(source, /build_package codebuddy-intl workdaddy-code \/opt\/workdaddy-code 'WorkDaddy Code'/);
+  assert.match(source, /WorkDaddy-Code-CN_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
+  assert.match(source, /WorkDaddy-Code_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
   assert.match(source, /Architecture: \$DEB_ARCH/);
   assert.match(source, /Exec=\$install_root\/scripts\/launch-gui-linux\.sh \$profile/);
   assert.match(source, /\$package_name\.png/);
@@ -125,8 +129,8 @@ test('built Linux packages have matching metadata and isolated payloads', { skip
   const expected = new Map([
     ['WorkDaddy_', { packageName: 'workdaddy', root: 'opt/workdaddy', desktop: 'workdaddy.desktop', filePattern: /^WorkDaddy_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
     ['WorkDaddy-AI_', { packageName: 'workdaddy-ai', root: 'opt/workdaddy-ai', desktop: 'workdaddy-ai.desktop', filePattern: /^WorkDaddy-AI_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
-    ['CodeDaddy-CN_', { packageName: 'codedaddy-cn', root: 'opt/codedaddy-cn', desktop: 'codedaddy-cn.desktop', filePattern: /^CodeDaddy-CN_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
-    ['CodeDaddy_', { packageName: 'codedaddy', root: 'opt/codedaddy', desktop: 'codedaddy.desktop', filePattern: /^CodeDaddy_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
+    ['WorkDaddy-Code-CN_', { packageName: 'workdaddy-code-cn', root: 'opt/workdaddy-code-cn', desktop: 'workdaddy-code-cn.desktop', filePattern: /^WorkDaddy-Code-CN_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
+    ['WorkDaddy-Code_', { packageName: 'workdaddy-code', root: 'opt/workdaddy-code', desktop: 'workdaddy-code.desktop', filePattern: /^WorkDaddy-Code_\d+\.\d+\.\d+_(?:amd64|arm64)\.deb$/ }],
   ]);
   for (const deb of debs) {
     const fileName = path.basename(deb);
@@ -171,7 +175,7 @@ test('cross-built Debian archives expose standard member names and control metad
   assert.equal(control.status, 0, String(control.stderr));
   const metadata = spawnSync('tar', ['-xOJf', '-', './control'], { input: control.stdout, encoding: 'utf8' });
   assert.equal(metadata.status, 0, metadata.stderr);
-  const match = path.basename(deb).match(/^(?:WorkDaddy|WorkDaddy-AI|CodeDaddy-CN|CodeDaddy)_(\d+\.\d+\.\d+)_(amd64|arm64)\.deb$/);
+  const match = path.basename(deb).match(/^(?:WorkDaddy|WorkDaddy-AI|WorkDaddy-Code-CN|WorkDaddy-Code)_(\d+\.\d+\.\d+)_(amd64|arm64)\.deb$/);
   assert.ok(match);
   const [, version, architecture] = match;
   assert.ok(metadata.stdout.split('\n').includes(`Version: ${version}`));

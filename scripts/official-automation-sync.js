@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const { advancePast, normalizeSchedule } = require('./automation-schedule.js');
 
 // 官方任务定义列的同步白名单，按产品实际 schema 裁剪后使用。
-// CodeDaddy 的 model_effort / model_context_length 属于任务定义，必须参与复制、
+// WorkDaddy Code 的 model_effort / model_context_length 属于任务定义，必须参与复制、
 // 更新与指纹；last_conversation_id_map 是执行态/本地会话索引，显式排除。
 const AUTOMATION_COLUMNS = [
   'id', 'name', 'prompt', 'status', 'schedule_type', 'next_run_at', 'last_run_at',

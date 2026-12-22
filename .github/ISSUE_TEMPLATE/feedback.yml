@@ -41,7 +41,7 @@ body:
   - type: input
     id: workdaddy-version
     attributes:
-      label: WorkDaddy / WorkDaddy AI / CodeDaddy CN / CodeDaddy 版本号
+      label: WorkDaddy / WorkDaddy AI / WorkDaddy Code CN / WorkDaddy Code 版本号
       placeholder: 例如：1.2.8
     validations:
       required: true

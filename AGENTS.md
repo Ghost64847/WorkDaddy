@@ -165,12 +165,12 @@ Use this exact flow for a Windows release. The four client packages are built fr
    ```text
    release/windows/WorkDaddy-Setup-<VERSION>.exe
    release/windows/WorkDaddy-AI-Setup-<VERSION>.exe
-   release/windows/CodeDaddy-CN-Setup-<VERSION>.exe
-   release/windows/CodeDaddy-Setup-<VERSION>.exe
+   release/windows/WorkDaddy-Code-CN-Setup-<VERSION>.exe
+   release/windows/WorkDaddy-Code-Setup-<VERSION>.exe
    release/windows/WorkDaddy-Portable-<VERSION>.zip
    release/windows/WorkDaddy-AI-Portable-<VERSION>.zip
-   release/windows/CodeDaddy-CN-Portable-<VERSION>.zip
-   release/windows/CodeDaddy-Portable-<VERSION>.zip
+   release/windows/WorkDaddy-Code-CN-Portable-<VERSION>.zip
+   release/windows/WorkDaddy-Code-Portable-<VERSION>.zip
    ```
 
    Remove all generated `*-<VERSION>-win64.zip`, stale Setup/Portable artifacts from other versions, build logs, temporary verification directories, and `release/.cache` before handoff or publication. Only the `*-win64.zip` files are staging inputs. Confirm that `安装失败自主解决提示词.txt` is absent from all eight payloads.
@@ -180,7 +180,7 @@ Use this exact flow for a Windows release. The four client packages are built fr
    - `scripts/runtime/node/node.exe` exists.
    - `scripts/daemon.js` reports the requested `<VERSION>`.
    - `scripts/win-launcher.js`, `scripts/watchdog.js`, and the required PowerShell scripts are present.
-   - WorkDaddy CN uses `workbuddy-cn`, `47832`, `9222`; WorkDaddy AI uses `workbuddy-ai`, `47833`, `9223`; CodeDaddy CN uses `codebuddy-cn`, `47834`, `9224`; CodeDaddy uses `codebuddy-intl`, `47835`, `9225`.
+   - WorkDaddy CN uses `workbuddy-cn`, `47832`, `9222`; WorkDaddy AI uses `workbuddy-ai`, `47833`, `9223`; WorkDaddy Code CN uses `codebuddy-cn`, `47834`, `9224`; WorkDaddy Code uses `codebuddy-intl`, `47835`, `9225`.
    - The extracted `scripts/inject.js` keeps the platform placeholder unquoted (`var WBS_PLATFORM = __WBS_PLATFORM__;`) so daemon replacement with `JSON.stringify(process.platform)` produces the correct `"win32"` value. Confirm the Windows path contains the auto-open installer flow and does not enter the macOS reboot progress branch.
    - The package contains no `安装失败自主解决提示词.txt` and no temporary ZIP.
    - The ZIP root contains `WorkDaddy.portable`, `WorkDaddyLauncher.exe`, `Start-WorkDaddy.cmd`, and `Stop-WorkDaddy.cmd`, but no Install/Uninstall commands. The Setup payload contains no portable marker.

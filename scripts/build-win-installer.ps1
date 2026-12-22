@@ -17,8 +17,8 @@ if (-not $versionMatch.Success) { throw 'daemon.js does not contain DAEMON_VERSI
 $version = if ([string]::IsNullOrWhiteSpace($Version)) { $versionMatch.Groups[1].Value } else { $Version.Trim() }
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid daemon version: $version" }
 
-$productName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy AI'; 'codebuddy-cn'='CodeDaddy CN'; 'codebuddy-intl'='CodeDaddy'})[$Profile]
-$packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='CodeDaddy-CN'; 'codebuddy-intl'='CodeDaddy'})[$Profile]
+$productName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy AI'; 'codebuddy-cn'='WorkDaddy Code CN'; 'codebuddy-intl'='WorkDaddy Code'})[$Profile]
+$packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='WorkDaddy-Code-CN'; 'codebuddy-intl'='WorkDaddy-Code'})[$Profile]
 $startDescription = ('立即打开 ' + $productName)
 $appGuid = if ($Profile -eq 'codebuddy-cn') {
   '{{563ABF72-E1F4-4C60-8C6A-B485CC4C5561}'

@@ -44,7 +44,7 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 PROFILE="${WORKDADDY_BUILD_PROFILE:-}"
 if [ -z "$PROFILE" ]; then
-  # Windows 交付四个 profile：WorkDaddy / WorkDaddy AI / CodeDaddy CN / CodeDaddy。
+  # Windows 交付四个 profile：WorkDaddy / WorkDaddy AI / WorkDaddy Code CN / WorkDaddy Code。
   for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl; do
     WORKDADDY_BUILD_PROFILE="$profile" bash "$0"
   done
@@ -52,8 +52,8 @@ if [ -z "$PROFILE" ]; then
 fi
 case "$PROFILE" in
   workbuddy-ai) PACKAGE_NAME="WorkDaddy AI"; OUT="release/windows/WorkDaddy-AI-${VERSION}-win64.zip" ;;
-  codebuddy-cn) PACKAGE_NAME="CodeDaddy CN"; OUT="release/windows/CodeDaddy-CN-${VERSION}-win64.zip" ;;
-  codebuddy-intl) PACKAGE_NAME="CodeDaddy"; OUT="release/windows/CodeDaddy-${VERSION}-win64.zip" ;;
+  codebuddy-cn) PACKAGE_NAME="WorkDaddy Code CN"; OUT="release/windows/WorkDaddy-Code-CN-${VERSION}-win64.zip" ;;
+  codebuddy-intl) PACKAGE_NAME="WorkDaddy Code"; OUT="release/windows/WorkDaddy-Code-${VERSION}-win64.zip" ;;
   workbuddy-cn) PACKAGE_NAME="WorkDaddy"; OUT="release/windows/WorkDaddy-${VERSION}-win64.zip" ;;
   *) echo "未知 profile: $PROFILE" >&2; exit 2 ;;
 esac
@@ -367,13 +367,13 @@ patch('scripts/verify-win.cmd', [
 print('==>  品牌化替换完成（Start/Stop/install-win/launcher/verify-win + base64 提示）')
 PY
 fi
-# CodeDaddy keeps stable internal launcher filenames; visible labels follow the package.
+# WorkDaddy Code keeps stable internal launcher filenames; visible labels follow the package.
 if [[ "$PROFILE" == codebuddy-* ]]; then
   "$PYTHON_BIN" - "$(winpath "$STAGE")" "$PACKAGE_NAME" <<'PYCODE'
 from pathlib import Path
 import sys
 stage, brand = Path(sys.argv[1]), sys.argv[2]
-client = 'CodeBuddy CN' if brand == 'CodeDaddy CN' else 'CodeBuddy'
+client = 'CodeBuddy CN' if brand == 'WorkDaddy Code CN' else 'CodeBuddy'
 for name in ['Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'scripts/launcher.cmd', 'scripts/verify-win.cmd']:
     file = stage / name
     if not file.exists(): continue

@@ -85,7 +85,7 @@ const PROFILES = {
     targetHints: ['workbuddy ai', 'workbuddy'],
   },
   'codebuddy-cn': {
-    id: 'codebuddy-cn', name: 'CodeBuddy CN', appName: 'CodeDaddy CN', packageName: 'CodeDaddy-CN', nativeDebugPort: 9244, oauthPlatform:'ide', authApiHost:'https://copilot.tencent.com', region: 'cn', kind: 'codebuddy', mode: 'auto',
+    id: 'codebuddy-cn', name: 'CodeBuddy CN', appName: 'WorkDaddy Code CN', packageName: 'WorkDaddy-Code-CN', nativeDebugPort: 9244, oauthPlatform:'ide', authApiHost:'https://copilot.tencent.com', region: 'cn', kind: 'codebuddy', mode: 'auto',
     appPath: appPath('CodeBuddy CN', 'CodeBuddy CN.exe'),
     binaryNames: ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
     historyRoot: path.dirname(path.dirname(extensionAuth)),
@@ -103,7 +103,7 @@ const PROFILES = {
     targetHints: ['codebuddy cn'],
   },
   'codebuddy-intl': {
-    id: 'codebuddy-intl', name: 'CodeBuddy', appName: 'CodeDaddy', packageName: 'CodeDaddy', nativeDebugPort: 9245, oauthPlatform:'ide', authApiHost:'https://www.codebuddy.ai', region: 'intl', kind: 'codebuddy', mode: 'auto',
+    id: 'codebuddy-intl', name: 'CodeBuddy', appName: 'WorkDaddy Code', packageName: 'WorkDaddy-Code', nativeDebugPort: 9245, oauthPlatform:'ide', authApiHost:'https://www.codebuddy.ai', region: 'intl', kind: 'codebuddy', mode: 'auto',
     appPath: appPath('CodeBuddy'),
     binaryNames: ['CodeBuddy.exe'],
     historyRoot: path.dirname(path.dirname(extensionAuth)),

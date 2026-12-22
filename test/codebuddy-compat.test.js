@@ -43,7 +43,7 @@ test('CodeBuddy injection compiles with all shared pages and the CSP-compatible 
     HOST:'127.0.0.1',ACTUAL_PORT:47834,DAEMON_VERSION:'test',API_TOKEN:'fixture',diagnosticsEnabled:()=>false,process});
   vm.runInContext(daemon.slice(start,end),ctx);
   const script=ctx.buildInjectScript();new vm.Script(script);
-  assert.ok(script.includes('CodeDaddy CN'));assert.ok(script.includes('root.__wbsHTML ='));
+  assert.ok(script.includes('WorkDaddy Code CN'));assert.ok(script.includes('root.__wbsHTML ='));
   assert.ok(script.includes('__wbsLocalApiRequest'));
 });
 test('CodeBuddy account switching explains an unavailable imported WorkBuddy credential', () => {
@@ -92,7 +92,7 @@ test('CodeBuddy HTML compatibility keeps the official innerHTML sink unchanged',
 test('updates select only the matching brand and prefer Setup over historical ZIP',()=>{
   const start=daemon.indexOf('function selectUpdateAsset('),end=daemon.indexOf('function makeUpdateCandidate(',start);
   const source={downloadRoot:'https://example.test/releases'};
-  const names=['WorkDaddy','WorkDaddy-AI','CodeDaddy-CN','CodeDaddy'];
+  const names=['WorkDaddy','WorkDaddy-AI','WorkDaddy-Code-CN','WorkDaddy-Code'];
   const assets=names.flatMap(n=>[n+'-1.2.191.dmg',n+'-1.2.191-win64.zip',n+'-Setup-1.2.191.exe']).map(name=>({name,browser_download_url:source.downloadRoot+'/'+name}));
   for(const profile of Object.values(PROFILES))for(const windows of [true,false]){
     const context={PROFILE:profile,IS_WIN:windows};vm.runInNewContext(daemon.slice(start,end),context);

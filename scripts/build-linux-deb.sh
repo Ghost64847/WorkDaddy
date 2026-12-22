@@ -281,5 +281,5 @@ PY
 build_package cn workdaddy /opt/workdaddy 'WorkDaddy' "WorkDaddy_${VERSION}_${DEB_ARCH}.deb"
 build_package ai workdaddy-ai /opt/workdaddy-ai 'WorkDaddy AI' "WorkDaddy-AI_${VERSION}_${DEB_ARCH}.deb"
 
-build_package codebuddy-cn codedaddy-cn /opt/codedaddy-cn 'CodeDaddy CN' "CodeDaddy-CN_${VERSION}_${DEB_ARCH}.deb"
-build_package codebuddy-intl codedaddy /opt/codedaddy 'CodeDaddy' "CodeDaddy_${VERSION}_${DEB_ARCH}.deb"
+build_package codebuddy-cn workdaddy-code-cn /opt/workdaddy-code-cn 'WorkDaddy Code CN' "WorkDaddy-Code-CN_${VERSION}_${DEB_ARCH}.deb"
+build_package codebuddy-intl workdaddy-code /opt/workdaddy-code 'WorkDaddy Code' "WorkDaddy-Code_${VERSION}_${DEB_ARCH}.deb"

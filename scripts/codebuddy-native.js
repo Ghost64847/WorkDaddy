@@ -244,7 +244,7 @@ async function writeNativeSessionsV2(changes) {
     if (!changes.length) return { changed: 0 };
     // 共享会话池切号会把大量会话的归属从旧账号迁到新账号：只改 user_id 的批次
     // 合并到一个事务里提交，避免每条会话各开一次事务（上百条会话时需要十几秒，
-    // 期间 CodeDaddy 面板的会话列表会一直停在加载中）。其它修改仍逐条走完整的
+    // 期间 WorkDaddy Code 面板的会话列表会一直停在加载中）。其它修改仍逐条走完整的
     // 校验路径。
     const ownershipKeys = ['title', 'customTitle', 'pinned', 'pinnedAt', 'archivedAt', 'deletedAt',
       'status', 'type', 'displayCwd', 'isPlayground', 'updatedAt', 'cwd', 'workspaceKey',

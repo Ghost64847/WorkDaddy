@@ -35,8 +35,8 @@ if [ -z "$PROFILE" ]; then
 fi
 case "$PROFILE" in
   workbuddy-ai) PACKAGE_APP_NAME="WorkDaddy AI"; OUT="release/macos/WorkDaddy-AI-${VERSION}.dmg" ;;
-  codebuddy-cn) PACKAGE_APP_NAME="CodeDaddy CN"; OUT="release/macos/CodeDaddy-CN-${VERSION}.dmg" ;;
-  codebuddy-intl) PACKAGE_APP_NAME="CodeDaddy"; OUT="release/macos/CodeDaddy-${VERSION}.dmg" ;;
+  codebuddy-cn) PACKAGE_APP_NAME="WorkDaddy Code CN"; OUT="release/macos/WorkDaddy-Code-CN-${VERSION}.dmg" ;;
+  codebuddy-intl) PACKAGE_APP_NAME="WorkDaddy Code"; OUT="release/macos/WorkDaddy-Code-${VERSION}.dmg" ;;
   workbuddy-cn) PACKAGE_APP_NAME="WorkDaddy"; OUT="release/macos/WorkDaddy-${VERSION}.dmg" ;;
   *) echo "未知 profile: $PROFILE" >&2; exit 2 ;;
 esac
@@ -325,7 +325,7 @@ replacement = r'''is_workbuddy_cdp() {
       ;;
     workbuddy-cn)
       # CodeBuddy CN 的 UA 里也带 WorkBuddy/5.0.0，不能只凭 WorkBuddy 字样认端口，
-      # 否则会把 CodeDaddy 的 9224 当成 WorkBuddy，daemon 按 CN profile 拒绝连接。
+      # 否则会把 WorkDaddy Code 的 9224 当成 WorkBuddy，daemon 按 CN profile 拒绝连接。
       printf '%s' "$body" | grep -qi 'WorkBuddy' &&
         ! printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI|CodeBuddy'
       ;;
@@ -354,7 +354,7 @@ from pathlib import Path
 import sys
 file, brand = Path(sys.argv[1]), sys.argv[2]
 text = file.read_text()
-if brand.startswith('CodeDaddy'):
+if brand in ('WorkDaddy Code CN', 'WorkDaddy Code'):
     marker = '# VPC/便携版可把 app 路径写到数据目录的 workbuddy-target.json；环境变量优先。'
     guard = '''if ! "$NODE_BIN" -e "require('node:sqlite')" >/dev/null 2>&1; then
   notify "WorkDaddy" "需要支持 SQLite 的 Node.js 22.13 或更新版本，请升级 Node.js 后重试"
@@ -372,8 +372,8 @@ PYBRAND
 case "$PROFILE" in
   workbuddy-cn) BUNDLE_ID=com.workdaddy.launcher ;;
   workbuddy-ai) BUNDLE_ID=com.workdaddy.ai.launcher ;;
-  codebuddy-cn) BUNDLE_ID=com.codedaddy.cn.launcher ;;
-  codebuddy-intl) BUNDLE_ID=com.codedaddy.launcher ;;
+  codebuddy-cn) BUNDLE_ID=com.workdaddy.code.cn.launcher ;;
+  codebuddy-intl) BUNDLE_ID=com.workdaddy.code.launcher ;;
 esac
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$PACKAGE_APP/Contents/Info.plist"
 # LaunchServices must own the target app identity, rather than inheriting the shell launcher.
@@ -593,8 +593,8 @@ else
   if [ -z "$DSSTORE_SOURCE" ]; then
     case "$PROFILE" in
       workbuddy-ai) DSSTORE_FALLBACK="scripts/assets/dmg-layout/workdaddy-ai.DS_Store" ;;
-      codebuddy-cn) DSSTORE_FALLBACK="scripts/assets/dmg-layout/codedaddy-cn.DS_Store" ;;
-      codebuddy-intl) DSSTORE_FALLBACK="scripts/assets/dmg-layout/codedaddy.DS_Store" ;;
+      codebuddy-cn) DSSTORE_FALLBACK="scripts/assets/dmg-layout/workdaddy-code-cn.DS_Store" ;;
+      codebuddy-intl) DSSTORE_FALLBACK="scripts/assets/dmg-layout/workdaddy-code.DS_Store" ;;
       *) DSSTORE_FALLBACK="scripts/assets/dmg-layout/workdaddy.DS_Store" ;;
     esac
     if [ -f "$DIR/$DSSTORE_FALLBACK" ]; then

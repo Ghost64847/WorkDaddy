@@ -9,7 +9,7 @@ const ui = fs.readFileSync(path.join(__dirname, '../scripts/inject.js'), 'utf8')
 
 // 1.4.1 删除收藏/送礼相关图形常量时，误删了仍在使用的 LOGOUT_SVG 与 CREDIT_ICON。
 // 注入脚本在 build() 阶段就抛 ReferenceError，右下角组件根本创建不出来，
-// WorkDaddy 与 CodeDaddy 两个客户端同时“打不开”。这里静态守住这一类漏删。
+// WorkDaddy 与 WorkDaddy Code 两个客户端同时“打不开”。这里静态守住这一类漏删。
 test('every icon constant referenced by the injected panel is declared', () => {
   const declared = new Set();
   const declRe = /\b(?:var|let|const|function)\s+([A-Z][A-Z0-9_]*(?:_SVG|_ICON))\b/g;

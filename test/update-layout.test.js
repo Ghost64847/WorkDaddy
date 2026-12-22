@@ -579,7 +579,7 @@ test('Windows launcher scopes process discovery to the active profile and record
   assert.match(launcher, /processDiagnostics/);
 });
 
-test('macOS WorkDaddy launcher does not reuse the CodeDaddy CDP port', () => {
+test('macOS WorkDaddy launcher does not reuse the WorkDaddy Code CDP port', () => {
   const build = read('build-mac-dmg.sh');
   const block = build.slice(build.indexOf('workbuddy-cn)', build.indexOf('is_workbuddy_cdp')), build.indexOf('codebuddy-cn|codebuddy-intl)', build.indexOf('is_workbuddy_cdp')));
   assert.match(block, /WorkBuddy\[\[:space:\]\]\*AI\|WorkBuddyAI\|CodeBuddy/);
@@ -593,8 +593,8 @@ test('release scripts package all four independently branded profiles', () => {
     assert.match(script, /for profile in workbuddy-cn workbuddy-ai/);
     assert.match(script, /codebuddy-cn/);
     assert.match(script, /codebuddy-intl/);
-    assert.match(script, /CodeDaddy-CN/);
-    assert.match(script, /CodeDaddy/);
+    assert.match(script, /WorkDaddy-Code-CN/);
+    assert.match(script, /WorkDaddy-Code/);
   }
   assert.match(win, /WorkDaddy AI\.lnk|PACKAGE_NAME="WorkDaddy AI"/);
   assert.match(win, /OUT="release\/windows\/WorkDaddy/);
@@ -606,13 +606,13 @@ test('release scripts package all four independently branded profiles', () => {
 
 test('macOS DMG fallback layouts pin every branded app beside Applications', () => {
   const mac = read('build-mac-dmg.sh');
-  assert.match(mac, /codebuddy-cn\) DSSTORE_FALLBACK=.*codedaddy-cn\.DS_Store/);
-  assert.match(mac, /codebuddy-intl\) DSSTORE_FALLBACK=.*codedaddy\.DS_Store/);
+  assert.match(mac, /codebuddy-cn\) DSSTORE_FALLBACK=.*workdaddy-code-cn\.DS_Store/);
+  assert.match(mac, /codebuddy-intl\) DSSTORE_FALLBACK=.*workdaddy-code\.DS_Store/);
   const layouts = [
     ['workdaddy.DS_Store', 'WorkDaddy.app'],
     ['workdaddy-ai.DS_Store', 'WorkDaddy AI.app'],
-    ['codedaddy-cn.DS_Store', 'CodeDaddy CN.app'],
-    ['codedaddy.DS_Store', 'CodeDaddy.app'],
+    ['workdaddy-code-cn.DS_Store', 'WorkDaddy Code CN.app'],
+    ['workdaddy-code.DS_Store', 'WorkDaddy Code.app'],
   ];
   for (const [name, app] of layouts) {
     const bytes = fs.readFileSync(path.join(repoRoot, 'scripts', 'assets', 'dmg-layout', name));
@@ -1084,13 +1084,25 @@ test('account cards keep the compact three-row layout', () => {
   assert.match(script, /wbs-usage-tag[^\n]+今日已使用[^\n]+CREDIT_ICON/);
   assert.match(script, /wbs-usage-tag[^\n]+<b>\x27 \+ fmtCredits\(used\) \+ \x27<\/b>/);
   assert.match(script, /\.wbs-phone-cell \.wbs-lbl,\.wbs-credit-left \.wbs-lbl\{width:28px\}/);
-  assert.match(script, /if \(!isFinite\(used\) \|\| used <= 0\) return '';/);
+  assert.match(script, /if \(!isFinite\(used\) \|\| used < 0\) used = 0;/);
   assert.match(script, /wbs-credit-left/);
   assert.doesNotMatch(script, /今日已用/);
   assert.doesNotMatch(script, /wbs-token-expired/);
   assert.doesNotMatch(script, /按到期时间排序/);
   assert.doesNotMatch(script, /个额度/);
   assert.doesNotMatch(script, /wbs-checkin-cell/);
+});
+
+test('account card renders verified zero daily usage instead of an empty tag', () => {
+  const script = read('inject.js');
+  const start = script.indexOf('    function todayUsageHtml(a) {');
+  const end = script.indexOf('    function accountStatusTagsHtml(a) {', start);
+  assert.ok(start >= 0 && end > start);
+  const render = new Function('CREDIT_ICON', 'fmtCredits', script.slice(start, end) + '\nreturn todayUsageHtml;')('ICON', value => Number(value).toFixed(2));
+  assert.equal(render({}), '');
+  assert.equal(render({ todayUsage: { synced: false, used: 1 } }), '');
+  assert.match(render({ todayUsage: { synced: true, used: 0 } }), /今日已使用.*ICON.*<b>0\.00<\/b>/);
+  assert.match(render({ todayUsage: { synced: true, used: 3.5 } }), /今日已使用.*ICON.*<b>3\.50<\/b>/);
 });
 
 test('account cards sort by credit expiry without pinning the current account', () => {

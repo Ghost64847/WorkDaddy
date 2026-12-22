@@ -557,10 +557,10 @@ func dataDir(profile string) (string, error) {
 
 func productName(profile string) string {
 	if profile == profileCodeCN {
-		return "CodeDaddy CN"
+		return "WorkDaddy Code CN"
 	}
 	if profile == profileCodeIntl {
-		return "CodeDaddy"
+		return "WorkDaddy Code"
 	}
 	if profile == profileAI {
 		return "WorkDaddy AI"

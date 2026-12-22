@@ -8525,7 +8525,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         event.stopPropagation();
         drag = { pointerId: event.pointerId, startY: event.clientY, startHeight: panel.getBoundingClientRect().height };
         resizeHandle.classList.add('is-dragging');
-        // 拖拽期图层提升：CodeDaddy 宿主页面更重，逐帧改高度会连带重排重绘（1.4.1 只留了 CSS）。
+        // 拖拽期图层提升：WorkDaddy Code 宿主页面更重，逐帧改高度会连带重排重绘（1.4.1 只留了 CSS）。
         panel.classList.add('is-resizing');
         // 指针捕获：鼠标移出客户端窗口后仍能收到 pointermove/pointerup，
         // 否则在窗口外松手会被漏掉，回到窗口后窗口继续跟随鼠标（未按下也跟随）。
@@ -14164,7 +14164,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div class="wbs-pcard-sub">拖动面板顶部边缘可调整高度。</div>' +
         '</div>') +
         // 面板高度/恢复默认对所有客户端通用：上面这张卡在壁纸分支字符串里，CodeBuddy
-        // （nativeComposer）走不到，主题页永远没有恢复默认入口（CodeDaddy 缺失的根因）。
+        // （nativeComposer）走不到，主题页永远没有恢复默认入口（WorkDaddy Code 缺失的根因）。
         // 这里为 CodeBuddy 补一份同款卡；WorkBuddy 分支保持原 DOM 不变，避免双 id。
         (codeBuddyTheme ? '<div class="wbs-pcard wbs-settings-card wbs-panel-size-card" id="wbs-panel-size-card" style="display:none">' +
         '<div class="wbs-settings-row">' +
@@ -15808,7 +15808,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
     function applyTheme(id) {
       var body = { id: id, nativeOnly: typeof CAPS !== 'undefined' && CAPS.nativeComposer };
-      // CodeDaddy 的面板可能挂在 IDE workbench（cdp-ide），主 CDP 连接未必存在；
+      // WorkDaddy Code 的面板可能挂在 IDE workbench（cdp-ide），主 CDP 连接未必存在；
       // 带上发起页 URL，daemon 才能把主题应用到用户正在看的窗口。
       try { if (typeof location !== 'undefined' && location && location.href) body.pageUrl = location.href; } catch (_) {}
       return api('/api/theme-apply', {
@@ -19306,7 +19306,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       var usage = a && a.todayUsage;
       if (!usage || usage.synced !== true) return '';
       var used = Number(usage.used);
-      if (!isFinite(used) || used <= 0) return '';
+      if (!isFinite(used) || used < 0) used = 0;
       return '<span class="wbs-usage-tag"><span>今日已使用</span>' + CREDIT_ICON + '<b>' + fmtCredits(used) + '</b></span>';
     }
 

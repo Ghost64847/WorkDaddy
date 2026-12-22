@@ -1296,7 +1296,7 @@ test('#511 a title update reaches a clean third account through the planner', as
   assert.equal(h.rows.get('c').custom_title, 'new name');
 });
 
-test('CodeDaddy idle checks read the conversations table instead of reopening the inspector', async () => {
+test('WorkDaddy Code idle checks read the conversations table instead of reopening the inspector', async () => {
   const start = source.indexOf('async function assertSessionSyncIdle(');
   const end = source.indexOf('let automationAccountSwitchTail', start);
   const calls = [];

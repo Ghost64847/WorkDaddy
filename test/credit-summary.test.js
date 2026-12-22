@@ -78,7 +78,7 @@ test('summary scrollbars appear only while scrolling and reset on close or reinj
   assert.match(source, /\.wbs-credit-summary-chart\{[^}]*scrollbar-color:transparent transparent/);
 });
 
-test('credit summary popover keeps an opaque themed surface in CodeDaddy light and dark modes', () => {
+test('credit summary popover keeps an opaque themed surface in WorkDaddy Code light and dark modes', () => {
   assert.match(source, /\.wbs-credit-summary-popover\{[^}]*background:var\(--wb-bg-popover,var\(--wb-bg-primary,#fff\)\)/);
   assert.match(source, /\.wbs-credit-summary-popover\{[^}]*color:var\(--wb-color-text-primary,#1f1f1f\)/);
   assert.match(source, /\.wbs-credit-summary-popover\{[^}]*border:1px solid var\(--wb-border-default,#e5e5e5\)/);

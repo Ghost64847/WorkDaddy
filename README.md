@@ -51,8 +51,8 @@ CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于�
 | -------------------------- | ------------ | ---------------- |
 | WorkBuddy 国内版              | WorkDaddy    | workbuddy-cn     |
 | WorkBuddy AI 国际版           | WorkDaddy AI | `workbuddy-ai`   |
-| CodeBuddy CN 国内版（Electron） | CodeDaddy CN | `codebuddy-cn`   |
-| CodeBuddy 国际版（Electron）    | CodeDaddy    | `codebuddy-intl` |
+| CodeBuddy CN 国内版（Electron） | WorkDaddy Code CN | `codebuddy-cn`   |
+| CodeBuddy 国际版（Electron）    | WorkDaddy Code    | `codebuddy-intl` |
 
 - 请注意：CodeBuddy 不展示「增强」页；「主题」页提供主题外观、悬浮机器人设置，自定义面板高度后可恢复默认。
 
@@ -79,7 +79,7 @@ CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于�
 
 ### macOS
 
-1. 在 [Releases](../../releases) 下载对应的 `WorkDaddy-x.y.z.dmg`、`WorkDaddy-AI-x.y.z.dmg`、`CodeDaddy-CN-x.y.z.dmg` 或 `CodeDaddy-x.y.z.dmg`
+1. 在 [Releases](../../releases) 下载对应的 `WorkDaddy-x.y.z.dmg`、`WorkDaddy-AI-x.y.z.dmg`、`WorkDaddy-Code-CN-x.y.z.dmg` 或 `WorkDaddy-Code-x.y.z.dmg`
 
 2. 打开 DMG，把里面对应的 `.app` 拖进 **应用程序** 文件夹
 
@@ -90,7 +90,7 @@ CodeBuddy 支持范围为 **Electron 客户端窗口**；聊天输入区位于�
    3. 输入开机密码确认
       ![安装引导](docs/images/install-guide.png)
 
-4. 双击对应的 WorkDaddy / CodeDaddy 应用：它会启动本地守护进程，并把面板注入匹配的客户端。macOS 启动器使用本机 Node.js，建议安装 Node.js 22.13 或更新版本。
+4. 双击对应的 WorkDaddy / WorkDaddy Code 应用：它会启动本地守护进程，并把面板注入匹配的客户端。macOS 启动器使用本机 Node.js，建议安装 Node.js 22.13 或更新版本。
 
 5. 看到机器人按钮？**搞定**。
 
@@ -111,13 +111,13 @@ node scripts/workbuddy-target.js --configure --platform darwin \
 
 ### Windows
 
-1. 在 [Releases](../../releases) 下载对应客户端的 `WorkDaddy-Setup-x.y.z.exe`、`WorkDaddy-AI-Setup-x.y.z.exe`、`CodeDaddy-CN-Setup-x.y.z.exe` 或 `CodeDaddy-Setup-x.y.z.exe`
+1. 在 [Releases](../../releases) 下载对应客户端的 `WorkDaddy-Setup-x.y.z.exe`、`WorkDaddy-AI-Setup-x.y.z.exe`、`WorkDaddy-Code-CN-Setup-x.y.z.exe` 或 `WorkDaddy-Code-Setup-x.y.z.exe`
 2. 双击安装器完成安装
 3. 双击打开对应品牌的桌面快捷方式
 
 #### Windows 便携版 ZIP
 
-不想安装时，可以使用对应的 `<品牌>-Portable-x.y.z.zip`：品牌为 `WorkDaddy`、`WorkDaddy-AI`、`CodeDaddy-CN` 或 `CodeDaddy`。
+不想安装时，可以使用对应的 `<品牌>-Portable-x.y.z.zip`：品牌为 `WorkDaddy`、`WorkDaddy-AI`、`WorkDaddy-Code-CN` 或 `WorkDaddy-Code`。
 
 1. 先安装并登录对应的 WorkBuddy / CodeBuddy 客户端。
 2. 将 ZIP 解压到一个有写入权限的目录，不要直接在压缩包内运行。
@@ -140,15 +140,15 @@ Linux 发布包面向 Ubuntu / Debian `amd64` 和 `arm64`，内置对应架构�
 | ------------ | ------------------------------- | ------------------------------------ |
 | WorkDaddy    | `WorkDaddy_x.y.z_<arch>.deb`    | `/opt/workdaddy` / `workdaddy`       |
 | WorkDaddy AI | `WorkDaddy-AI_x.y.z_<arch>.deb` | `/opt/workdaddy-ai` / `workdaddy-ai` |
-| CodeDaddy CN | `CodeDaddy-CN_x.y.z_<arch>.deb` | `/opt/codedaddy-cn` / `codedaddy-cn` |
-| CodeDaddy    | `CodeDaddy_x.y.z_<arch>.deb`    | `/opt/codedaddy` / `codedaddy`       |
+| WorkDaddy Code CN | `WorkDaddy-Code-CN_x.y.z_<arch>.deb` | `/opt/workdaddy-code-cn` / `workdaddy-code-cn` |
+| WorkDaddy Code    | `WorkDaddy-Code_x.y.z_<arch>.deb`    | `/opt/workdaddy-code` / `workdaddy-code`       |
 
 1. 从 [Releases](../../releases) 下载对应文件，`<arch>` 为 `amd64` 或 `arm64`。
 
 2. 在下载目录安装选中的包，例如：
 
    ```bash
-   sudo apt install ./CodeDaddy-CN_1.3.1_amd64.deb
+   sudo apt install ./WorkDaddy-Code-CN_1.3.1_amd64.deb
    ```
 
 3. 从应用菜单启动对应品牌的应用。首次启动会准备数据目录并启动后台服务；随后按提示开启客户端 CDP。CodeBuddy 请打开其 Electron 客户端窗口。
@@ -158,14 +158,14 @@ Linux 发布包面向 Ubuntu / Debian `amd64` 和 `arm64`，内置对应架构�
 ```bash
 bash /opt/workdaddy/scripts/launch-gui-linux.sh cn
 bash /opt/workdaddy-ai/scripts/launch-gui-linux.sh ai
-bash /opt/codedaddy-cn/scripts/launch-gui-linux.sh codebuddy-cn
-bash /opt/codedaddy/scripts/launch-gui-linux.sh codebuddy-intl
+bash /opt/workdaddy-code-cn/scripts/launch-gui-linux.sh codebuddy-cn
+bash /opt/workdaddy-code/scripts/launch-gui-linux.sh codebuddy-intl
 ```
 
 需要开机启动后台服务时，按对应 profile 启用 systemd 用户服务，例如：
 
 ```bash
-WBSWITCH_PROFILE=codebuddy-cn bash /opt/codedaddy-cn/scripts/systemd-install-linux.sh
+WBSWITCH_PROFILE=codebuddy-cn bash /opt/workdaddy-code-cn/scripts/systemd-install-linux.sh
 ```
 
 用 `sudo apt remove <包名>` 卸载。卸载不会删除账号备份和运行数据；需要清理时，先确认 `~/.config/WorkDaddy` 中对应 profile 的数据。Linux 暂不支持面板内自动更新，请安装新版 DEB 升级。

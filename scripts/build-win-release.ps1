@@ -101,7 +101,7 @@ function Invoke-WindowsInstallerBuild {
   if ($LASTEXITCODE -ne 0) {
     throw "$Profile Setup.exe 生成失败（退出码 $LASTEXITCODE）。"
   }
-  $packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='CodeDaddy-CN'; 'codebuddy-intl'='CodeDaddy'})[$Profile]
+  $packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='WorkDaddy-Code-CN'; 'codebuddy-intl'='WorkDaddy-Code'})[$Profile]
   $setup = Join-Path $OutputDirectory "$packageName-Setup-$ReleaseVersion.exe"
   $portable = Join-Path $OutputDirectory "$packageName-Portable-$ReleaseVersion.zip"
   if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {

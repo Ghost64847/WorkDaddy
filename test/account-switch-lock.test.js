@@ -13,6 +13,15 @@ function sliceBetween(startMarker, endMarker) {
   return source.slice(start, end);
 }
 
+// 生产 daemon 对 CDP 超时定时器调用 unref()，避免它阻止进程退出；测试进程
+// 没有常驻服务器句柄，Node 22 下事件循环会先结束并取消等待中的用例。
+// 这里屏蔽 unref()，让测试中的超时定时器保持事件循环存活。
+function referencedTimeout(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref = () => timer;
+  return timer;
+}
+
 function cdpHarness() {
   const sent = [], logs = [];
   const handlers = {};
@@ -30,7 +39,7 @@ function cdpHarness() {
       },
     },
     log: msg => logs.push(String(msg)),
-    setTimeout,
+    setTimeout: referencedTimeout,
     clearTimeout,
   };
   vm.runInNewContext(sliceBetween('function rejectPendingCdpRequests(', '\nfunction cdpActivatePage('), ctx);
@@ -56,7 +65,7 @@ function themeHarness({ respond, timeoutMs = 1500 } = {}) {
     },
     log: msg => logs.push(String(msg)),
     redactLogText: text => String(text).replace(/secret-[A-Za-z0-9]+/g, '[redacted]'),
-    setTimeout,
+    setTimeout: referencedTimeout,
     clearTimeout,
   };
   const cdpCode = sliceBetween('function rejectPendingCdpRequests(', '\nfunction cdpActivatePage(');

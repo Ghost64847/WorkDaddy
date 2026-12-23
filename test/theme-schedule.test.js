@@ -21,6 +21,11 @@ function atTime(hh, mm, month = 11, day = 23) {
   return new Date(2026, month, day, hh, mm, 0, 0);
 }
 
+function atLocalMinute(totalMinutes, month = 11, day = 23) {
+  const wrapped = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  return atTime(Math.floor(wrapped / 60), wrapped % 60, month, day);
+}
+
 test('parseHHMM and formatHHMM validate and wrap 24-hour times', () => {
   assert.equal(parseHHMM('00:00'), 0);
   assert.equal(parseHHMM('07:30'), 450);
@@ -47,21 +52,38 @@ test('system mode maps OS light/dark appearance to custom day/night themes', () 
 
 test('sun mode computes realistic winter solstice sunrise/sunset and switches accurately', () => {
   const cfg = { enabled: true, mode: 'sun', dayTheme: 'eye-care', nightTheme: 'dark', lat: 32.06, lon: 118.80, sunriseOffsetMin: 0, sunsetOffsetMin: 0 };
-  const sun = computeSunTimes(atTime(12, 0), 32.06, 118.80);
+  const now = atTime(12, 0);
+  const tzOffsetMin = -now.getTimezoneOffset();
+  const sun = computeSunTimes(now, 32.06, 118.80);
   assert.equal(sun.polar, null);
-  assert.ok(sun.sunriseMin > 360 && sun.sunriseMin < 480, `unexpected sunriseMin=${sun.sunriseMin}`);
-  assert.ok(sun.sunsetMin > 960 && sun.sunsetMin < 1100, `unexpected sunsetMin=${sun.sunsetMin}`);
-  // At 17:23 on Dec 23 in UTC+8 (Nanjing), sun has already set unless timezone differs drastically.
-  const noon = resolveScheduledTheme(cfg, atTime(12, 0));
+  // Daylight length at Nanjing on the winter solstice is about 10 hours, independent of the runtime timezone.
+  const dayLengthMin = sun.sunsetMin - sun.sunriseMin;
+  assert.ok(dayLengthMin > 540 && dayLengthMin < 660, `unexpected dayLengthMin=${dayLengthMin}`);
+  // Local solar noon is ~12:04 at longitude 118.8, shifted by the runtime timezone offset.
+  const solarNoonMin = (sun.sunriseMin + sun.sunsetMin) / 2;
+  const expectedSolarNoonMin = 720 - 4 * 118.80 + tzOffsetMin;
+  assert.ok(
+    Math.abs(solarNoonMin - expectedSolarNoonMin) < 20,
+    `unexpected solarNoonMin=${solarNoonMin} for tzOffsetMin=${tzOffsetMin}`
+  );
+
+  const noon = resolveScheduledTheme(cfg, atLocalMinute(solarNoonMin));
   assert.equal(noon.mode, 'sun');
   assert.equal(noon.period, 'day');
   assert.equal(noon.themeId, 'eye-care');
   assert.equal(noon.coordSource, 'custom');
-  assert.match(noon.sunrise, /^\d{2}:\d{2}$/);
-  assert.match(noon.sunset, /^\d{2}:\d{2}$/);
-  const midnight = resolveScheduledTheme(cfg, atTime(23, 30));
+  assert.equal(noon.sunrise, formatHHMM(sun.sunriseMin));
+  assert.equal(noon.sunset, formatHHMM(sun.sunsetMin));
+  const midnight = resolveScheduledTheme(cfg, atLocalMinute(solarNoonMin + 720));
   assert.equal(midnight.period, 'night');
   assert.equal(midnight.themeId, 'dark');
+
+  const firstDayMinute = Math.ceil(sun.sunriseMin);
+  const firstNightMinute = Math.ceil(sun.sunsetMin);
+  assert.equal(resolveScheduledTheme(cfg, atLocalMinute(firstDayMinute - 1)).period, 'night');
+  assert.equal(resolveScheduledTheme(cfg, atLocalMinute(firstDayMinute)).period, 'day');
+  assert.equal(resolveScheduledTheme(cfg, atLocalMinute(firstNightMinute - 1)).period, 'day');
+  assert.equal(resolveScheduledTheme(cfg, atLocalMinute(firstNightMinute)).period, 'night');
 });
 
 test('time mode handles standard and overnight daytime ranges', () => {

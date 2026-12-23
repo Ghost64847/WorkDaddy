@@ -54,8 +54,12 @@ function parseHHMM(value) {
   return hour * 60 + minute;
 }
 
+function wrapMinutes(totalMinutes) {
+  return ((totalMinutes % 1440) + 1440) % 1440;
+}
+
 function formatHHMM(totalMinutes) {
-  const wrapped = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const wrapped = wrapMinutes(Math.round(totalMinutes));
   const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
   const mm = String(wrapped % 60).padStart(2, '0');
   return hh + ':' + mm;
@@ -267,8 +271,8 @@ function resolveScheduledTheme(schedule, now = new Date(), systemTheme = null) {
         lon: coords.lon,
       };
     }
-    const sunriseMin = sun.sunriseMin + norm.sunriseOffsetMin;
-    const sunsetMin = sun.sunsetMin + norm.sunsetOffsetMin;
+    const sunriseMin = wrapMinutes(sun.sunriseMin + norm.sunriseOffsetMin);
+    const sunsetMin = wrapMinutes(sun.sunsetMin + norm.sunsetOffsetMin);
     const currentMin = now.getHours() * 60 + now.getMinutes();
     const isDay = sunriseMin < sunsetMin
       ? (currentMin >= sunriseMin && currentMin < sunsetMin)

@@ -707,8 +707,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.13.3：修复切号互斥锁可能永久卡死——CDP 调用支持真实超时并在断线时中止未完成
 //         请求；切号前外观同步超时后继续切号；切号锁增加诊断日志与陈旧锁强制回收。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.13.4';
-const DAEMON_BUILD_ID = 'release-1.13.4-workbuddy-code-client-rename';
+const DAEMON_VERSION = '1.14.0';
+const DAEMON_BUILD_ID = 'release-1.14.0-theme-schedule-timezone-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

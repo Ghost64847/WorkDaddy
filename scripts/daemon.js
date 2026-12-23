@@ -742,6 +742,13 @@ const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
 const API_TOKEN_FILE = path.join(DATA_DIR, '.api-token');
 const BACKGROUND_BLUR_FILE = path.join(DATA_DIR, 'background-blur.json');
 const themeTextShadow = require('./theme-text-shadow.js').createThemeTextShadow(path.join(DATA_DIR, 'theme-text-shadow.json'));
+const {
+  createThemeSchedule,
+  resolveScheduledTheme,
+} = require('./theme-schedule.js');
+const themeSchedule = createThemeSchedule(path.join(DATA_DIR, 'theme-schedule.json'), {
+  nativeOnly: PROFILE.capabilities.nativeComposer === true,
+});
 const MAX_BACKGROUND_BLUR_PX = 32;
 const CREDIT_USAGE_DB_FILE = path.join(DATA_DIR, 'credit-usage.db');
 const CREDIT_USAGE_STORE = createCreditUsageStore({ dbPath: CREDIT_USAGE_DB_FILE, profileId: PROFILE.id });
@@ -12249,6 +12256,68 @@ function startSystemThemePolling() {
   if (typeof systemThemeTimer.unref === 'function') systemThemeTimer.unref();
 }
 
+// 昼夜定时主题切换：system 模式 5s 实时跟随系统（如 Auto Dark Mode），sun/time 模式 30s 检查一次；手动切换在当前时段/外观内不抢切。
+let themeScheduleTimer = null;
+let themeScheduleTimerIntervalMs = 0;
+let themeSchedulePollInFlight = false;
+let themeScheduleOverridePeriod = null;
+let lastScheduledThemeKey = null;
+async function resolveScheduledThemeWithSystem(cfg) {
+  const sys = cfg && cfg.mode === 'system' ? await resolveSystemTheme() : null;
+  return resolveScheduledTheme(cfg, new Date(), sys);
+}
+function stopThemeSchedulePolling() {
+  if (themeScheduleTimer) { clearInterval(themeScheduleTimer); themeScheduleTimer = null; themeScheduleTimerIntervalMs = 0; }
+}
+async function applyScheduledThemeTick(force = false) {
+  const cfg = themeSchedule.read();
+  if (!cfg.enabled) { stopThemeSchedulePolling(); return { enabled: false, applied: false }; }
+  const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
+  if (!transportReady) return { enabled: true, applied: false, offline: true };
+  const nativeOnly = PROFILE.capabilities.nativeComposer === true;
+  if (!nativeOnly && readSessionState().themeTakeoverEnabled === false) return { enabled: true, applied: false, takeover: false };
+  const target = await resolveScheduledThemeWithSystem(cfg);
+  if (!force && themeScheduleOverridePeriod) {
+    if (themeScheduleOverridePeriod === target.period) {
+      return { enabled: true, applied: false, overridden: true, ...target };
+    }
+    themeScheduleOverridePeriod = null;
+  }
+  const key = target.mode + ':' + target.period + ':' + target.themeId;
+  if (!force && key === lastScheduledThemeKey) {
+    return { enabled: true, applied: false, unchanged: true, ...target };
+  }
+  if (force) themeScheduleOverridePeriod = null;
+  const info = await applyThemeByCdp(target.themeId, { automatic: true, schedulePoll: true, ...(nativeOnly ? { nativeOnly: true } : {}) });
+  if (info && info.cancelled) return { enabled: true, applied: false, cancelled: true, ...target };
+  lastScheduledThemeKey = key;
+  try {
+    fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json'), JSON.stringify({ id: target.themeId, at: new Date().toISOString() }, null, 2));
+  } catch (_) {}
+  log(`[theme] 昼夜自动切换 (${target.mode}/${target.period}) -> ${target.themeId}`);
+  return { enabled: true, applied: true, ...target, info };
+}
+function startThemeSchedulePolling() {
+  const cfg = themeSchedule.read();
+  const desiredMs = cfg.mode === 'system' ? 5000 : 30000;
+  if (themeScheduleTimer && themeScheduleTimerIntervalMs === desiredMs) return;
+  stopThemeSchedulePolling();
+  themeScheduleTimerIntervalMs = desiredMs;
+  themeScheduleTimer = setInterval(async () => {
+    if (themeSchedulePollInFlight) return;
+    if (!themeSchedule.read().enabled) { stopThemeSchedulePolling(); return; }
+    themeSchedulePollInFlight = true;
+    try {
+      await applyScheduledThemeTick(false);
+    } catch (_) {
+      // 保持基线不变，下轮继续重试。
+    } finally {
+      themeSchedulePollInFlight = false;
+    }
+  }, desiredMs);
+  if (typeof themeScheduleTimer.unref === 'function') themeScheduleTimer.unref();
+}
+
 function readSavedThemeId() {
   try {
     const id = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'current-theme.json'), 'utf8')).id;
@@ -12262,7 +12331,13 @@ async function restoreSavedTheme() {
   if (!PROFILE.capabilities.theme) return;
   const transportReady = typeof themeTransportAvailable === 'function' ? themeTransportAvailable() : cdp.connected;
   if (!transportReady) return;
+  const scheduleCfg = typeof themeSchedule !== 'undefined' ? themeSchedule.read() : { enabled: false };
   if (PROFILE.capabilities.nativeComposer) {
+    if (scheduleCfg.enabled) {
+      await applyScheduledThemeTick(false);
+      startThemeSchedulePolling();
+      return;
+    }
     // 原生手动选择由官方保存；system 需 daemon 在重连后继续跟随。
     if (readSavedThemeId() === 'system') await applyThemeByCdp('system', { automatic: true, nativeOnly: true });
     return;
@@ -12271,6 +12346,11 @@ async function restoreSavedTheme() {
   if (readSessionState().themeTakeoverEnabled === false) {
     // 重载/重连时保留官方选择，不能再次触发关闭开关的一次性浅色重置。
     await startNativeAppearanceSyncByCdp();
+    return;
+  }
+  if (scheduleCfg.enabled) {
+    await applyScheduledThemeTick(false);
+    startThemeSchedulePolling();
     return;
   }
   await applyThemeByCdp(readSavedThemeId(), { automatic: true });
@@ -15783,6 +15863,44 @@ function handleApi(req, res) {
     });
   }
 
+  // 昼夜自动切换主题：支持跟随系统外观（配合 Auto Dark Mode）、按时区/坐标计算日出日落、自定义时段三种模式。
+  if (req.method === 'GET' && p === '/api/theme-schedule') {
+    return (async () => {
+      const schedule = themeSchedule.read();
+      const resolved = await resolveScheduledThemeWithSystem(schedule);
+      return json(res, 200, { ok: true, schedule, resolved });
+    })();
+  }
+  if (req.method === 'POST' && p === '/api/theme-schedule') {
+    if (!PROFILE.capabilities.theme) {
+      return json(res, 400, { ok: false, error: '当前客户端不支持昼夜定时主题' });
+    }
+    return readBody(req).then(async (body) => {
+      let schedule;
+      try {
+        schedule = themeSchedule.save(body);
+      } catch (e) {
+        return json(res, e.code ? 500 : 400, { ok: false, error: e.message });
+      }
+      const resolved = await resolveScheduledThemeWithSystem(schedule);
+      if (!schedule.enabled) {
+        stopThemeSchedulePolling();
+        themeScheduleOverridePeriod = null;
+        lastScheduledThemeKey = null;
+        return json(res, 200, { ok: true, schedule, resolved, applied: false });
+      }
+      themeScheduleOverridePeriod = null;
+      lastScheduledThemeKey = null;
+      startThemeSchedulePolling();
+      try {
+        const tick = await applyScheduledThemeTick(true);
+        return json(res, 200, { ok: true, schedule, resolved, applied: !!tick.applied });
+      } catch (e) {
+        return json(res, 500, { ok: false, error: '昼夜主题已保存但应用失败: ' + e.message });
+      }
+    });
+  }
+
   // 毛玻璃消息文字阴影：默认开启，关闭后随主题重应用移除样式。
   if (req.method === 'GET' && p === '/api/theme-text-shadow') {
     return json(res, 200, { ok: true, enabled: themeTextShadow.read() });
@@ -17114,13 +17232,22 @@ function handleApi(req, res) {
       const applying = applyThemeByCdp(id, applyOptions);
       const requestGeneration = themeApplyGeneration;
       return applying
-        .then((info) => {
+        .then(async (info) => {
           if (info.cancelled) return json(res, 409, { ok: false, error: '主题切换已被后续操作取消' });
           try {
             fs.writeFileSync(path.join(DATA_DIR, 'current-theme.json'), JSON.stringify({ id, at: new Date().toISOString() }, null, 2));
           } catch (error) {
             log('[theme] 保存当前主题失败: ' + error.message);
           }
+          try {
+            if (typeof themeSchedule !== 'undefined') {
+              const sched = themeSchedule.read();
+              if (sched.enabled) {
+                const resolvedNow = await resolveScheduledThemeWithSystem(sched);
+                themeScheduleOverridePeriod = resolvedNow.period;
+              }
+            }
+          } catch (_) {}
           return json(res, 200, { ok: true, ...info, id });
         })
         .catch((e) => {

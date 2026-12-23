@@ -2811,6 +2811,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '设置保存失败，请重试': 'Could not save settings. Try again',
     '语言': 'Language', '中文': 'Chinese', '英语': 'English', 'English': 'English', '跟随系统': 'Follow system', '设置语言': 'Language', '首次打开时自动跟随系统语言；未匹配时使用英语。': 'The first launch follows your system language. English is used when no match is found.', '语言设置已更新': 'Language updated',
     'CodeBuddy 暂不支持毛玻璃主题': 'Frosted glass theme is not yet supported in CodeBuddy', '默认': 'Default', 'WorkDaddy 主题': 'WorkDaddy theme', '毛玻璃': 'Frosted glass', '护眼绿': 'Eye-care green', '赛博紫': 'Cyber purple', '主题外观': 'Theme appearance', '壁纸': 'Wallpaper', '头像': 'Avatar', '自定义壁纸': 'Custom wallpaper', '背景蒙版': 'Background overlay', '背景毛玻璃': 'Background blur', '恢复默认': 'Restore default', '恢复官方头像': 'Restore official avatar', '调整面板高度': 'Resize panel', '拖动调整面板高度': 'Drag to resize the panel', '面板高度': 'Panel height', '拖动面板顶部边缘可调整高度。': 'Drag the top edge of the panel to resize it.',
+    '昼夜自动切换': 'Day/night auto switch', '按时段自动切换白天与夜晚主题': 'Automatically switch themes for day and night', '按系统外观、日出日落或定时自动切换主题': 'Switch themes by OS appearance, sunrise/sunset, or schedule', '切换模式': 'Switch mode', ' 日出日落 ': ' Sunrise/sunset ', '日出日落': 'Sunrise/sunset', '定时': 'Custom time', '当前系统为深色，已匹配夜晚主题': 'System is dark, matched night theme', '当前系统为浅色，已匹配白天主题': 'System is light, matched day theme', '今日日出 ': 'Today sunrise ', '，日落 ': ', sunset ', '按固定时段自动切换': 'Switching on a fixed schedule', '纬度': 'Latitude', '经度': 'Longitude', '纬度（留空自动）': 'Latitude (auto if blank)', '经度（留空自动）': 'Longitude (auto if blank)', '留空则按本机时区自动估算日出日落': 'Leave blank to estimate sunrise/sunset from your timezone', '白天': 'Day', '夜晚': 'Night', '白天开始时间': 'Day start time', '夜晚开始时间': 'Night start time', '白天主题': 'Day theme', '夜晚主题': 'Night theme', '昼夜自动切换已开启': 'Day/night auto switch enabled', '昼夜自动切换已关闭': 'Day/night auto switch disabled', '昼夜主题配置已保存': 'Day/night theme schedule saved', '昼夜主题设置失败: ': 'Failed to update day/night schedule: ', '当前客户端不支持昼夜定时主题': 'Scheduled themes are not supported in this client', '昼夜主题已保存但应用失败: ': 'Theme schedule saved but failed to apply: ', '定时主题配置无效': 'Invalid theme schedule configuration', '定时开关必须是布尔值': 'Schedule toggle must be a boolean', '不支持的切换模式': 'Unsupported switch mode', '时间格式必须是 HH:MM': 'Time must use HH:MM format', '白天与夜晚的开始时间不能相同': 'Day and night start times cannot be the same', '所选主题不支持定时切换': 'Selected theme is not supported for scheduled switching', '纬度与经度需同时填写或同时留空': 'Enter both latitude and longitude, or leave both blank', '经纬度范围无效': 'Invalid latitude or longitude range', '当前处于夜晚': 'Nighttime now', '当前处于白天': 'Daytime now',
     '加载中…': 'Loading…', '读取中…': 'Reading…', '正在读取设置…': 'Reading settings…', '查询中…': 'Checking…', '暂无快捷短语': 'No quick phrases', '暂无快捷短语，点击「+ 新增」添加': 'No quick phrases. Click “+ Add” to create one.', '当前还未添加模型': 'No models added yet', '还没有模型备份': 'No model backups yet', '当前筛选下没有会话': 'No sessions match the current filter', '暂无进行中的会话': 'No active sessions', '暂无官方壁纸': 'No built-in wallpapers', '还没有自定义壁纸，先上传一张': 'No custom wallpapers yet. Upload one to start.', '壁纸加载中…': 'Loading wallpapers…', '壁纸加载失败（daemon 不可达）': 'Wallpaper loading failed (daemon unavailable)',
     '发送失败: ': 'Send failed: ', '发送失败': 'Send failed', '打开面板失败: ': 'Could not open panel: ', '设置失败: ': 'Settings failed: ', '设置失败': 'Settings failed', '请求失败': 'Request failed', '操作失败': 'Operation failed', '读取文件失败': 'Could not read file', '复制失败': 'Copy failed', '复制失败: ': 'Copy failed: ', '删除失败: ': 'Delete failed: ', '删除失败': 'Delete failed', '切换失败: ': 'Switch failed: ', '应用主题失败: ': 'Could not apply theme: ', '蒙版设置失败: ': 'Overlay setting failed: ', '毛玻璃设置失败: ': 'Blur setting failed: ', '保存中…': 'Saving…', '无法连接本地服务: ': 'Cannot connect to local service: ', '请确认守护进程已运行': 'Make sure the daemon is running',
     '执行中': 'Running', '已停用': 'Disabled', '示例': 'Examples', '手动触发': 'Manual trigger', '等待触发': 'Waiting for trigger', '上次已完成': 'Last completed', '上次失败': 'Last failed', '上次已停止': 'Last stopped', '停止本次执行': 'Stop this run', '手动任务无需自动触发': 'Manual tasks do not need automatic triggers', '启用自动触发': 'Enable automatic triggers', '成长计划连续活跃天数': 'Consecutive active days in Growth Plan', '活跃天数读取失败': 'Unable to read active days', '正在读取活跃天数': 'Loading active days', '活跃 ': 'Active ', '此任务由事件或定时自动触发，无需手动运行': 'This task runs automatically on its event or schedule', '当前客户端不支持成长活跃查询': 'Growth activity is unavailable in this client',
@@ -14057,6 +14058,38 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (!themePane) return;
       themePane.dataset.built = '1';
       var codeBuddyTheme = CAPS.nativeComposer;
+      var scheduleThemeOpts = codeBuddyTheme
+        ? '<option value="default">浅色</option><option value="dark">深色</option>'
+        : '<option value="default">浅色</option><option value="dark">深色</option><option value="eye-care">护眼绿</option><option value="cyber-purple">赛博紫</option><option value="nebula">毛玻璃</option>';
+      var themeScheduleHtml =
+        '<div class="wbs-theme-schedule" id="wbs-theme-schedule">' +
+        '<div class="wbs-ask-row">' +
+        '<label class="wbs-ask-label" for="wbs-theme-schedule-enabled">昼夜自动切换<span class="wbs-ask-hint">按系统外观、日出日落或定时自动切换主题</span></label>' +
+        '<label class="wbs-switch"><input type="checkbox" id="wbs-theme-schedule-enabled"><span class="wbs-switch-slider"></span></label>' +
+        '</div>' +
+        '<div class="wbs-theme-schedule-grid" id="wbs-theme-schedule-fields" hidden>' +
+        '<div class="wbs-theme-seg wbs-schedule-mode-seg" role="radiogroup" aria-label="切换模式">' +
+        '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme-schedule-mode" value="system" checked><span>跟随系统</span></label>' +
+        '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme-schedule-mode" value="sun"><span>日出日落</span></label>' +
+        '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme-schedule-mode" value="time"><span>定时</span></label>' +
+        '</div>' +
+        '<div class="wbs-theme-schedule-status" id="wbs-theme-schedule-status"></div>' +
+        '<div class="wbs-theme-schedule-row" data-sched-row="day">' +
+        '<span class="wbs-theme-schedule-label">白天</span>' +
+        '<input type="time" id="wbs-theme-schedule-day-start" value="07:00" aria-label="白天开始时间" hidden>' +
+        '<select id="wbs-theme-schedule-day-theme" aria-label="白天主题">' + scheduleThemeOpts + '</select>' +
+        '</div>' +
+        '<div class="wbs-theme-schedule-row" data-sched-row="night">' +
+        '<span class="wbs-theme-schedule-label">夜晚</span>' +
+        '<input type="time" id="wbs-theme-schedule-night-start" value="18:30" aria-label="夜晚开始时间" hidden>' +
+        '<select id="wbs-theme-schedule-night-theme" aria-label="夜晚主题">' + scheduleThemeOpts + '</select>' +
+        '</div>' +
+        '<div class="wbs-theme-schedule-coords" id="wbs-theme-schedule-coords" hidden>' +
+        '<input type="number" id="wbs-theme-schedule-lat" step="0.01" min="-66" max="66" placeholder="纬度" aria-label="纬度（留空自动）">' +
+        '<input type="number" id="wbs-theme-schedule-lon" step="0.01" min="-180" max="180" placeholder="经度" aria-label="经度（留空自动）">' +
+        '<span class="wbs-theme-schedule-hint">留空则按本机时区自动估算日出日落</span>' +
+        '</div>' +
+        '</div></div>';
       themePane.innerHTML =
         (codeBuddyTheme ? '' : '<div class="wbs-pcard wbs-avatar-card">' +
         '<div class="wbs-pcard-title">头像</div>' +
@@ -14090,7 +14123,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-theme-opt wbs-theme-option" title="跟随操作系统的深浅色模式自动切换"><input type="radio" name="wbs-theme" value="system"><span>跟随系统</span></label>' +
         '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme" value="default"><span>浅色</span></label>' +
         '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme" value="dark"><span>深色</span></label>' +
-        '</div></div>' : '<div class="wbs-pcard">' +
+        '</div>' + themeScheduleHtml + '</div>' : '<div class="wbs-pcard">' +
         '<div class="wbs-theme-takeover-row">' +
         '<div class="wbs-pcard-title">接管主题</div>' +
         '<label class="wbs-switch"><input type="checkbox" id="wbs-theme-takeover" checked aria-label="接管主题"><span class="wbs-switch-slider"></span></label></div>' +
@@ -14103,7 +14136,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme" value="eye-care"><span>护眼绿</span></label>' +
         '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme" value="cyber-purple"><span>赛博紫</span></label>' +
         '<label class="wbs-theme-opt wbs-theme-option"><input type="radio" name="wbs-theme" value="nebula"><span>毛玻璃</span></label>' +
-        '</div></div>' +
+        '</div>' + themeScheduleHtml + '</div>' +
         '</div>') +
         (codeBuddyTheme ? '' : '<div class="wbs-pcard wbs-wallpaper-card wbs-theme-managed" id="wbs-wallpaper-card" style="display:none">' +
         '<div class="wbs-pcard-title">壁纸</div>' +
@@ -14937,6 +14970,119 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (lowLoadSwitch) {
         lowLoadSwitch.checked = lowLoadEnabled();
         lowLoadSwitch.addEventListener('change', function () { setLowLoadEnabled(!!this.checked); });
+      }
+      var schedToggle = themePane.querySelector('#wbs-theme-schedule-enabled');
+      var schedFields = themePane.querySelector('#wbs-theme-schedule-fields');
+      var schedStatus = themePane.querySelector('#wbs-theme-schedule-status');
+      var schedCoords = themePane.querySelector('#wbs-theme-schedule-coords');
+      var schedLat = themePane.querySelector('#wbs-theme-schedule-lat');
+      var schedLon = themePane.querySelector('#wbs-theme-schedule-lon');
+      var schedDayStart = themePane.querySelector('#wbs-theme-schedule-day-start');
+      var schedDayTheme = themePane.querySelector('#wbs-theme-schedule-day-theme');
+      var schedNightStart = themePane.querySelector('#wbs-theme-schedule-night-start');
+      var schedNightTheme = themePane.querySelector('#wbs-theme-schedule-night-theme');
+      var schedModeInputs = themePane.querySelectorAll('input[name="wbs-theme-schedule-mode"]');
+      var getSchedMode = function () {
+        var checked = themePane.querySelector('input[name="wbs-theme-schedule-mode"]:checked');
+        return checked ? checked.value : 'system';
+      };
+      var syncSchedModeUi = function (mode, resolved) {
+        schedModeInputs.forEach(function (inp) {
+          inp.checked = inp.value === mode;
+          var opt = inp.closest('.wbs-theme-opt');
+          if (opt) opt.classList.toggle('active', inp.checked);
+        });
+        var isTime = mode === 'time';
+        var isSun = mode === 'sun';
+        if (schedDayStart) schedDayStart.hidden = !isTime;
+        if (schedNightStart) schedNightStart.hidden = !isTime;
+        if (schedCoords) schedCoords.hidden = !isSun;
+        themePane.querySelectorAll('.wbs-theme-schedule-row').forEach(function (row) {
+          row.classList.toggle('with-time', isTime);
+        });
+        if (schedStatus) {
+          if (mode === 'system' && resolved) {
+            schedStatus.textContent = resolved.systemTheme === 'dark'
+              ? '当前系统为深色，已匹配夜晚主题'
+              : '当前系统为浅色，已匹配白天主题';
+          } else if (mode === 'sun' && resolved && resolved.sunrise && resolved.sunset) {
+            schedStatus.textContent = '今日日出 ' + resolved.sunrise + '，日落 ' + resolved.sunset + ' (' + (resolved.tzLabel || 'local') + ') · ' + (resolved.period === 'night' ? '当前处于夜晚' : '当前处于白天');
+          } else if (mode === 'time') {
+            schedStatus.textContent = '按固定时段自动切换';
+          } else {
+            schedStatus.textContent = '';
+          }
+        }
+      };
+      var renderSchedule = function (s, resolved) {
+        if (!s || !schedToggle) return;
+        schedToggle.checked = !!s.enabled;
+        if (schedFields) schedFields.hidden = !s.enabled;
+        if (schedDayStart && s.dayStart) schedDayStart.value = s.dayStart;
+        if (schedDayTheme && s.dayTheme) schedDayTheme.value = s.dayTheme;
+        if (schedNightStart && s.nightStart) schedNightStart.value = s.nightStart;
+        if (schedNightTheme && s.nightTheme) schedNightTheme.value = s.nightTheme;
+        if (schedLat) schedLat.value = s.lat === null || s.lat === undefined ? '' : String(s.lat);
+        if (schedLon) schedLon.value = s.lon === null || s.lon === undefined ? '' : String(s.lon);
+        syncSchedModeUi(s.mode || 'system', resolved);
+      };
+      var saveSchedule = function (reason) {
+        if (!schedToggle) return;
+        var mode = getSchedMode();
+        var latVal = schedLat && schedLat.value.trim() !== '' ? schedLat.value.trim() : null;
+        var lonVal = schedLon && schedLon.value.trim() !== '' ? schedLon.value.trim() : null;
+        var payload = {
+          enabled: !!schedToggle.checked,
+          mode: mode,
+          dayStart: schedDayStart ? schedDayStart.value : '07:00',
+          dayTheme: schedDayTheme ? schedDayTheme.value : 'default',
+          nightStart: schedNightStart ? schedNightStart.value : '18:30',
+          nightTheme: schedNightTheme ? schedNightTheme.value : 'dark',
+          lat: latVal,
+          lon: lonVal,
+          sunriseOffsetMin: 0,
+          sunsetOffsetMin: 0,
+        };
+        if (schedFields) schedFields.hidden = !payload.enabled;
+        syncSchedModeUi(mode, null);
+        // If user is typing only one coordinate in sun mode, wait until both are provided or cleared.
+        if (mode === 'sun' && reason === 'coord' && ((latVal === null) !== (lonVal === null))) return;
+        schedToggle.disabled = true;
+        api('/api/theme-schedule', {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+        }).then(function (d) {
+          renderSchedule(d.schedule, d.resolved);
+          if (d.resolved && d.schedule && d.schedule.enabled) {
+            syncThemeSelection(d.resolved.themeId);
+          }
+          if (reason === 'toggle') {
+            toast(d.schedule && d.schedule.enabled ? '昼夜自动切换已开启' : '昼夜自动切换已关闭', false, root);
+          } else {
+            toast('昼夜主题配置已保存', false, root);
+          }
+        }).catch(function (e) {
+          toast('昼夜主题设置失败: ' + (e.message || e), true, root);
+          api('/api/theme-schedule').then(function (d) { renderSchedule(d.schedule, d.resolved); }).catch(function () {});
+        }).finally(function () {
+          schedToggle.disabled = false;
+        });
+      };
+      if (schedToggle) {
+        schedToggle.addEventListener('change', function () { saveSchedule('toggle'); });
+        schedModeInputs.forEach(function (inp) {
+          inp.addEventListener('change', function () {
+            if (!inp.checked) return;
+            syncSchedModeUi(inp.value, null);
+            if (schedToggle.checked) saveSchedule('mode');
+          });
+        });
+        [schedDayStart, schedDayTheme, schedNightStart, schedNightTheme].forEach(function (el) {
+          if (el) el.addEventListener('change', function () { if (schedToggle.checked) saveSchedule('config'); });
+        });
+        [schedLat, schedLon].forEach(function (el) {
+          if (el) el.addEventListener('change', function () { if (schedToggle.checked) saveSchedule('coord'); });
+        });
+        api('/api/theme-schedule').then(function (d) { renderSchedule(d.schedule, d.resolved); }).catch(function () {});
       }
       wireWallpaperRotation();
       // 壁纸通过下方来源按钮管理，主题单选项使用 change 事件。
@@ -22395,6 +22541,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '#wbs-theme-seg .wbs-theme-option:has(input[value="system"]){flex:1.5}',
     '.wbs-theme-opt:hover{color:var(--wb-color-text-primary,#1f1f1f)}',
     '.wbs-theme-opt.active{background:var(--wb-button-primary-bg,#1f1f1f);color:var(--wb-button-primary-fg,#fff);box-shadow:0 1px 4px rgba(0,0,0,.2)}',
+    '.wbs-theme-schedule{margin-top:10px;padding-top:10px;border-top:1px solid var(--wb-border-subtle,rgba(0,0,0,.08))}',
+    '.wbs-theme-schedule-grid{display:flex;flex-direction:column;gap:6px;margin-top:8px}',
+    '.wbs-schedule-mode-seg{margin-bottom:2px}',
+    '.wbs-theme-schedule-status{font-size:11px;color:var(--wb-color-text-secondary,var(--wb-icon-secondary,#666));line-height:1.4;min-height:15px}',
+    '.wbs-theme-schedule-row{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:8px}',
+    '.wbs-theme-schedule-row.with-time{grid-template-columns:36px 96px minmax(0,1fr)}',
+    '.wbs-theme-schedule-coords{display:grid;grid-template-columns:84px 84px minmax(0,1fr);align-items:center;gap:6px;margin-top:2px}',
+    '.wbs-theme-schedule-hint{font-size:11px;color:var(--wb-icon-tertiary,#888);line-height:1.3}',
+    '.wbs-theme-schedule-label{font-size:12px;color:var(--wb-color-text-secondary,var(--wb-icon-secondary,#666));font-weight:500}',
+    '.wbs-theme-schedule-row input[type="time"],.wbs-theme-schedule-row select,.wbs-theme-schedule-coords input[type="number"]{height:28px;padding:0 8px;border:1px solid var(--wb-border-secondary,var(--wb-border-subtle,rgba(0,0,0,.14)));border-radius:8px;background:var(--wb-bg-secondary,var(--wb-bg-tertiary,#f5f5f5));color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-family:inherit;outline:none;min-width:0}',
+    '.wbs-theme-schedule-row input[type="time"]:focus-visible,.wbs-theme-schedule-row select:focus-visible,.wbs-theme-schedule-coords input[type="number"]:focus-visible{border-color:var(--wb-button-primary-bg,#1f1f1f)}',
     /* 背景图来源切换（WorkDaddy 壁纸 / 自定义背景图） */
     '.wbs-bg-source{display:flex;background:var(--wb-bg-tertiary,#f0f0f0);border-radius:10px;padding:3px;gap:3px;margin-bottom:8px}',
     '.wbs-bg-src{flex:1;padding:6px 4px;border:none;border-radius:8px;background:transparent;color:var(--wb-icon-secondary,#666);font-size:12px;font-weight:600;cursor:pointer;transition:all .15s;font-family:inherit;white-space:nowrap}',

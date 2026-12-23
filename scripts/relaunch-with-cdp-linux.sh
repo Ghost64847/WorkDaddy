@@ -108,7 +108,8 @@ resolve_binary() {
   fi
   "$NODE" -e "
     const p = require(process.argv[1]);
-    process.stdout.write(p.getProfile(process.argv[2], { platform: 'linux' }).appPath || '');
+    const profile = p.getProfile(process.argv[2], { platform: 'linux' });
+    process.stdout.write((p.resolveProfileAppPath ? p.resolveProfileAppPath(profile) : profile.appPath) || '');
   " "$DIR/scripts/profiles.js" "$PROFILE"
 }
 APP_BIN="$(resolve_binary)"

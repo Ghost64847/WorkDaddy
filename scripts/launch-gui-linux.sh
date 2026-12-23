@@ -222,7 +222,7 @@ main_menu() {
 REQUEST="${1:-}"
 case "$REQUEST" in
   codebuddy-cn|codebuddy-intl)
-    CODE_NAME="CodeBuddy"; [ "$REQUEST" = codebuddy-cn ] && CODE_NAME="CodeBuddy CN"
+    CODE_NAME="WorkBuddy Code"; [ "$REQUEST" = codebuddy-cn ] && CODE_NAME="WorkBuddy Code CN"
     CODE_STATUS="$(env WBSWITCH_PROFILE="$REQUEST" bash "$REL" --status 2>/dev/null)"
     if [ "$(field "$CODE_STATUS" app)" = running ] && [ "$(field "$CODE_STATUS" cdp_ready)" != yes ]; then
       confirm_restart "$CODE_NAME" || exit 0

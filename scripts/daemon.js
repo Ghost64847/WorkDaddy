@@ -192,7 +192,7 @@ const {
   createDailyProgressCache,
   fetchDailyProgress,
 } = require('./growth-daily.js');
-const { getProfile, profileDataDir, listInstalledModelSources, listProfiles, sharedDataDir } = require('./profiles.js');
+const { getProfile, profileDataDir, listInstalledModelSources, listProfiles, resolveProfileAppPath, sharedDataDir } = require('./profiles.js');
 const plat = require('./platform.js');
 const { readWorkBuddyTarget, officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
@@ -707,8 +707,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.13.3：修复切号互斥锁可能永久卡死——CDP 调用支持真实超时并在断线时中止未完成
 //         请求；切号前外观同步超时后继续切号；切号锁增加诊断日志与陈旧锁强制回收。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.13.3';
-const DAEMON_BUILD_ID = 'release-1.13.3-account-switch-lock-cdp-timeout-fix';
+const DAEMON_VERSION = '1.13.4';
+const DAEMON_BUILD_ID = 'release-1.13.4-workbuddy-code-client-rename';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -4344,15 +4344,16 @@ const WORKBUDDY_TARGET = IS_WIN ? null : readWorkBuddyTarget({ dataDir: DATA_DIR
 //   Linux  : 没有 .app 包，二进制就是安装目录里的 Electron 主程序（实测 /opt/WorkBuddy/workbuddy），
 //            WORKBUDDY_APP 取所在目录
 //   Windows: 由 resolveWorkBuddyBinary() 动态解析（安装盘可自定义），此处保持空串
+const PROFILE_APP_PATH = IS_WIN ? '' : resolveProfileAppPath(PROFILE);
 const WORKBUDDY_APP = IS_WIN
   ? ''
   : IS_LINUX
-    ? path.dirname(WORKBUDDY_TARGET.binary || PROFILE.appPath)
-    : (WORKBUDDY_TARGET.binary ? path.resolve(WORKBUDDY_TARGET.binary, '../../..') : PROFILE.appPath);
+    ? path.dirname(WORKBUDDY_TARGET.binary || PROFILE_APP_PATH)
+    : (WORKBUDDY_TARGET.binary ? path.resolve(WORKBUDDY_TARGET.binary, '../../..') : PROFILE_APP_PATH);
 const WORKBUDDY_BINARY = IS_WIN
   ? ''
   : IS_LINUX
-    ? (WORKBUDDY_TARGET.binary || PROFILE.appPath)
+    ? (WORKBUDDY_TARGET.binary || PROFILE_APP_PATH)
     : `${WORKBUDDY_APP}/Contents/MacOS/Electron`;
 const WORKBUDDY_APP_NAME = IS_WIN
   ? ''
@@ -4457,9 +4458,16 @@ function resolveWorkBuddyBinary() {
   };
   // 3) 收集磁盘和注册表候选；无运行进程时只能接受唯一真实路径。
   addCandidate(PROFILE.appPath);
-  const appPaths = psCmd("$k=@('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\WorkBuddy.exe','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\WorkBuddy.exe','HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\CodeBuddy.exe','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\CodeBuddy.exe'); Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object { if ($_.'(default)') { $_.'(default)' } elseif ($_.Path) { $_.Path } }");
+  const binaryNames = PROFILE.binaryNames || [...PROFILE_BINARY_NAMES];
+  const psQuote = (value) => "'" + String(value).replace(/'/g, "''") + "'";
+  const appPathKeys = [];
+  for (const name of binaryNames) {
+    appPathKeys.push(`HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${name}`);
+    appPathKeys.push(`HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\${name}`);
+  }
+  const appPaths = psCmd("$k=@(" + appPathKeys.map(psQuote).join(',') + "); Get-ItemProperty $k -ErrorAction SilentlyContinue | ForEach-Object { if ($_.'(default)') { $_.'(default)' } elseif ($_.Path) { $_.Path } }");
   for (const candidate of appPaths.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) addCandidate(candidate);
-  const registry = psCmd("$k=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'WorkBuddy|CodeBuddy' } | ForEach-Object { if($_.DisplayIcon){ ($_.DisplayIcon -replace ',.*$','').Trim() } elseif($_.InstallLocation){ Join-Path $_.InstallLocation 'WorkBuddy.exe' } }");
+  const registry = psCmd("$names=@(" + binaryNames.map(psQuote).join(',') + "); $k=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'); Get-ItemProperty $k -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'WorkBuddy|CodeBuddy' } | ForEach-Object { if($_.DisplayIcon){ ($_.DisplayIcon -replace ',.*$','').Trim() } elseif($_.InstallLocation){ foreach($n in $names){ Join-Path $_.InstallLocation $n } } }");
   for (const candidate of registry.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)) addCandidate(candidate);
   // 4) 常见路径兜底（含探测机实际安装位）
   const cands = [
@@ -4471,18 +4479,30 @@ function resolveWorkBuddyBinary() {
     path.join(process.env.LOCALAPPDATA || '', 'WorkBuddy', 'WorkBuddy.exe'),
     path.join(process.env.APPDATA || '', 'WorkBuddy', 'WorkBuddy.exe'),
     path.join(process.env.LOCALAPPDATA || '', 'CodeBuddy', 'CodeBuddy.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'CodeBuddy', 'WorkBuddy Code.exe'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CodeBuddy', 'CodeBuddy.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CodeBuddy', 'WorkBuddy Code.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'WorkBuddy Code', 'WorkBuddy Code.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CodeBuddy CN', 'CodeBuddy CN.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CodeBuddy CN', 'WorkBuddy Code CN.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'WorkBuddy Code CN', 'WorkBuddy Code CN.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'CodeBuddy CN', 'WorkBuddy Code CN.exe'),
+    path.join(process.env.LOCALAPPDATA || '', 'WorkBuddy Code CN', 'WorkBuddy Code CN.exe'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'CodeBuddy', 'WorkBuddy.exe'),
     'D:\\workbody\\WorkBuddy\\WorkBuddy.exe',
   ];
   cands.push(
     path.join(process.env.ProgramFiles || '', 'WorkBuddyAI', 'WorkBuddyAI.exe'),
     path.join(process.env.ProgramFiles || '', 'CodeBuddy', 'CodeBuddy.exe'),
+    path.join(process.env.ProgramFiles || '', 'CodeBuddy', 'WorkBuddy Code.exe'),
+    path.join(process.env.ProgramFiles || '', 'WorkBuddy Code', 'WorkBuddy Code.exe'),
+    path.join(process.env.ProgramFiles || '', 'CodeBuddy CN', 'WorkBuddy Code CN.exe'),
+    path.join(process.env.ProgramFiles || '', 'WorkBuddy Code CN', 'WorkBuddy Code CN.exe'),
     path.join(process.env.USERPROFILE || '', 'scoop', 'apps', 'workbuddy', 'current', 'WorkBuddy.exe'),
     'D:\\workbuddy\\WorkBuddy.exe'
   );
   if (process.env.WBSWITCH_WORKBUDDY_DIR) {
-    cands.push(path.join(process.env.WBSWITCH_WORKBUDDY_DIR, path.win32.basename(PROFILE.appPath)));
+    for (const name of binaryNames) cands.push(path.join(process.env.WBSWITCH_WORKBUDDY_DIR, name));
   }
   for (const candidate of cands) addCandidate(candidate);
   const scanRoots = [
@@ -4491,11 +4511,16 @@ function resolveWorkBuddyBinary() {
     process.env.APPDATA && path.join(process.env.APPDATA, 'WorkBuddy'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'CodeBuddy'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'CodeBuddy'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'WorkBuddy Code'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'WorkBuddy Code'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'CodeBuddy CN'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'CodeBuddy CN'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'WorkBuddy Code CN'),
+    process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'WorkBuddy Code CN'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'WorkBuddyAI'),
     process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'WorkBuddyAI'),
   ].filter(Boolean);
   const names = [...PROFILE_BINARY_NAMES];
-  const psQuote = (value) => "'" + String(value).replace(/'/g, "''") + "'";
   const command = [
     '$roots=@(' + scanRoots.map(psQuote).join(', ') + ')',
     '$names=@(' + names.map(psQuote).join(', ') + ')',

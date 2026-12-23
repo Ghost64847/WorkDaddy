@@ -32,6 +32,15 @@ test('四个客户端 profile 使用独立数据源和能力开关', () => {
   assert.equal(getProfile('codebuddy-cn').capabilities.enhance, false);
 });
 
+test('WorkBuddy Code 5.1 profile accepts renamed binaries, app bundles and userData roots', () => {
+  assert.deepEqual(PROFILES['codebuddy-cn'].binaryNames, ['WorkBuddy Code CN.exe', 'CodeBuddy CN.exe', 'CodeBuddy.exe']);
+  assert.deepEqual(PROFILES['codebuddy-intl'].binaryNames, ['WorkBuddy Code.exe', 'CodeBuddy.exe']);
+  assert.equal(path.basename(PROFILES['codebuddy-cn'].userDataRoot), 'WorkBuddy Code CN');
+  assert.deepEqual(PROFILES['codebuddy-cn'].legacyUserDataRoots.map((root) => path.basename(root)), ['CodeBuddy CN']);
+  assert.equal(path.basename(PROFILES['codebuddy-intl'].userDataRoot), 'WorkBuddy Code');
+  assert.deepEqual(PROFILES['codebuddy-intl'].legacyUserDataRoots.map((root) => path.basename(root)), ['CodeBuddy']);
+});
+
 test('CodeBuddy 增强包品牌已统一为 WorkDaddy Code CN / WorkDaddy Code', () => {
   assert.equal(PROFILES['codebuddy-cn'].appName, 'WorkDaddy Code CN');
   assert.equal(PROFILES['codebuddy-cn'].packageName, 'WorkDaddy-Code-CN');

@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const fs = require('node:fs');
-const {isCodeBuddyBinary} = require('./profiles');
+const {isCodeBuddyBinary,resolveProfileAppPath} = require('./profiles');
 
 // Run on the official authentication service. Persist using Electron's own
 // encryption service before publishing to windows; never patch app.asar or
@@ -466,8 +466,9 @@ function createCodeBuddyNative({profile,WebSocketCtor}) {
         try { resolved=fs.realpathSync(resolved); } catch (_) {}
         return process.platform==='win32' ? resolved.toLowerCase() : resolved;
       };
-      const expectedExe=process.platform==='darwin'?path.join(profile.appPath,'Contents/MacOS/Electron'):profile.appPath;
-      if(!found || !(process.platform==='win32' ? isCodeBuddyBinary(found.exe,profile.id) : normalize(found.exe)===normalize(expectedExe)) || normalize(found.userData)!==normalize(profile.userDataRoot)) throw new Error('主进程不属于当前 CodeBuddy 安装或用户目录');
+      const expectedExe=process.platform==='darwin'?path.join(resolveProfileAppPath(profile),'Contents/MacOS/Electron'):profile.appPath;
+      const allowedUserDataRoots=[profile.userDataRoot,...(profile.legacyUserDataRoots||[])].filter(Boolean);
+      if(!found || !(process.platform==='win32' ? isCodeBuddyBinary(found.exe,profile.id) : normalize(found.exe)===normalize(expectedExe)) || !allowedUserDataRoots.some(root=>normalize(found.userData)===normalize(root))) throw new Error('主进程不属于当前 CodeBuddy 安装或用户目录');
       service=await findAuthService(send);
     })().catch(error=>{close();throw new Error('无法连接 CodeBuddy 认证服务：'+error.message);}).finally(()=>{connecting=null;});
     return connecting;

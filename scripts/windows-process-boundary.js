@@ -10,6 +10,9 @@ const ALLOWED_WORKBUDDY_PROCESS_NAMES = new Set([
   'workbuddyai.exe',
   'workbuddyai-app.exe',
   'codebuddy.exe',
+  'codebuddy cn.exe',
+  'workbuddy code cn.exe',
+  'workbuddy code.exe',
 ]);
 
 function detectWindowsPrivilege(run = spawnSync) {

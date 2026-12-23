@@ -101,23 +101,33 @@ test('updates select only the matching brand and prefer Setup over historical ZI
   }
 });
 
-test('CodeBuddy Windows binaries support the current CN name and separate editions by product metadata',t=>{
+test('CodeBuddy Windows binaries support renamed WorkBuddy Code 5.1 names and separate editions by product metadata',t=>{
   const {isCodeBuddyBinary}=require('../scripts/profiles');
   const os=require('node:os');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'codedaddy-product-'));
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   fs.mkdirSync(path.join(root,'resources','app'),{recursive:true});
+  const cnNewExe=path.join(root,'WorkBuddy Code CN.exe');fs.writeFileSync(cnNewExe,'fixture');
   const cnExe=path.join(root,'CodeBuddy CN.exe');fs.writeFileSync(cnExe,'fixture');
   const legacyExe=path.join(root,'CodeBuddy.exe');fs.writeFileSync(legacyExe,'fixture');
+  const intlNewExe=path.join(root,'WorkBuddy Code.exe');fs.writeFileSync(intlNewExe,'fixture');
+  assert.equal(isCodeBuddyBinary(cnNewExe,'codebuddy-cn'),false);
   assert.equal(isCodeBuddyBinary(cnExe,'codebuddy-cn'),false);
   fs.writeFileSync(path.join(root,'resources','app','product.json'),JSON.stringify({applicationName:'buddycn'}));
+  assert.equal(isCodeBuddyBinary(cnNewExe,'codebuddy-cn'),true);
   assert.equal(isCodeBuddyBinary(cnExe,'codebuddy-cn'),true);
   assert.equal(isCodeBuddyBinary(legacyExe,'codebuddy-cn'),true);
-  assert.equal(isCodeBuddyBinary(cnExe,'codebuddy-intl'),false);
+  assert.equal(isCodeBuddyBinary(cnNewExe,'codebuddy-intl'),false);
   assert.equal(isCodeBuddyBinary(legacyExe,'codebuddy-intl'),false);
+  fs.writeFileSync(path.join(root,'resources','app','product.json'),JSON.stringify({applicationName:'buddy'}));
+  assert.equal(isCodeBuddyBinary(intlNewExe,'codebuddy-intl'),true);
+  assert.equal(isCodeBuddyBinary(legacyExe,'codebuddy-intl'),true);
+  assert.equal(isCodeBuddyBinary(intlNewExe,'codebuddy-cn'),false);
+  assert.deepEqual(PROFILES['codebuddy-cn'].binaryNames,['WorkBuddy Code CN.exe','CodeBuddy CN.exe','CodeBuddy.exe']);
+  assert.deepEqual(PROFILES['codebuddy-intl'].binaryNames,['WorkBuddy Code.exe','CodeBuddy.exe']);
   const expectedPathName = process.platform === 'win32'
-    ? 'CodeBuddy CN.exe'
-    : process.platform === 'darwin' ? 'CodeBuddy CN.app' : 'codebuddy';
+    ? 'WorkBuddy Code CN.exe'
+    : process.platform === 'darwin' ? 'WorkBuddy Code CN.app' : 'codebuddy';
   assert.equal(path.basename(PROFILES['codebuddy-cn'].appPath), expectedPathName);
 });
 
@@ -129,11 +139,22 @@ test('CodeBuddy waits for page load rather than mounting into the disposable boo
   assert.equal(result.mounted,false);
 });
 
-test('CodeBuddy relaunch helpers accept only the matching installation, including encoded spaces', () => {
-  const {spawnSync} = require('node:child_process');
+test('macOS and Linux launchers support renamed WorkBuddy Code 5.1 app bundles and binaries', () => {
+  const build = fs.readFileSync(path.join(__dirname, '../scripts/build-mac-dmg.sh'), 'utf8');
+  assert.match(build, /WorkBuddy Code CN\.app\/Contents\/MacOS\/Electron/);
+  assert.match(build, /WorkBuddy Code\.app\/Contents\/MacOS\/Electron/);
+  assert.match(build, /CodeBuddy CN\.app\/Contents\/MacOS\/Electron/);
+  assert.match(build, /CodeBuddy\.app\/Contents\/MacOS\/Electron/);
+  const linux = fs.readFileSync(path.join(__dirname, '../scripts/relaunch-with-cdp-linux.sh'), 'utf8');
+  assert.match(linux, /resolveProfileAppPath/);
+});
+
+test('CodeBuddy relaunch helpers accept only the matching installation, including encoded spaces', () => {  const {spawnSync} = require('node:child_process');
   for (const [file, name, binary, own, sibling] of [
     ['relaunch-with-cdp.sh', 'is_workbuddy_cdp', '/Applications/CodeBuddy CN.app/Contents/MacOS/Electron', '/Applications/CodeBuddy%20CN.app/Contents/Resources/app/agentManager.html', '/Applications/CodeBuddy.app/Contents/Resources/app/agentManager.html'],
+    ['relaunch-with-cdp.sh', 'is_workbuddy_cdp', '/Applications/WorkBuddy Code CN.app/Contents/MacOS/Electron', '/Applications/WorkBuddy%20Code%20CN.app/Contents/Resources/app/agentManager.html', '/Applications/WorkBuddy%20Code.app/Contents/Resources/app/agentManager.html'],
     ['relaunch-with-cdp-linux.sh', 'is_profile_cdp', '/opt/CodeBuddy CN/codebuddy', '/opt/CodeBuddy%20CN/resources/app/agentManager.html', '/opt/CodeBuddy/resources/app/agentManager.html'],
+    ['relaunch-with-cdp-linux.sh', 'is_profile_cdp', '/opt/WorkBuddy Code CN/codebuddy', '/opt/WorkBuddy%20Code%20CN/resources/app/agentManager.html', '/opt/WorkBuddy%20Code/resources/app/agentManager.html'],
   ]) {
     const source = fs.readFileSync(path.join(__dirname, '../scripts', file), 'utf8');
     const fn = source.slice(source.indexOf(name + '() {')).split('\n}\n')[0] + '\n}';

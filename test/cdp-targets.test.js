@@ -9,6 +9,8 @@ const AI_URL = 'file:///Applications/WorkBuddy%20AI.app/Contents/Resources/app.a
 const CN_URL = 'file:///Applications/WorkBuddy.app/Contents/Resources/app.asar/renderer/index.html';
 const CB_CN_URL = 'file:///Applications/CodeBuddy%20CN.app/Contents/Resources/app/renderer/index.html';
 const CB_INTL_URL = 'file:///Applications/CodeBuddy.app/Contents/Resources/app/renderer/index.html';
+const CB_CN_NEW_URL = 'file:///Applications/WorkBuddy%20Code%20CN.app/Contents/Resources/app/renderer/index.html';
+const CB_INTL_NEW_URL = 'file:///Applications/WorkBuddy%20Code.app/Contents/Resources/app/renderer/index.html';
 const VSCODE_URL = 'vscode-file://vscode-app/Applications/CodeBuddy.app/Contents/Resources/app/out/vs/code/electron-sandbox/workbench/workbench.html';
 const WIN_CN_URL = 'file:///E:/WorkBuddy/resources/app.asar/renderer/index.html';
 const WIN_AI_URL = 'file:///E:/WorkBuddyAI/resources/app.asar/renderer/index.html';
@@ -31,6 +33,24 @@ test('classifyTarget 依据 app 包路径识别四客户端（含 %20 编码）'
   assert.equal(classifyTarget(CB_INTL_URL, 'CodeBuddy'), 'codebuddy-intl');
   // 标题兜底不得覆盖 app 路径强信号：AI 页面标题即使叫 "WorkBuddy"，仍归属 workbuddy-ai
   assert.equal(classifyTarget(AI_URL, 'WorkBuddy'), 'workbuddy-ai');
+});
+
+test('classifyTarget 识别 WorkBuddy Code 5.1 更名后的 app 包与页面', () => {
+  assert.equal(classifyTarget(CB_CN_NEW_URL, 'WorkBuddy Code CN'), 'codebuddy-cn');
+  assert.equal(classifyTarget(CB_INTL_NEW_URL, 'WorkBuddy Code'), 'codebuddy-intl');
+  assert.equal(isTargetForProfile({ type: 'page', url: CB_CN_NEW_URL, title: 'WorkBuddy Code CN' }, PROFILES['codebuddy-cn']), true);
+  assert.equal(isTargetForProfile({ type: 'page', url: CB_CN_NEW_URL, title: 'WorkBuddy Code CN' }, PROFILES['codebuddy-intl']), false);
+  assert.equal(isTargetForProfile({ type: 'page', url: CB_INTL_NEW_URL, title: 'WorkBuddy Code' }, PROFILES['codebuddy-intl']), true);
+  assert.equal(isTargetForProfile({
+    type: 'page',
+    url: 'file:///D:/WorkBuddy%20Code%20CN/resources/app/out/vs/code/electron-sandbox/workbench/workbench.html',
+    title: 'WorkBuddy Code CN',
+  }, PROFILES['codebuddy-cn']), true);
+  assert.equal(isTargetForProfile({
+    type: 'page',
+    url: 'file:///D:/WorkBuddy%20Code%20CN/resources/app/out/vs/code/electron-sandbox/workbench/workbench.html',
+    title: 'WorkBuddy Code CN',
+  }, PROFILES['codebuddy-intl']), false);
 });
 
 test('classifyTarget 识别 Windows 安装目录中的 app.asar 页面', () => {

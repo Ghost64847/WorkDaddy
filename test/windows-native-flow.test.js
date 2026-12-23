@@ -149,11 +149,14 @@ test('WorkDaddy Code installer page targets CodeBuddy instead of WorkBuddy', () 
   assert.match(installer, /function ExpectedClientDisplayName\(\)/);
   assert.match(installer, /if '\{#ProfileId\}' = 'codebuddy-cn' then[\s\S]*Result := 'CodeBuddy CN'/);
   assert.match(installer, /function ExpectedClientExecutableName\(\)/);
-  assert.match(installer, /if '\{#ProfileId\}' = 'codebuddy-cn' then[\s\S]*Result := 'CodeBuddy CN\.exe'/);
-  assert.match(installer, /else if '\{#ProfileId\}' = 'codebuddy-intl' then[\s\S]*Result := 'CodeBuddy\.exe'/);
+  assert.match(installer, /Result := ClientExecutableNameAt\(0\)/);
+  assert.match(installer, /if '\{#ProfileId\}' = 'codebuddy-cn' then[\s\S]*Result := 'WorkBuddy Code CN\.exe'[\s\S]*Result := 'CodeBuddy CN\.exe'[\s\S]*Result := 'CodeBuddy\.exe'/);
+  assert.match(installer, /else if '\{#ProfileId\}' = 'codebuddy-intl' then[\s\S]*Result := 'WorkBuddy Code\.exe'[\s\S]*Result := 'CodeBuddy\.exe'/);
   assert.match(installer, /ClientPage := CreateInputFilePage\([\s\S]*ExpectedClientDisplayName\(\)/);
   assert.match(installer, /ClientPage\.Add\(ExpectedClientDisplayName\(\) \+ ' 主程序：'/);
+  assert.match(installer, /Programs\\WorkBuddy Code CN/);
   assert.match(installer, /Programs\\CodeBuddy CN/);
+  assert.match(installer, /Programs\\WorkBuddy Code/);
   assert.match(installer, /Programs\\CodeBuddy/);
   assert.match(installer, /Dialog\.Caption := '请先退出 ' \+ ExpectedClientDisplayName\(\)/);
   assert.match(installer, /MessageLabel\.Caption := '安装前需要完全退出当前的 ' \+ ExpectedClientDisplayName\(\)/);
@@ -185,25 +188,44 @@ test('the current CodeBuddy CN installer path uses exact-path checks without req
 
 test('native lifecycle matching keeps WorkBuddy CN separate from CodeBuddy CN', () => {
   const native = read('scripts/windows-native/main.go');
-  const start = native.indexOf('func workBuddyImage(');
+  const start = native.indexOf('func workBuddyImageNames(');
   const end = native.indexOf('\nfunc processNamesForBinary(', start);
   assert.ok(start >= 0 && end > start);
   const source = native.slice(start, end);
-  assert.match(source, /if profile == profileCodeCN \{\s*return "CodeBuddy CN\.exe"/);
-  assert.match(source, /if profile == profileAI \{\s*return "WorkBuddyAI\.exe"/);
-  assert.match(source, /if profile == profileCN \{\s*return "WorkBuddy\.exe"/);
-  assert.match(source, /return "WorkBuddy\.exe"/);
+  assert.match(source, /if profile == profileCodeCN \{\s*return \[\]string\{"WorkBuddy Code CN\.exe", "CodeBuddy CN\.exe", "CodeBuddy\.exe"\}/);
+  assert.match(source, /if profile == profileCodeIntl \{\s*return \[\]string\{"WorkBuddy Code\.exe", "CodeBuddy\.exe"\}/);
+  assert.match(source, /if profile == profileAI \{\s*return \[\]string\{"WorkBuddyAI\.exe"\}/);
+  assert.match(source, /if profile == profileCN \{\s*return \[\]string\{"WorkBuddy\.exe"\}/);
+  assert.match(source, /return \[\]string\{"WorkBuddy\.exe"\}/);
 });
 
 test('installer recognizes versioned official -app.exe candidates', () => {
   const installer = read('scripts/win/workdaddy.iss');
   assert.match(installer, /WorkBuddy-app\.exe/);
   assert.match(installer, /WorkBuddyAI-app\.exe/);
-  const start = installer.indexOf('function ClientExecutableNameMatches');
+  const start = installer.indexOf('function ClientExecutableNameAt');
   const end = installer.indexOf('\nfunction ', start + 1);
   const block = installer.slice(start, end);
   assert.match(block, /'WorkBuddy-app\.exe'/);
   assert.match(block, /'WorkBuddyAI-app\.exe'/);
+  assert.match(block, /'WorkBuddy Code CN\.exe'/);
+  assert.match(block, /'WorkBuddy Code\.exe'/);
+});
+
+test('WorkBuddy Code 5.1 renamed executables stay accepted across installer and runtime', () => {
+  const installer = read('scripts/win/workdaddy.iss');
+  const launcher = read('scripts/win-launcher.js');
+  const daemon = read('scripts/daemon.js');
+  const native = read('scripts/windows-native/main.go');
+  assert.match(installer, /function ClientExecutableNameCount\(\): Integer/);
+  assert.match(installer, /procedure ConsiderClientDirectory\(/);
+  assert.match(installer, /Programs\\WorkBuddy Code CN/);
+  assert.match(installer, /Programs\\WorkBuddy Code'/);
+  assert.match(launcher, /'WorkBuddy Code CN', 'WorkBuddy Code CN\.exe'/);
+  assert.match(launcher, /'CodeBuddy CN', 'WorkBuddy Code CN\.exe'/);
+  assert.match(daemon, /'WorkBuddy Code CN', 'WorkBuddy Code CN\.exe'/);
+  assert.match(native, /"WorkBuddy Code CN\.exe"/);
+  assert.match(native, /"WorkBuddy Code\.exe"/);
 });
 
 test('JS process boundary allows official versioned -app.exe process names', () => {
@@ -211,6 +233,9 @@ test('JS process boundary allows official versioned -app.exe process names', () 
   for (const [profileExe, processName] of [
     ['C:\\Apps\\WorkBuddy\\versions\\5.13.1\\WorkBuddy-app.exe', 'WorkBuddy-app.exe'],
     ['C:\\Apps\\WorkBuddyAI\\versions\\5.13.1\\WorkBuddyAI-app.exe', 'WorkBuddyAI-app.exe'],
+    ['C:\\Apps\\WorkBuddy Code CN\\WorkBuddy Code CN.exe', 'WorkBuddy Code CN.exe'],
+    ['C:\\Apps\\WorkBuddy Code\\WorkBuddy Code.exe', 'WorkBuddy Code.exe'],
+    ['C:\\Apps\\CodeBuddy CN\\CodeBuddy CN.exe', 'CodeBuddy CN.exe'],
   ]) {
     const process = {
       ProcessId: 910,

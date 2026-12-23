@@ -373,7 +373,7 @@ if [[ "$PROFILE" == codebuddy-* ]]; then
 from pathlib import Path
 import sys
 stage, brand = Path(sys.argv[1]), sys.argv[2]
-client = 'CodeBuddy CN' if brand == 'WorkDaddy Code CN' else 'CodeBuddy'
+client = 'WorkBuddy Code CN' if brand == 'WorkDaddy Code CN' else 'WorkBuddy Code'
 for name in ['Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'scripts/launcher.cmd', 'scripts/verify-win.cmd']:
     file = stage / name
     if not file.exists(): continue

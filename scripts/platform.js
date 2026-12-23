@@ -76,13 +76,17 @@ const LINUX_APP_CANDIDATES = {
     '/usr/bin/workbuddy-ai',
   ],
   codebuddy: [
+    '/opt/WorkBuddy Code/codebuddy',
     '/opt/CodeBuddy/codebuddy',
     '/usr/bin/codebuddy',
+    path.join(localSupport, 'workbuddy-code', 'codebuddy'),
     path.join(localSupport, 'codebuddy', 'codebuddy'),
   ],
   'codebuddy-cn': [
+    '/opt/WorkBuddy Code CN/codebuddy',
     '/opt/CodeBuddy CN/codebuddy',
     '/usr/bin/codebuddy-cn',
+    path.join(localSupport, 'workbuddy-code-cn', 'codebuddy'),
     path.join(localSupport, 'codebuddy-cn', 'codebuddy'),
   ],
 };

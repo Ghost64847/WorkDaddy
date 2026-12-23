@@ -23,7 +23,9 @@ function normalizeTargetUrl(url) {
 const APP_CN = /\/WorkBuddy\.app(?:\/|$)/i;
 const APP_AI = /\/WorkBuddy AI\.app(?:\/|$)/i;
 const APP_CBCN = /\/CodeBuddy CN\.app(?:\/|$)/i;
+const APP_CBCN_NEW = /\/WorkBuddy Code CN\.app(?:\/|$)/i;
 const APP_CBINTL = /\/CodeBuddy\.app(?:\/|$)/i;
+const APP_CBINTL_NEW = /\/WorkBuddy Code\.app(?:\/|$)/i;
 // Linux 没有 .app 包：渲染进程页面来自应用安装目录里的 resources（如
 // file:///opt/WorkBuddy/resources/app.asar/...）。海外版是复制到 XDG 数据目录的应用副本，
 // 路径形如 ~/.local/share/workbuddy-ai/app/workbuddy/...，必须先于 CN 规则判定。
@@ -52,8 +54,8 @@ function classifyTarget(url, title, description) {
   if (APP_CN.test(u)) return 'workbuddy-cn';
   if (APP_CN_LINUX.test(u)) return 'workbuddy-cn';
   // The generic Windows WorkBuddy install path may be shared by CN and AI.
-  if (APP_CBCN.test(u)) return 'codebuddy-cn';
-  if (APP_CBINTL.test(u)) return 'codebuddy-intl';
+  if (APP_CBCN.test(u) || APP_CBCN_NEW.test(u)) return 'codebuddy-cn';
+  if (APP_CBINTL.test(u) || APP_CBINTL_NEW.test(u)) return 'codebuddy-intl';
   if (DOMAIN_WB_AI.test(u)) return 'workbuddy-ai';
   if (DOMAIN_WB_CN.test(u)) return 'workbuddy-cn';
   if (DOMAIN_CB_CN.test(u)) return 'codebuddy-cn';
@@ -76,10 +78,13 @@ function looksLikeWbFamilyTarget(target) {
   const u = normalizeTargetUrl(url);
   return (
     /\/CodeBuddy(?: CN)?\.app(?:\/|$)/i.test(u) ||
+    APP_CBCN_NEW.test(u) ||
+    APP_CBINTL_NEW.test(u) ||
     APP_CN_LINUX.test(u) ||
     APP_AI_LINUX.test(u) ||
     /^vscode-/i.test(url) ||
     /codebuddy/i.test(haystack) ||
+    /workbuddy\s*code/i.test(normalizeTargetUrl(haystack)) ||
     /^WorkBuddy(?:\s|$)/i.test(title)
   );
 }
@@ -140,9 +145,10 @@ function isTargetForProfile(target, profile) {
   // CodeBuddy：Editor 模式的 target URL 通常是 vscode-file://，不包含产品名；
   // profile 已由启动器绑定到独立 CDP 端口，因此选第一个普通页面即可覆盖 Agents/Editor。
   if (profile.kind === 'codebuddy') {
+    const normalizedHaystack = normalizeTargetUrl(haystack);
     if (/^(devtools|chrome|about):/i.test(url)) return false;
-    if (!/codebuddy/i.test(haystack) && !/^vscode-/i.test(url)) return false;
-    if (profile.id === 'codebuddy-intl' && /codebuddy\s*cn|中文/i.test(haystack)) return false;
+    if (!/codebuddy/i.test(normalizedHaystack) && !/workbuddy\s*code/i.test(normalizedHaystack) && !/^vscode-/i.test(url)) return false;
+    if (profile.id === 'codebuddy-intl' && /codebuddy\s*cn|workbuddy\s*code\s*cn|中文/i.test(normalizedHaystack)) return false;
     return true;
   }
 

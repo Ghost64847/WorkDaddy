@@ -38,19 +38,79 @@ const appPath = (name, winExec, winDir) =>
       : `/Applications/${name}.app`;
 
 // Current CN builds use "CodeBuddy CN.exe" while international builds use
-// "CodeBuddy.exe". Older CN builds used the international filename, so product
-// metadata remains the final identity check before selecting or stopping one.
+// "CodeBuddy.exe". WorkBuddy Code 5.1+ renamed the binaries to
+// "WorkBuddy Code CN.exe" / "WorkBuddy Code.exe" and the macOS bundles to
+// "WorkBuddy Code CN.app" / "WorkBuddy Code.app"; older names remain accepted.
+// Product metadata (applicationName) remains the final identity check.
+const CODE_BUDDY_BINARY_NAMES = {
+  'codebuddy-cn': ['WorkBuddy Code CN.exe', 'CodeBuddy CN.exe', 'CodeBuddy.exe'],
+  'codebuddy-intl': ['WorkBuddy Code.exe', 'CodeBuddy.exe'],
+};
+
 function isCodeBuddyBinary(binary, profileId) {
   if (!['codebuddy-cn','codebuddy-intl'].includes(profileId)) return false;
   try {
     const name = path.basename(binary).toLowerCase();
-    const validName = profileId === 'codebuddy-cn'
-      ? name === 'codebuddy cn.exe' || name === 'codebuddy.exe'
-      : name === 'codebuddy.exe';
+    const validName = CODE_BUDDY_BINARY_NAMES[profileId].some((candidate) => candidate.toLowerCase() === name);
     if (!validName) return false;
     const product = JSON.parse(fs.readFileSync(path.join(path.dirname(binary),'resources','app','product.json'),'utf8'));
     return product.applicationName === (profileId === 'codebuddy-cn' ? 'buddycn' : 'buddy');
   } catch (_) { return false; }
+}
+
+function firstExistingPath(candidates) {
+  for (const candidate of candidates) {
+    try { if (candidate && fs.existsSync(candidate)) return candidate; } catch (_) {}
+  }
+  return candidates[0] || '';
+}
+
+function codeBuddyAppCandidates(profileId) {
+  if (profileId === 'codebuddy-cn') {
+    if (IS_WIN) {
+      return [
+        path.join(localSupport, 'Programs', 'WorkBuddy Code CN', 'WorkBuddy Code CN.exe'),
+        path.join(localSupport, 'Programs', 'CodeBuddy CN', 'WorkBuddy Code CN.exe'),
+        path.join(localSupport, 'Programs', 'CodeBuddy CN', 'CodeBuddy CN.exe'),
+        path.join(localSupport, 'Programs', 'CodeBuddy CN', 'CodeBuddy.exe'),
+        path.join(localSupport, 'Programs', 'WorkBuddy Code CN', 'CodeBuddy CN.exe'),
+      ];
+    }
+    if (IS_LINUX) {
+      return [
+        '/opt/WorkBuddy Code CN/codebuddy',
+        '/opt/CodeBuddy CN/codebuddy',
+        '/usr/bin/codebuddy-cn',
+        path.join(localSupport, 'workbuddy-code-cn', 'codebuddy'),
+        path.join(localSupport, 'codebuddy-cn', 'codebuddy'),
+      ];
+    }
+    return ['/Applications/WorkBuddy Code CN.app', '/Applications/CodeBuddy CN.app'];
+  }
+  if (IS_WIN) {
+    return [
+      path.join(localSupport, 'Programs', 'WorkBuddy Code', 'WorkBuddy Code.exe'),
+      path.join(localSupport, 'Programs', 'CodeBuddy', 'WorkBuddy Code.exe'),
+      path.join(localSupport, 'Programs', 'CodeBuddy', 'CodeBuddy.exe'),
+      path.join(localSupport, 'Programs', 'WorkBuddy Code', 'CodeBuddy.exe'),
+    ];
+  }
+  if (IS_LINUX) {
+    return [
+      '/opt/WorkBuddy Code/codebuddy',
+      '/opt/CodeBuddy/codebuddy',
+      '/usr/bin/codebuddy',
+      path.join(localSupport, 'workbuddy-code', 'codebuddy'),
+      path.join(localSupport, 'codebuddy', 'codebuddy'),
+    ];
+  }
+  return ['/Applications/WorkBuddy Code.app', '/Applications/CodeBuddy.app'];
+}
+
+function resolveProfileAppPath(profile) {
+  if (!profile) return '';
+  if (profile.kind === 'codebuddy') return firstExistingPath(codeBuddyAppCandidates(profile.id));
+  return profile.appPath || '';
 }
 
 function sharedDataDir() {
@@ -86,10 +146,13 @@ const PROFILES = {
   },
   'codebuddy-cn': {
     id: 'codebuddy-cn', name: 'CodeBuddy CN', appName: 'WorkDaddy Code CN', packageName: 'WorkDaddy-Code-CN', nativeDebugPort: 9244, oauthPlatform:'ide', authApiHost:'https://copilot.tencent.com', region: 'cn', kind: 'codebuddy', mode: 'auto',
-    appPath: appPath('CodeBuddy CN', 'CodeBuddy CN.exe'),
-    binaryNames: ['CodeBuddy CN.exe', 'CodeBuddy.exe'],
+    appPath: codeBuddyAppCandidates('codebuddy-cn')[0],
+    binaryNames: [...CODE_BUDDY_BINARY_NAMES['codebuddy-cn']],
     historyRoot: path.dirname(path.dirname(extensionAuth)),
-    userDataRoot: path.join(appSupport, 'CodeBuddy CN'),
+    // WorkBuddy Code 5.1+ calls app.setName(product.nameLong), so Electron
+    // stores userData under "WorkBuddy Code CN" instead of "CodeBuddy CN".
+    userDataRoot: path.join(appSupport, 'WorkBuddy Code CN'),
+    legacyUserDataRoots: [path.join(appSupport, 'CodeBuddy CN')],
     dataRoot: path.join(home, '.codebuddy'),
     authFile: path.join(sharedDataDir(), 'profiles', 'codebuddy-cn', 'native-current.info'),
     // CodeBuddy 5.x 把会话目录迁到 <~/.codebuddy>/codebuddy.db（conversations 表）；
@@ -104,10 +167,11 @@ const PROFILES = {
   },
   'codebuddy-intl': {
     id: 'codebuddy-intl', name: 'CodeBuddy', appName: 'WorkDaddy Code', packageName: 'WorkDaddy-Code', nativeDebugPort: 9245, oauthPlatform:'ide', authApiHost:'https://www.codebuddy.ai', region: 'intl', kind: 'codebuddy', mode: 'auto',
-    appPath: appPath('CodeBuddy'),
-    binaryNames: ['CodeBuddy.exe'],
+    appPath: codeBuddyAppCandidates('codebuddy-intl')[0],
+    binaryNames: [...CODE_BUDDY_BINARY_NAMES['codebuddy-intl']],
     historyRoot: path.dirname(path.dirname(extensionAuth)),
-    userDataRoot: path.join(appSupport, 'CodeBuddy'),
+    userDataRoot: path.join(appSupport, 'WorkBuddy Code'),
+    legacyUserDataRoots: [path.join(appSupport, 'CodeBuddy')],
     dataRoot: path.join(home, '.codebuddy'),
     authFile: path.join(sharedDataDir(), 'profiles', 'codebuddy-intl', 'native-current.info'),
     sessionDb: path.join(home, '.codebuddy', 'codebuddy.db'),
@@ -257,7 +321,7 @@ function listInstalledModelSources(activeId) {
     .filter((id) => id !== activeId)
     .map((id) => PROFILES[id])
     .map((profile) => {
-      const installed = fs.existsSync(profile.appPath);
+      const installed = fs.existsSync(resolveProfileAppPath(profile));
       const available = fs.existsSync(profile.modelsFile);
       // 防御：仅当两端模型文件实际指向同一路径时才视为共享（正常情况
       // CN/AI 各用各的 models.json，可互相导入；若未来某端路径缺失需容错）
@@ -280,4 +344,4 @@ function profileDataDir(profile, configured) {
   return path.join(sharedDataDir(), 'profiles', profile.id);
 }
 
-module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, sharedDataDir, resolveWorkBuddyDataRoot };
+module.exports = { isCodeBuddyBinary, PROFILES, applyWorkBuddyTarget, getProfile, listProfiles, listInstalledModelSources, profileDataDir, resolveProfileAppPath, sharedDataDir, resolveWorkBuddyDataRoot };

@@ -212,9 +212,9 @@ if marker not in source:
     [ "$candidate" = "$preferred" ] && continue
     name="$(basename "$candidate" .app)"
     case "$PROFILE:$name" in
-      workbuddy-ai:WorkBuddy|workbuddy-ai:WorkBuddy\ CN|workbuddy-ai:CodeBuddy*) continue ;;
+      workbuddy-ai:WorkBuddy|workbuddy-ai:WorkBuddy\ CN|workbuddy-ai:CodeBuddy*|workbuddy-ai:WorkBuddy\ Code*) continue ;;
       workbuddy-ai:*) printf '%s' "$name" | grep -qi 'ai' || continue ;;
-      workbuddy-cn:WorkBuddy\ AI*|workbuddy-cn:WorkBuddyAI*|workbuddy-cn:CodeBuddy*) continue ;;
+      workbuddy-cn:WorkBuddy\ AI*|workbuddy-cn:WorkBuddyAI*|workbuddy-cn:CodeBuddy*|workbuddy-cn:WorkBuddy\ Code*) continue ;;
     esac
     matches+=("$candidate")
   done
@@ -327,7 +327,7 @@ replacement = r'''is_workbuddy_cdp() {
       # CodeBuddy CN 的 UA 里也带 WorkBuddy/5.0.0，不能只凭 WorkBuddy 字样认端口，
       # 否则会把 WorkDaddy Code 的 9224 当成 WorkBuddy，daemon 按 CN profile 拒绝连接。
       printf '%s' "$body" | grep -qi 'WorkBuddy' &&
-        ! printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI|CodeBuddy'
+        ! printf '%s' "$body" | grep -qiE 'WorkBuddy[[:space:]]*AI|WorkBuddyAI|WorkBuddy[[:space:]]*Code|CodeBuddy'
       ;;
     codebuddy-cn|codebuddy-intl)
       local native_port=9244
@@ -348,6 +348,25 @@ if count != 1:
     raise SystemExit('macOS launcher 缺少可替换的 profile CDP 判定函数')
 with open(path, 'w', encoding='utf-8', newline='') as f:
     f.write(updated)
+PY
+# WorkBuddy Code 5.1+ renamed the macOS bundles to WorkBuddy Code CN.app / WorkBuddy Code.app.
+# Keep the previous bundle names as a fallback for older installed clients.
+python3 - "$PACKAGE_APP/Contents/MacOS/launcher" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+source = path.read_text(encoding='utf-8')
+replacements = [
+    ('APP_NAME="CodeBuddy CN"; APP_BIN="/Applications/CodeBuddy CN.app/Contents/MacOS/Electron"',
+     'APP_NAME="WorkBuddy Code CN"; APP_BIN="/Applications/WorkBuddy Code CN.app/Contents/MacOS/Electron"; if [ ! -x "$APP_BIN" ]; then APP_NAME="CodeBuddy CN"; APP_BIN="/Applications/CodeBuddy CN.app/Contents/MacOS/Electron"; fi'),
+    ('APP_NAME="CodeBuddy"; APP_BIN="/Applications/CodeBuddy.app/Contents/MacOS/Electron"',
+     'APP_NAME="WorkBuddy Code"; APP_BIN="/Applications/WorkBuddy Code.app/Contents/MacOS/Electron"; if [ ! -x "$APP_BIN" ]; then APP_NAME="CodeBuddy"; APP_BIN="/Applications/CodeBuddy.app/Contents/MacOS/Electron"; fi'),
+]
+for old, new in replacements:
+    if old in source:
+        source = source.replace(old, new, 1)
+path.write_text(source, encoding='utf-8', newline='')
 PY
 python3 - "$PACKAGE_APP/Contents/MacOS/launcher" "$PACKAGE_APP_NAME" <<'PYBRAND'
 from pathlib import Path

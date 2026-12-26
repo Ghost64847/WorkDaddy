@@ -712,9 +712,13 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.14.2：修复切换账号后本地文件夹会话丢失（issue #34）——非池复制/自动同步保留
 //         本地空间归属并为目标账号复用/建立匹配的活跃本地空间（含 space_folders 绑定）；
 //         共享池归属确认窗口覆盖页面刷新，退避耗尽后保留低频重试且再次切号立即唤醒。
+// 1.15.0：账号面板「积分到期分布」弹层改版（合并 #35，感谢 @wangh6531-jpg）——
+//         8 天以后按 8-30/31-90/90+ 聚合分组（可展开逐日）、条长按最大值归一、
+//         按紧迫度分档配色并增加到期概览/图例与「按天/按账号」双视图；
+//         仅面板脚本与测试变化，无需递增客户端侧逻辑。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.14.2';
-const DAEMON_BUILD_ID = 'release-1.14.2-local-folder-session-fix';
+const DAEMON_VERSION = '1.15.0';
+const DAEMON_BUILD_ID = 'release-1.15.0-credit-summary-redesign';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

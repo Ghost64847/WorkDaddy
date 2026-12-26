@@ -49,6 +49,6 @@ test('workbuddy switch backs up live auth state before switching', () => {
 });
 
 test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.14\.2';/);
-  assert.match(daemon, /release-1\.14\.2-local-folder-session-fix/);
+  assert.match(daemon, /const DAEMON_VERSION = '1\.15\.0';/);
+  assert.match(daemon, /release-1\.15\.0-credit-summary-redesign/);
 });

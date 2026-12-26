@@ -26,7 +26,17 @@ function isForeignConfigValue(value, profileId) {
   return base === '.workbuddy-ai' || base === 'workbuddy-ai' || base === 'workbuddyai';
 }
 
-function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, env = process.env) {
+// Use the binary being launched, since an update can leave profile.targetVersion stale.
+function needsWorkBuddyCdpEnv(profileId, binary, cdpPort) {
+  if (!Number.isInteger(cdpPort) || cdpPort < 1 || cdpPort > 65535) return false;
+  const match = /[\\/]versions[\\/](\d+\.\d+\.\d+)(?:\.\d+)?[\\/]([^\\/]+)$/i.exec(binary);
+  const exe = profileId === 'workbuddy-ai' ? 'workbuddyai-app.exe' : 'workbuddy-app.exe';
+  if (!match || match[2].toLowerCase() !== exe) return false;
+  const [major, minor, patch] = match[1].split('.').map(Number);
+  return major > 5 || (major === 5 && (minor > 14 || (minor === 14 && patch >= 1)));
+}
+
+function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, env = process.env, { binary, cdpPort } = {}) {
   const childEnv = { ...env };
   if (platform !== 'win32' || profile.customTarget || !Object.hasOwn(UPDATE_ORIGINS, profile.id)) return childEnv;
   if (!profile.dataRoot || !path.isAbsolute(profile.dataRoot) || !dataDir || !path.isAbsolute(dataDir)) {
@@ -48,6 +58,8 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
     TEMP: tempDir,
     TMP: tempDir,
   };
+  // WorkBuddy 5.14.1+ may ignore the CDP switch in production. Scope this to the child.
+  if (needsWorkBuddyCdpEnv(profile.id, binary, cdpPort)) overrides.NODE_ENV = 'development';
   // Windows keys are case-insensitive. Remove aliases before adding canonical
   // names; Node otherwise passes only the first case variant to the child.
   for (const key of Object.keys(childEnv)) {

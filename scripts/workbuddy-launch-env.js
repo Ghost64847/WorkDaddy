@@ -64,4 +64,15 @@ function getWorkBuddyLaunchEnv(profile, dataDir, platform = process.platform, en
   return Object.assign(childEnv, overrides);
 }
 
-module.exports = { getWorkBuddyLaunchEnv, isForeignConfigValue };
+// WorkBuddy 5.14.x's packaged Windows build strips CDP switches unless its
+// own devtools gate sees NODE_ENV=development. Only add that marker to an
+// official WorkBuddy child that is actually being launched with a valid CDP
+// port. Never persist it in WorkDaddy's or the user's environment.
+function enableWindowsWorkBuddyCdpEnvironment(profile, childEnv, platform = process.platform, cdpPort) {
+  const port = Number(cdpPort);
+  if (platform !== 'win32' || profile?.customTarget || profile?.kind !== 'workbuddy' ||
+      !Number.isInteger(port) || port < 1 || port > 65535) return childEnv;
+  return { ...childEnv, NODE_ENV: 'development' };
+}
+
+module.exports = { getWorkBuddyLaunchEnv, isForeignConfigValue, enableWindowsWorkBuddyCdpEnvironment };

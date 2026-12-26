@@ -271,6 +271,7 @@ test('Windows encrypted-field lookup keeps WorkBuddy key providers available for
     localAppData: 'C:\\Users\\tester\\AppData\\Local',
     profileId: 'codebuddy-cn',
     configured: 'C:\\Users\\tester\\AppData\\Local\\Programs\\CodeBuddy CN\\CodeBuddy CN.exe',
+    runningExe: '',
   });
   assert.deepEqual(candidates.slice(0, 2), [
     'C:\\Users\\tester\\AppData\\Local\\Programs\\WorkBuddy\\WorkBuddy.exe',

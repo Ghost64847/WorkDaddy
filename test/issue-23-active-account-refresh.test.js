@@ -48,7 +48,7 @@ test('workbuddy switch backs up live auth state before switching', () => {
   assert.ok(backupAt >= 0 && switchAt > backupAt, 'backup must precede switchTo in workbuddy branch');
 });
 
-test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.14\.0';/);
-  assert.match(daemon, /release-1\.14\.0-theme-schedule-timezone-fix/);
+test('version bumped and build id reflects the WorkBuddy 5.14 CDP fix', () => {
+  assert.match(daemon, /const DAEMON_VERSION = '1\.14\.1';/);
+  assert.match(daemon, /release-1\.14\.1-workbuddy-514-cdp-gate/);
 });

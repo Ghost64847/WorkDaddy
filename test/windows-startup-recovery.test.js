@@ -13,6 +13,7 @@ function harness({ changed = false, running = false, stable = true, recovered = 
   const context = {
     DATA_DIR: '/fixture', runPendingClientTempCleanup: async () => ({}),
     PROFILE: { id: 'workbuddy-cn' }, nativeLaunchState: null, CDP_PORT: 9222, CDP_STARTUP_TIMEOUT_MS: 60000,
+    STALLED_CDP_RECOVERY_GRACE_MS: 15000,
     Date: { now: () => now }, process: { env: {} }, log: (...args) => logs.push(args.join(' ')), writeCdpPortFile() {},
     sleep: async ms => { now += ms; }, cdpPortCandidates: () => [9222],
     isWorkBuddyCdpAt: async () => launches > 1 && recovered,
@@ -25,7 +26,11 @@ function harness({ changed = false, running = false, stable = true, recovered = 
     }),
     waitForStableWorkBuddyInstallation: async () => { waits++; if (!stable) { const e = Error('安装文件仍在变化'); e.exitCode = 15; throw e; } },
   };
-  vm.runInNewContext(source.slice(source.indexOf('async function waitForWorkBuddyCdpNative('), source.indexOf('async function nativeStartupMain()')), context);
+  const recoveryStart = source.indexOf('function shouldRecoverStalledWorkBuddyCdp(');
+  const recoveryEnd = source.indexOf('\nfunction logProcessDiagnostics', recoveryStart);
+  const waitStart = source.indexOf('async function waitForWorkBuddyCdpNative(');
+  const waitEnd = source.indexOf('\nasync function nativeStartupMain()', waitStart);
+  vm.runInNewContext(source.slice(recoveryStart, recoveryEnd) + '\n' + source.slice(waitStart, waitEnd), context);
   return { context, logs, run: () => context.waitForWorkBuddyCdpNative('fixture.exe'), counts: () => ({ launches, stops, waits }) };
 }
 

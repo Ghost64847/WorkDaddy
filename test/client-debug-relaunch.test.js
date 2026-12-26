@@ -116,7 +116,7 @@ test('一键恢复先走安全退出，再启动带 CDP 的客户端', () => {
 
 test('客户端探测失败不会沿用破坏性操作的“按仍在运行处理”语义', () => {
   const start = source.indexOf('function safeClientRunning()');
-  const end = source.indexOf('\n}\n\nasync function cdpLoop', start);
+  const end = source.indexOf('// 轻量客户端存在性探测', start);
   assert.ok(start >= 0 && end > start);
   const helper = source.slice(start, end);
   assert.match(helper, /result\.error \|\| result\.status === null/);

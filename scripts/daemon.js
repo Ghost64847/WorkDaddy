@@ -43,7 +43,7 @@ const {
   updateVideoInRenderer, disposeVideoInRenderer,
 } = require('./wallpaper-video');
 const { readClientLaunchSettings, setClientLaunchSettings, getClientLaunchArgs } = require('./client-launch-settings.js');
-const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
+const { getWorkBuddyLaunchEnv, enableWindowsWorkBuddyCdpEnvironment } = require('./workbuddy-launch-env.js');
 const { inspectClientTemp, requestClientTempCleanup, runPendingClientTempCleanup } = require('./client-temp.js');
 const PROBE_CLIENT_RUNNING = process.argv.includes('--probe-client-running');
 const {
@@ -707,8 +707,8 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.13.3：修复切号互斥锁可能永久卡死——CDP 调用支持真实超时并在断线时中止未完成
 //         请求；切号前外观同步超时后继续切号；切号锁增加诊断日志与陈旧锁强制回收。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.14.0';
-const DAEMON_BUILD_ID = 'release-1.14.0-theme-schedule-timezone-fix';
+const DAEMON_VERSION = '1.14.1';
+const DAEMON_BUILD_ID = 'release-1.14.1-workbuddy-514-cdp-gate';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -4821,7 +4821,12 @@ function relaunchWorkBuddy() {
       if (IS_WIN) await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
         isStopped: () => verifiedWindowsWorkBuddyProcesses(command).length === 0,
       });
-      const childEnv = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env);
+      const childEnv = enableWindowsWorkBuddyCdpEnvironment(
+        PROFILE,
+        getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env),
+        process.platform,
+        port,
+      );
       if (environmentMode) childEnv.WORKBUDDY_REMOTE_DEBUGGING_PORT = String(port);
       if (viaLauncher) {
         // 关键：启动器要用它自己环境的 $HOME 反推真实家目录，必须还原真实 HOME

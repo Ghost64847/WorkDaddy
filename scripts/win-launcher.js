@@ -54,7 +54,7 @@ const { isTargetForProfile } = require('./cdp-targets.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const { parseUiPortState, profileUiPortCandidates } = require('./ui-port.js');
 const { getClientLaunchArgs } = require('./client-launch-settings.js');
-const { getWorkBuddyLaunchEnv } = require('./workbuddy-launch-env.js');
+const { getWorkBuddyLaunchEnv, enableWindowsWorkBuddyCdpEnvironment } = require('./workbuddy-launch-env.js');
 const { runPendingClientTempCleanup } = require('./client-temp.js');
 
 const SCRIPTS_DIR = __dirname;
@@ -94,6 +94,9 @@ const CDP_PORT_FILE = path.join(DATA_DIR, 'cdp-port.json');
 const CDP_STARTUP_TIMEOUT_MS = 60000;
 // Electron/ShellExecute 冷启动可能超过 5 秒；过早换端口会让首个实例与重试实例发生单实例冲突。
 const CDP_PORT_RETRY_GRACE_MS = 15000;
+// WorkBuddy 5.14.1 偶尔会保留 --remote-debugging-port 参数，但没有真正监听端口。
+// 给正常冷启动留出同样的宽限时间，之后最多做一次精确恢复。
+const STALLED_CDP_RECOVERY_GRACE_MS = 15000;
 const INJECT_REQUEST_TIMEOUT_MS = 5000;
 // daemon 的 /api/status 可能等待后台客户端进程枚举（Windows 上旧实现曾达数秒）。
 // 启动器的 UI 端口发现与 daemon 状态读取必须容忍这种慢响应：预算过短会把仍在
@@ -532,6 +535,25 @@ function processDiagnostics(binary = null) {
     log('WorkBuddy 进程诊断暂不可用（进程可能刚刚退出）: ' + error.message);
     return [];
   }
+}
+
+function shouldRecoverStalledWorkBuddyCdp({
+  diagnostics = [],
+  environmentMode = false,
+  alreadyRetried = false,
+  elapsedMs = 0,
+  cdpReachable = false,
+  portAvailable = false,
+  expectedPort = CDP_PORT,
+  graceMs = STALLED_CDP_RECOVERY_GRACE_MS,
+} = {}) {
+  if (environmentMode || alreadyRetried || cdpReachable || !portAvailable) return false;
+  if (Number(elapsedMs) < Number(graceMs)) return false;
+  if (!Array.isArray(diagnostics) || diagnostics.length === 0) return false;
+  return diagnostics.some((process) => (
+    process && process.hasExpectedCdpArg === true &&
+    Number(process.cdpPort) === Number(expectedPort)
+  ));
 }
 
 function logProcessDiagnostics(binary, prefix = 'WorkBuddy 进程诊断') {
@@ -1276,7 +1298,12 @@ function launchWorkBuddy(wb) {
   const args = environmentMode ? [] : ['--remote-debugging-port=' + CDP_PORT];
   if (PROFILE.nativeDebugPort) args.push('--inspect=127.0.0.1:' + PROFILE.nativeDebugPort);
   args.push(...getClientLaunchArgs(DATA_DIR, PROFILE.id, process.platform));
-  const env = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env);
+  const env = enableWindowsWorkBuddyCdpEnvironment(
+    PROFILE,
+    getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env),
+    process.platform,
+    CDP_PORT,
+  );
   if (environmentMode) env.WORKBUDDY_REMOTE_DEBUGGING_PORT = String(CDP_PORT);
   const child = spawn(wb, args, {
     // WorkBuddy 是 GUI 程序：windowsHide:true 会把 STARTUPINFO 的 wShowWindow 置为 SW_HIDE，
@@ -1303,6 +1330,7 @@ async function waitForWorkBuddyCdp(binary) {
   });
   const deadline = Date.now() + CDP_STARTUP_TIMEOUT_MS;
   let retryWithoutCdpArg = false;
+  let retryStalledCdp = false;
   let retryOnNextPort = false;
   let lastDiagnosticAt = 0;
   let launchStartedAt = Date.now();
@@ -1340,6 +1368,29 @@ async function waitForWorkBuddyCdp(binary) {
       // 单实例宿主可能接管了第一次启动请求；精确结束该安装目录的进程树后只重试一次。
       logProcessDiagnostics(binary, '启动后进程未携带 CDP 参数，准备重试');
       retryWithoutCdpArg = true;
+      await quitWorkBuddy(binary);
+      await sleep(1000);
+      start();
+      continue;
+    }
+    let stalledCdpPortAvailable = false;
+    if (!retryStalledCdp && elapsed >= STALLED_CDP_RECOVERY_GRACE_MS &&
+        diagnostics.some((process) => process.hasExpectedCdpArg)) {
+      // 只有端口可以重新绑定时才重启，避免误碰一个由其他程序占用的端口。
+      stalledCdpPortAvailable = await isLocalPortAvailable(CDP_PORT);
+    }
+    if (shouldRecoverStalledWorkBuddyCdp({
+      diagnostics,
+      environmentMode: Boolean(PROFILE.cdp && PROFILE.cdp.mode === 'environment'),
+      alreadyRetried: retryStalledCdp,
+      elapsedMs: elapsed,
+      cdpReachable: false,
+      portAvailable: stalledCdpPortAvailable,
+    })) {
+      // 5.14.1 可能把启动参数交给单实例宿主后，主进程仍带参数但 CDP 服务已消失。
+      // 对已验证的当前 profile 只恢复一次，避免循环重启或影响其他客户端。
+      logProcessDiagnostics(binary, '检测到 CDP 参数存在但端口不可达，准备一次精确恢复');
+      retryStalledCdp = true;
       await quitWorkBuddy(binary);
       await sleep(1000);
       start();
@@ -1750,6 +1801,7 @@ async function waitForWorkBuddyCdpNative(binary) {
   });
   let restartedAfterHandoff = false;
   let retriedAfterUpdate = false;
+  let retryStalledCdp = false;
   let installationChanged = false;
   let launchInstallation = null;
   let launchWasIncomplete = false;
@@ -1831,6 +1883,33 @@ async function waitForWorkBuddyCdpNative(binary) {
         }
       }
       if (nativeWorkBuddyRunning()) stopNativeWorkBuddy();
+      start();
+      continue;
+    }
+    let stalledCdpPortAvailable = false;
+    let stalledDiagnostics = [];
+    if (!retryStalledCdp && !(PROFILE.cdp && PROFILE.cdp.mode === 'environment') &&
+        Date.now() - launchStartedAt >= STALLED_CDP_RECOVERY_GRACE_MS) {
+      stalledDiagnostics = processDiagnostics(binary);
+      if (stalledDiagnostics.some((process) => process.hasExpectedCdpArg)) {
+        // 只有端口可以重新绑定时才重启，避免误碰一个由其他程序占用的端口。
+        stalledCdpPortAvailable = await isLocalPortAvailable(CDP_PORT);
+      }
+    }
+    if (shouldRecoverStalledWorkBuddyCdp({
+      diagnostics: stalledDiagnostics,
+      environmentMode: Boolean(PROFILE.cdp && PROFILE.cdp.mode === 'environment'),
+      alreadyRetried: retryStalledCdp,
+      elapsedMs: Date.now() - launchStartedAt,
+      cdpReachable: false,
+      portAvailable: stalledCdpPortAvailable,
+    })) {
+      // 原生启动入口也可能遇到“参数还在、CDP 服务已消失”的 5.14.1 单实例状态。
+      // 使用原生边界执行一次当前 profile 的精确重启，避免只修复旧 Node 入口。
+      logProcessDiagnostics(binary, '原生入口检测到 CDP 参数存在但端口不可达，准备一次精确恢复');
+      retryStalledCdp = true;
+      stopNativeWorkBuddy();
+      await sleep(1000);
       start();
       continue;
     }
@@ -2023,4 +2102,5 @@ module.exports = {
   cdpPortCandidates,
   reserveEphemeralCdpPort,
   httpGet,
+  shouldRecoverStalledWorkBuddyCdp,
 };

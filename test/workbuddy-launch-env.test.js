@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { getClientLaunchArgs } = require('../scripts/client-launch-settings.js');
-const { getWorkBuddyLaunchEnv } = require('../scripts/workbuddy-launch-env.js');
+const { getWorkBuddyLaunchEnv, enableWindowsWorkBuddyCdpEnvironment } = require('../scripts/workbuddy-launch-env.js');
 const { PROFILES } = require('../scripts/profiles.js');
 
 function fixture(t) {
@@ -22,7 +22,7 @@ function launchContext(profile, dataDir, env, spawn) {
     process: { platform: 'win32', env }, IS_WIN: true, IS_LINUX: false, path,
     runPendingClientTempCleanup: async () => ({}),
     getClientLaunchArgs,
-    getWorkBuddyLaunchEnv,
+    getWorkBuddyLaunchEnv, enableWindowsWorkBuddyCdpEnvironment,
     log() {}, selectCdpPort: async () => 9223,
     resolveWorkBuddyBinary: () => 'C:\\WorkBuddy.exe', sleep: async () => {}, restoreWorkBuddyWindow: async () => {},
     spawn(command, args, options) {
@@ -219,6 +219,37 @@ test('other platforms, CodeBuddy and enterprise targets preserve their launch en
     assert.notEqual(childEnv, env);
   }
   assert.deepEqual(fs.readdirSync(dir), []);
+});
+
+test('Windows official WorkBuddy CDP launches opt into the debug switch gate only in the child environment', () => {
+  const env = { PATH: 'keep', NODE_ENV: 'production' };
+  const profile = { id: 'workbuddy-cn', kind: 'workbuddy', customTarget: false };
+  const launchEnv = { ...env };
+  const child = enableWindowsWorkBuddyCdpEnvironment(profile, launchEnv, 'win32', 9222);
+  assert.equal(child.NODE_ENV, 'development');
+  assert.equal(launchEnv.NODE_ENV, 'production', 'the helper does not rewrite its input environment');
+  assert.notEqual(child, launchEnv, 'the dev marker is added to a dedicated child environment');
+  assert.equal(env.NODE_ENV, 'production');
+  assert.equal(child.PATH, 'keep');
+  assert.deepEqual(
+    enableWindowsWorkBuddyCdpEnvironment({ id: 'codebuddy-cn', kind: 'codebuddy' }, { ...env }, 'win32', 9222),
+    env,
+  );
+  assert.deepEqual(
+    enableWindowsWorkBuddyCdpEnvironment({ id: 'workbuddy-cn', kind: 'workbuddy', customTarget: true }, { ...env }, 'win32', 9222),
+    env,
+  );
+  assert.deepEqual(
+    enableWindowsWorkBuddyCdpEnvironment(profile, { ...env }, 'linux', 9222),
+    env,
+  );
+  for (const port of [undefined, 0, -1, 65536, NaN, 'not-a-port']) {
+    assert.deepEqual(
+      enableWindowsWorkBuddyCdpEnvironment(profile, { ...env }, 'win32', port),
+      env,
+      `an invalid CDP port must not enable the development marker (${String(port)})`,
+    );
+  }
 });
 
 test('both launch paths fail before spawning when cache isolation is unavailable', async t => {

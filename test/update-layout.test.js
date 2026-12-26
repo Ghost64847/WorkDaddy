@@ -1051,7 +1051,9 @@ test('account cards keep the compact three-row layout', () => {
   assert.match(script, /\.wbs-credit-segment:last-child\{border-radius:0 3px 3px 0\}/);
   assert.match(script, /cursor:default/);
   assert.doesNotMatch(script, /data-tip="' \+ attrTip \+ '" title=/);
-  assert.match(script, /creditOpacity\(row\.days\)/);
+  // 积分到期分布弹层改用紧迫度分档配色（csTone(row.days)），不再按剩余天数透明度画条
+  assert.match(script, /function csTone\(days\)/);
+  assert.match(script, /var tone = csTone\(row\.days\);/);
   assert.match(script, /creditOpacity\(segment\.expiresAt/);
   assert.match(script, /\.wbs-credit-segment,\.wbs-credit-summary-fill\{background:color-mix\(in srgb,var\(--wbs-credit-theme-color,var\(--wbs-primary\)\) calc\(var\(--wbs-credit-alpha,1\) \* 100%\),transparent\)/);
   ['dark', 'cyber-purple', 'nebula'].forEach((themeId) => {

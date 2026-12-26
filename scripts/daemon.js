@@ -706,9 +706,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         CodeBuddy 增强包品牌统一为 WorkDaddy Code CN / WorkDaddy Code。
 // 1.13.3：修复切号互斥锁可能永久卡死——CDP 调用支持真实超时并在断线时中止未完成
 //         请求；切号前外观同步超时后继续切号；切号锁增加诊断日志与陈旧锁强制回收。
+// 1.14.1：兼容 Windows WorkBuddy 5.14.1+ CDP 启动环境（仅子进程 NODE_ENV=development）；
+//         模型限流回填改为扫描本机全部账号转录并按错误内嵌的原始会话 ID 校验归属，
+//         实时上报（POST /api/model-rate-limit）不再跨账号跳过。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
 const DAEMON_VERSION = '1.14.1';
-const DAEMON_BUILD_ID = 'release-1.14.1-windows-workbuddy-cdp';
+const DAEMON_BUILD_ID = 'release-1.14.1-windows-cdp-model-limits';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -11177,7 +11180,8 @@ async function scanCodeBuddyModelLimits(options = {}) {
 // transcripts. The renderer observer only sees mounted conversations, so a
 // limit hit in a background/subagent/closed session (or missed while the panel
 // was not active) used to leave the model-limit panel empty. Scan a bounded
-// tail of the current account's recent sessions as a backfill.
+// tail of every locally stored account's recent sessions as a backfill, so a
+// limit observed on one account stays visible in the panel after switching away.
 const WORKBUDDY_LIMIT_RECENT_MS = 24 * 3600 * 1000;
 const WORKBUDDY_LIMIT_TAIL_BYTES = 1024 * 1024;
 const WORKBUDDY_LIMIT_MAX_SESSIONS = 12;
@@ -11186,7 +11190,15 @@ const workBuddyLimitSavedSignatures = new Set();
 let workBuddyLimitLastScanAt = 0;
 let workBuddyLimitScanning = false;
 
-function readWorkBuddyRateLimitTail(file, fallbackModel) {
+// Synced session copies repeat the original 429 under another account. Recent
+// WorkBuddy error messages end with `(<requestId>/<originSessionId>)`; that
+// origin session id identifies the transcript where the limit actually happened.
+function workBuddyLimitOriginSessionId(message) {
+  const match = /\(([0-9a-z]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\)/i.exec(String(message || ''));
+  return match ? match[2].toLowerCase() : '';
+}
+
+function readWorkBuddyRateLimitTail(file, fallbackModel, sessionId) {
   let stat;
   try { stat = fs.statSync(file); } catch (_) { return []; }
   if (!stat.isFile() || stat.size <= 0) return [];
@@ -11228,7 +11240,15 @@ function readWorkBuddyRateLimitTail(file, fallbackModel) {
     const selected = (requestId && models.get(requestId)) ||
       models.get(String(error.requestID || '')) || lastModel || { id: 'unknown-model', name: 'unknown-model' };
     const resetAt = parseCodeBuddyResetAt(error.message);
-    errors.push({ model: selected.id, modelName: selected.name, resetAt, observedAt, reasonCode: code });
+    let verified = false;
+    if (sessionId) {
+      const originSessionId = workBuddyLimitOriginSessionId(error.message);
+      if (originSessionId) {
+        if (originSessionId !== String(sessionId).toLowerCase()) continue;
+        verified = true;
+      }
+    }
+    errors.push({ model: selected.id, modelName: selected.name, resetAt, observedAt, reasonCode: code, verified });
   }
   workBuddyLimitFileCache.set(file, { size: stat.size, mtimeMs: stat.mtimeMs });
   if (workBuddyLimitFileCache.size > 200) {
@@ -11265,48 +11285,65 @@ async function scanWorkBuddyModelLimits(options = {}) {
   const now = Date.now();
   if (!options.force && now - workBuddyLimitLastScanAt < 30000) return;
   const account = currentAccount();
-  const uid = String(account && account.uid || '').trim();
-  if (!uid) return;
+  const currentUid = String(account && account.uid || '').trim();
+  const uids = [];
+  if (currentUid) uids.push(currentUid);
+  try {
+    for (const item of listAccounts(DATA_DIR)) {
+      const uid = String(item && item.uid || '').trim();
+      if (uid && !uids.includes(uid)) uids.push(uid);
+    }
+  } catch (_) {}
+  if (!uids.length) return;
   workBuddyLimitScanning = true;
   workBuddyLimitLastScanAt = now;
   try {
-    let rows = [];
-    try {
-      rows = await sqliteQuery(
-        'SELECT id, model FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 AND user_id = ? AND COALESCE(last_activity_at, updated_at, created_at, 0) >= ? ORDER BY COALESCE(last_activity_at, updated_at, created_at, 0) DESC LIMIT ' + WORKBUDDY_LIMIT_MAX_SESSIONS + ';',
-        [uid, now - WORKBUDDY_LIMIT_RECENT_MS]
-      );
-    } catch (_) { rows = []; }
-    for (const row of Array.isArray(rows) ? rows : []) {
-      const id = String(row && row.id || '').trim();
-      if (!id || id.length > 200 || /[\\/\x00]/.test(id) || id === '.' || id === '..') continue;
-      for (const file of workBuddyLimitTranscriptFiles(id)) {
-        for (const item of readWorkBuddyRateLimitTail(file, row && row.model)) {
-          if (item.observedAt < now - WORKBUDDY_LIMIT_RECENT_MS) continue;
-          if (item.resetAt && item.resetAt <= now) continue;
-          const signature = [uid, item.model, item.resetAt || '', item.reasonCode].join('|');
-          if (workBuddyLimitSavedSignatures.has(signature)) continue;
-          try {
-            if (item.resetAt && await CREDIT_USAGE_STORE.hasModelRateLimitElsewhere({
-              uid, modelId: item.model, resetAt: item.resetAt, reasonCode: item.reasonCode, now,
-            })) continue;
-            await CREDIT_USAGE_STORE.saveModelRateLimit({
-              uid, modelId: item.model, modelName: item.modelName || item.model,
-              resetAt: item.resetAt, observedAt: item.observedAt,
-              source: 'workbuddy-transcript', reasonCode: item.reasonCode,
-            });
-            workBuddyLimitSavedSignatures.add(signature);
-            if (workBuddyLimitSavedSignatures.size > 300) {
-              for (const key of workBuddyLimitSavedSignatures) {
-                workBuddyLimitSavedSignatures.delete(key);
-                if (workBuddyLimitSavedSignatures.size <= 200) break;
+    for (const uid of uids) {
+      let rows = [];
+      try {
+        rows = await sqliteQuery(
+          'SELECT id, model FROM sessions WHERE deleted_at IS NULL AND COALESCE(is_background_automation, 0) = 0 AND user_id = ? AND COALESCE(last_activity_at, updated_at, created_at, 0) >= ? ORDER BY COALESCE(last_activity_at, updated_at, created_at, 0) DESC LIMIT ' + WORKBUDDY_LIMIT_MAX_SESSIONS + ';',
+          [uid, now - WORKBUDDY_LIMIT_RECENT_MS]
+        );
+      } catch (_) { rows = []; }
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const id = String(row && row.id || '').trim();
+        if (!id || id.length > 200 || /[\\/\x00]/.test(id) || id === '.' || id === '..') continue;
+        for (const file of workBuddyLimitTranscriptFiles(id)) {
+          const mainTranscript = path.basename(file) === id + '.jsonl';
+          // Subagent transcripts do not carry the parent session id in their
+          // error text, so their ownership cannot be verified across accounts.
+          if (!mainTranscript && uid !== currentUid) continue;
+          for (const item of readWorkBuddyRateLimitTail(file, row && row.model, mainTranscript ? id : '')) {
+            if (item.observedAt < now - WORKBUDDY_LIMIT_RECENT_MS) continue;
+            if (item.resetAt && item.resetAt <= now) continue;
+            // Only verified main-transcript errors may be attributed to a
+            // non-current account; otherwise synced copies would leak across.
+            if (uid !== currentUid && !item.verified) continue;
+            const signature = [uid, item.model, item.resetAt || '', item.reasonCode].join('|');
+            if (workBuddyLimitSavedSignatures.has(signature)) continue;
+            try {
+              if (item.resetAt && !item.verified && await CREDIT_USAGE_STORE.hasModelRateLimitElsewhere({
+                uid, modelId: item.model, resetAt: item.resetAt, reasonCode: item.reasonCode, now,
+              })) continue;
+              await CREDIT_USAGE_STORE.saveModelRateLimit({
+                uid, modelId: item.model, modelName: item.modelName || item.model,
+                resetAt: item.resetAt, observedAt: item.observedAt,
+                source: 'workbuddy-transcript', reasonCode: item.reasonCode,
+              });
+              workBuddyLimitSavedSignatures.add(signature);
+              if (workBuddyLimitSavedSignatures.size > 300) {
+                for (const key of workBuddyLimitSavedSignatures) {
+                  workBuddyLimitSavedSignatures.delete(key);
+                  if (workBuddyLimitSavedSignatures.size <= 200) break;
+                }
               }
-            }
-            log('[model-rate-limit] 已从 WorkBuddy 会话记录识别到模型限制: ' + item.model);
-            if (Number(item.reasonCode) === 6000 && typeof scheduleModelQuotaInference === 'function') {
-              scheduleModelQuotaInference(uid, item.model, item.observedAt, item.resetAt);
-            }
-          } catch (_) {}
+              log('[model-rate-limit] 已从 WorkBuddy 会话记录识别到模型限制: ' + item.model);
+              if (Number(item.reasonCode) === 6000 && typeof scheduleModelQuotaInference === 'function') {
+                scheduleModelQuotaInference(uid, item.model, item.observedAt, item.resetAt);
+              }
+            } catch (_) {}
+          }
         }
       }
     }
@@ -15010,9 +15047,6 @@ function handleApi(req, res) {
         if (resetAt !== null && (!Number.isSafeInteger(resetAt) || resetAt < now - 86400000 || resetAt > now + 90 * 86400000)) {
           log('[model-rate-limit] WARN 拒绝上报: invalid-reset-time');
           return json(res, 400, { ok: false, error: '解封时间无效' });
-        }
-        if (resetAt !== null && await CREDIT_USAGE_STORE.hasModelRateLimitElsewhere({ uid, modelId, resetAt, reasonCode, now })) {
-          return json(res, 200, { ok: true, skipped: 'duplicate-across-accounts' });
         }
         const observedAt = Date.now();
         await CREDIT_USAGE_STORE.saveModelRateLimit({

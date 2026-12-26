@@ -25,7 +25,7 @@ function modelLimitRouteHarness(t) {
     isApiRequestAuthorized: () => true,
     readBody: request => Promise.resolve(request.body),
     json: (_, status, body) => ({ status, body }),
-    listAccounts: () => [{ uid: 'synthetic-user' }],
+    listAccounts: () => [{ uid: 'synthetic-user' }, { uid: 'synthetic-other' }],
     log: line => logs.push(line),
   };
   const start = daemonSource.indexOf('function handleApi(req, res)');
@@ -207,6 +207,20 @@ test('daemon model-limit route stores 6000 and 6004 and warns on unsupported cod
   const rejected = await h.request({ uid: 'synthetic-user', modelId: 'other-model', reasonCode: 6001, resetAt: null });
   assert.equal(rejected.status, 400);
   assert.ok(h.logs.some(line => line.includes('[model-rate-limit] WARN 拒绝上报: unsupported-reason-code')));
+});
+
+test('daemon model-limit route stores the same model and reset time for different accounts', async t => {
+  const h = modelLimitRouteHarness(t);
+  const resetAt = Date.now() + 3600000;
+  const first = await h.request({ uid: 'synthetic-user', modelId: 'deepseek-v4.1-flash', modelName: 'DeepSeek-V4.1-Flash', reasonCode: 6004, resetAt });
+  const second = await h.request({ uid: 'synthetic-other', modelId: 'deepseek-v4.1-flash', modelName: 'DeepSeek-V4.1-Flash', reasonCode: 6004, resetAt });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.ok, true);
+  assert.equal(second.status, 200);
+  assert.equal(second.body.ok, true);
+  const records = await h.store.listModelRateLimits(['synthetic-user', 'synthetic-other'], resetAt - 1000);
+  assert.equal(records['synthetic-user'].length, 1);
+  assert.equal(records['synthetic-other'].length, 1);
 });
 
 test('statistics never submit a generic HTTP 429 as a business cap 6004', async () => {

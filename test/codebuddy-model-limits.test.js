@@ -111,6 +111,8 @@ test('the WorkBuddy transcript scanner backfills recent limits for the current a
   const context = {
     fs, path, Date, Map, Buffer, Set, log: () => {},
     PROFILE: { kind: 'workbuddy', dataRoot: root },
+    DATA_DIR: root,
+    listAccounts: () => [{ uid: 'user-a' }],
     currentAccount: () => ({ uid: 'user-a' }),
     sqliteQuery: async () => [{ id: 'session-1', model: 'hy4flash-free' }],
     findNativeTranscripts: () => [file],
@@ -126,4 +128,60 @@ test('the WorkBuddy transcript scanner backfills recent limits for the current a
   assert.equal(saved[0].modelId, 'hy4flash-free');
   assert.equal(saved[0].reasonCode, 6004);
   assert.equal(saved[0].source, 'workbuddy-transcript');
+});
+
+test('the WorkBuddy transcript scanner backfills verified limits for every local account and skips synced copies', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workbuddy-limit-multi-'));
+  const reset = new Date(Date.now() + 1800000);
+  const pad = value => String(value).padStart(2, '0');
+  const utc8 = new Date(reset.getTime() + 8 * 3600000);
+  const label = `${utc8.getUTCFullYear()}-${pad(utc8.getUTCMonth() + 1)}-${pad(utc8.getUTCDate())} ${pad(utc8.getUTCHours())}:${pad(utc8.getUTCMinutes())}:${pad(utc8.getUTCSeconds())} UTC+8`;
+  const ownSession = 'aaaaaaaa-1111-4111-8111-111111111111';
+  const copiedSession = 'bbbbbbbb-2222-4222-8222-222222222222';
+  const originalSession = 'cccccccc-3333-4333-8333-333333333333';
+  function errorRecords(sessionId, model, originSessionId) {
+    return [
+      { type: 'function_call', timestamp: Date.now() - 500, providerData: { model, conversationRequestId: 'req-' + sessionId } },
+      { type: 'message', role: 'assistant', timestamp: Date.now(), providerData: {
+        conversationRequestId: 'req-' + sessionId,
+        error: { code: 6004, message: `429 您的使用量已超出频率限制，将在 ${label} 重置。 (0123456789abcdef0123456789abcdef/${originSessionId})` },
+      } },
+    ];
+  }
+  const ownFile = path.join(root, ownSession + '.jsonl');
+  const copiedFile = path.join(root, copiedSession + '.jsonl');
+  const unverifiedFile = path.join(root, originalSession + '.jsonl');
+  fs.writeFileSync(ownFile, errorRecords(ownSession, 'deepseek-v4.1-flash', ownSession).map(r => JSON.stringify(r)).join('\n') + '\n');
+  fs.writeFileSync(copiedFile, errorRecords(copiedSession, 'hy4.1-flash-paid', originalSession).map(r => JSON.stringify(r)).join('\n') + '\n');
+  fs.writeFileSync(unverifiedFile, [
+    { type: 'function_call', timestamp: Date.now() - 500, providerData: { model: 'kimi-k3.2-flash', conversationRequestId: 'req-legacy' } },
+    { type: 'message', role: 'assistant', timestamp: Date.now(), providerData: { conversationRequestId: 'req-legacy', error: { code: 6004, message: `将在 ${label} 重置` } } },
+  ].map(r => JSON.stringify(r)).join('\n') + '\n');
+  const rows = {
+    'user-a': [{ id: 'session-a', model: null }],
+    'user-b': [{ id: ownSession, model: null }, { id: copiedSession, model: null }, { id: originalSession, model: null }],
+  };
+  const transcripts = { 'session-a': [], [ownSession]: [ownFile], [copiedSession]: [copiedFile], [originalSession]: [unverifiedFile] };
+  const saved = [];
+  let dedupeCalls = 0;
+  const context = {
+    fs, path, Date, Map, Buffer, Set, log: () => {},
+    PROFILE: { kind: 'workbuddy', dataRoot: root },
+    DATA_DIR: root,
+    listAccounts: () => [{ uid: 'user-a' }, { uid: 'user-b' }],
+    currentAccount: () => ({ uid: 'user-a' }),
+    sqliteQuery: async (sql, params) => rows[params[0]] || [],
+    findNativeTranscripts: (dataRoot, id) => transcripts[id] || [],
+    CREDIT_USAGE_STORE: {
+      hasModelRateLimitElsewhere: async () => { dedupeCalls++; return true; },
+      saveModelRateLimit: async value => { saved.push(value); },
+    },
+  };
+  vm.runInNewContext(loadScanner(), context);
+  await context.scanWorkBuddyModelLimits({ force: true });
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].uid, 'user-b');
+  assert.equal(saved[0].modelId, 'deepseek-v4.1-flash');
+  assert.equal(saved[0].reasonCode, 6004);
+  assert.equal(dedupeCalls, 0, 'verified account-owned errors are not dropped by cross-account dedupe');
 });

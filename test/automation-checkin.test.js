@@ -275,11 +275,11 @@ test('model rate limit route accepts only supported structured business codes', 
   assert.match(accounts, /modelRateLimits/);
 });
 
-test('model rate limit reports are deduplicated across accounts by model and reset time', () => {
+test('model rate limit reports save per account instead of deduplicating across accounts', () => {
   const route = source.slice(source.indexOf("p === '/api/model-rate-limit'"), source.indexOf("if (req.method === 'GET' && p === '/api/accounts')"));
-  assert.match(route, /hasModelRateLimitElsewhere\(\{ uid, modelId, resetAt, reasonCode, now \}\)/);
-  assert.match(route, /skipped: 'duplicate-across-accounts'/);
-  assert.match(route, /resetAt !== null/);
+  assert.doesNotMatch(route, /hasModelRateLimitElsewhere/);
+  assert.doesNotMatch(route, /duplicate-across-accounts/);
+  assert.match(route, /saveModelRateLimit\(\{/);
 });
 
 test('failed or stale cache records never suppress today\'s check-in request', async () => {

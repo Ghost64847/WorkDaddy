@@ -3328,6 +3328,25 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     ' 个没有标题也没有实际消息的会话（创建超过 24 小时）。': ' sessions with no title and no actual messages (created more than 24 hours ago).', ' 个空壳会话': ' empty sessions',
     '清理空壳会话失败': 'Failed to clean empty sessions', '保留最近': 'Keep last',
     '查看模型额度估算与剩余额度灯': 'View model quota estimates and remaining quota lamps',
+    // —— 积分到期分布（改造版）新增文案 ——
+    '按天': 'By day',
+    '按账号': 'By account',
+    '到期积分合计': 'Total expiring credits',
+    '3 天内到期': 'Expiring within 3 days',
+    '最近到期': 'Nearest expiry ',
+    '占 {n}%': 'Share {n}%',
+    '1 天内': 'Within 1 day',
+    '2-3 天': 'In 2-3 days',
+    '4-7 天': 'In 4-7 days',
+    '8-30 天': 'In 8-30 days',
+    '31-90 天': 'In 31-90 days',
+    '90 天以上': 'Over 90 days',
+    '31 天以上': 'Over 31 days',
+    '最早到期': 'Earliest expiry ',
+    ' 笔额度合计': ' entries in total',
+    ' 笔额度': ' entries',
+    '企业配额 · 不限量': 'Enterprise quota · Unlimited',
+    '余额未获取': 'Balance unavailable',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -9096,6 +9115,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       mask.querySelector('input:checked').focus();
     }
 
+    // 积分到期分布（改造版）：≤7 天逐日；8 天以后聚合为 8-30 / 31-90 / 90 天以上（点击展开逐日）。
+    // 条形长度 = 该档积分 / 最大值；颜色按紧迫度分档（红 → 橙 → 绿 → 蓝 → 灰蓝，附图例）。
+    // 顶部概览（合计 / 3 天内到期 / 最近到期）；底部可切换「按天 / 按账号」视图。
     function setupCreditSummary() {
       var button = accountsPane.querySelector('[data-act="credit-summary"]');
       var popup = el('div', 'wbs-credit-summary-popover');
@@ -9114,33 +9136,341 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       function hide() { clearTimeout(hideTimer); clearSummaryScrolling(); popup.hidden = true; button.setAttribute('aria-expanded', 'false'); }
       function deferHide() { clearTimeout(hideTimer); hideTimer = setBuildTimeout(hide, 160); }
-      function show() {
-        clearTimeout(hideTimer);
-        var summary = summarizeCreditDays(state.accounts, Date.now());
-        var max = Math.max.apply(null, summary.rows.map(function (row) { return row.credits; }).concat([1]));
-        popup.innerHTML = '<div class="wbs-credit-summary-head"><strong>积分到期分布</strong><span>剩余天数 · 积分</span></div>' +
-          '<div class="wbs-credit-summary-chart">' + (summary.rows.map(function (row) {
-            var label = row.days === 0 ? '已到期' : row.days + ' 天';
-            var total = row.credits || 1;
-            var rowAlpha = creditOpacity(row.days);
-            var nodes = (row.segments || []).map(function (segment) {
-              var amount = Math.max(0, Number(segment.remaining) || 0);
-              var tip = creditSummaryTip(segment);
-              var attrTip = esc(tip).replace(/"/g, '&quot;');
-              var daysLeft = segment.expiresAt === null || segment.expiresAt === undefined || segment.expiresAt === '' ? null : (Number(segment.expiresAt) - Date.now()) / 86400000;
-              return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + creditOpacity(daysLeft).toFixed(5) + ';flex:' + Math.max(0.008, amount / total).toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
-            }).join('');
-            return '<div class="wbs-credit-summary-row"><span>' + esc(label) + '</span><div class="wbs-credit-summary-track" style="--wbs-credit-alpha:' + rowAlpha.toFixed(5) + '">' + nodes + '</div><b>' + esc(fmtCredits(row.credits)) + '</b></div>';
-          }).join('') || '<div class="wbs-empty">暂无可汇总积分</div>') + '</div>' +
-          '<div class="wbs-credit-summary-foot">' + summary.accountCount + ' 个账号' +
+
+      var CS_V2_STYLE_ID = 'wbs-credit-summary-v2-style';
+      var CS_V2_CSS = [
+        '#wbs-credit-summary-popover.wbs-credit-summary-popover{width:348px;padding:13px 14px 11px;border-radius:14px}',
+        '#wbs-credit-summary-popover .wbs-credit-summary-head{margin-bottom:7px}',
+        '#wbs-credit-summary-popover .wbs-credit-summary-head strong{font-size:13.5px}',
+        '#wbs-credit-summary-popover .wbs-credit-summary-head span{font-size:10.5px}',
+        '.wbs-cs-overview{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}',
+        '.wbs-cs-stat{display:flex;flex-direction:column;gap:2px;min-width:0;padding:6px 9px 5px;border-radius:9px;background:color-mix(in srgb,var(--wb-bg-tertiary,#f2f3f5) 85%,transparent)}',
+        '.wbs-cs-stat>span{font-size:10px;line-height:1.3;color:var(--wb-color-text-secondary,#666)}',
+        '.wbs-cs-stat>b{font-size:15px;font-weight:800;line-height:1.25;letter-spacing:-.2px;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}',
+        '.wbs-cs-stat>em{font-style:normal;font-size:10px;color:var(--wb-color-text-secondary,#666)}',
+        '.wbs-cs-stat.is-urgent{background:color-mix(in srgb,#f59e0b 10%,transparent)}',
+        '.wbs-cs-stat.is-urgent>b{color:#d97706}',
+        '.wbs-cs-nearest{margin:0 1px 5px;font-size:10px;line-height:1.4;color:var(--wb-color-text-secondary,#666)}',
+        '#wbs-credit-summary-popover .wbs-credit-summary-chart{max-height:min(310px,46vh)}',
+        '.wbs-cs-row{display:grid;grid-template-columns:62px minmax(40px,1fr) 60px;align-items:center;gap:8px;min-height:27px;padding:0 2px;box-sizing:border-box;border-radius:6px}',
+        '.wbs-cs-row:hover{background:color-mix(in srgb,var(--wb-bg-hover,#f0f0f0) 70%,transparent)}',
+        '.wbs-cs-label{display:flex;align-items:center;gap:5px;min-width:0;font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--wb-color-text-secondary,#555)}',
+        '.wbs-cs-dot{flex:0 0 6px;width:6px;height:6px;border-radius:50%;background:var(--cs-tone,#94a3b8)}',
+        '.wbs-cs-caret{flex:0 0 auto;width:0;height:0;border-left:4.5px solid var(--cs-tone,#94a3b8);border-top:3.5px solid transparent;border-bottom:3.5px solid transparent;transition:transform .15s;transform-origin:1.5px 50%}',
+        '.wbs-cs-row[data-tone="due"],.wbs-cs-group[data-tone="due"]{--cs-tone:#dc2626}',
+        '.wbs-cs-row[data-tone="d1"],.wbs-cs-group[data-tone="d1"]{--cs-tone:#ef4444}',
+        '.wbs-cs-row[data-tone="d2"],.wbs-cs-group[data-tone="d2"]{--cs-tone:#f59e0b}',
+        '.wbs-cs-row[data-tone="d4"],.wbs-cs-group[data-tone="d4"]{--cs-tone:#22c55e}',
+        '.wbs-cs-row[data-tone="d8"],.wbs-cs-group[data-tone="d8"]{--cs-tone:#3b82f6}',
+        '.wbs-cs-row[data-tone="d31"],.wbs-cs-group[data-tone="d31"]{--cs-tone:#94a3b8}',
+        '.wbs-cs-track{display:flex;align-items:center;height:10px;min-width:0;border-radius:5px;background:var(--wb-bg-tertiary,#f0f1f3);overflow:hidden}',
+        '.wbs-cs-bar{display:flex;align-items:stretch;gap:1px;height:100%;min-width:3px;border-radius:5px;overflow:hidden}',
+        '.wbs-cs-bar .wbs-credit-segment{display:block;height:100%!important;min-width:2px;border:0!important;border-radius:0;background:var(--cs-tone,#94a3b8)!important;box-shadow:none;cursor:default;transition:filter .12s}',
+        '.wbs-cs-bar .wbs-credit-segment:hover{z-index:auto;filter:brightness(1.12);transform:none!important}',
+        '.wbs-cs-amount{display:flex;flex-direction:column;align-items:flex-end;min-width:0;line-height:1.15}',
+        '.wbs-cs-amount>b{font-size:11.5px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}',
+        '.wbs-cs-amount>small{font-size:9.5px;font-variant-numeric:tabular-nums;color:var(--wb-color-text-secondary,#8a8f98)}',
+        '.wbs-cs-group{margin:0}',
+        '.wbs-cs-group>summary{list-style:none;cursor:pointer;user-select:none}',
+        '.wbs-cs-group>summary::-webkit-details-marker{display:none}',
+        '.wbs-cs-group[open] .wbs-cs-caret{transform:rotate(90deg)}',
+        '.wbs-cs-group>summary .wbs-cs-label{font-weight:600;color:var(--wb-color-text-primary,#333)}',
+        '.wbs-cs-sub{margin:0 0 2px 8px;padding:0 0 0 6px;border-left:1px dashed var(--wb-border-subtle,#e6e7ea)}',
+        '.wbs-cs-row.is-sub{min-height:23px}',
+        '.wbs-cs-row.is-sub .wbs-cs-label{font-size:11px;font-weight:400}',
+        '.wbs-cs-row.is-sub .wbs-cs-amount>b{font-size:11px;font-weight:600}',
+        '.wbs-cs-legend{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:5px;padding-top:5px;border-top:1px solid var(--wb-border-subtle,#ececf0);font-size:9.5px;color:var(--wb-color-text-secondary,#777)}',
+        '.wbs-cs-legend span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}',
+        '.wbs-cs-legend i{display:inline-block;width:7px;height:7px;border-radius:2px}',
+        '.wbs-cs-tabs{display:flex;gap:4px;margin:0 0 6px}',
+        '.wbs-cs-tab{flex:1;height:22px;padding:0;border:1px solid var(--wb-border-subtle,#e5e7eb);border-radius:7px;background:transparent;color:var(--wb-color-text-secondary,#666);font-family:inherit;font-size:11px;font-weight:600;line-height:1;cursor:pointer;transition:background-color .15s,color .15s,border-color .15s}',
+        '.wbs-cs-tab:hover{background:var(--wb-bg-hover,#f3f4f6)}',
+        '.wbs-cs-tab.is-active{background:color-mix(in srgb,var(--wb-color-text-primary,#1f1f1f) 8%,transparent);border-color:transparent;color:var(--wb-color-text-primary,#1f1f1f)}',
+        '.wbs-cs-acct{border:1px solid var(--wb-border-subtle,#eceef1);border-radius:9px;margin:0 2px 6px;padding:0 8px}',
+        '.wbs-cs-acct>summary{list-style:none;cursor:pointer;padding:7px 0 6px}',
+        '.wbs-cs-acct>summary::-webkit-details-marker{display:none}',
+        '.wbs-cs-acct-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px}',
+        '.wbs-cs-acct-head.is-static{padding:7px 0 7px}',
+        '.wbs-cs-acct-name{font-size:12px;font-weight:700;color:var(--wb-color-text-primary,#1f1f1f);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+        '.wbs-cs-acct-credits{font-size:12px;font-weight:700;flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}',
+        '.wbs-cs-acct-tag{font-style:normal;font-size:10.5px;color:var(--wb-color-text-secondary,#777);flex-shrink:0}',
+        '.wbs-cs-acct-meta{font-size:10px;color:var(--wb-color-text-secondary,#777);margin:2px 0 5px}',
+        '.wbs-cs-acct .wbs-cs-track{height:8px;margin-bottom:7px}',
+        '.wbs-cs-acct-detail{padding:2px 0 6px;border-top:1px dashed var(--wb-border-subtle,#e6e8ec)}',
+        '.wbs-cs-dayrow{display:grid;grid-template-columns:52px 1fr 64px;gap:6px;align-items:center;min-height:21px;font-size:10.5px}',
+        '.wbs-cs-dayrow .d{color:var(--wb-color-text-secondary,#666);font-variant-numeric:tabular-nums}',
+        '.wbs-cs-dayrow .t{color:var(--wb-color-text-tertiary,#999);font-variant-numeric:tabular-nums}',
+        '.wbs-cs-dayrow b{text-align:right;font-weight:600;font-variant-numeric:tabular-nums;color:var(--wb-color-text-primary,#1f1f1f)}',
+        '#wbs-credit-summary-popover .wbs-credit-summary-foot{margin-top:4px;padding-top:0;border-top:0;font-size:10px}',
+      ].join('');
+      function ensureCreditSummaryV2Style() {
+        var style = document.getElementById(CS_V2_STYLE_ID);
+        if (!style) {
+          style = document.createElement('style');
+          style.id = CS_V2_STYLE_ID;
+        }
+        // 每次重注入都要刷新内容：改造片段更新后旧 style 节点仍在页面里，不重写会导致新规则不生效。
+        if (style.textContent !== CS_V2_CSS) style.textContent = CS_V2_CSS;
+        // 始终挪到 head 末尾：WorkDaddy 重新注入时会再追加官方 #wbs-style，必须让改造样式排在它后面。
+        var host = document.head || document.documentElement;
+        if (style.parentNode !== host || host.lastElementChild !== style) host.appendChild(style);
+      }
+      function csTone(days) {
+        var d = Number(days);
+        if (days === null || days === undefined || !isFinite(d)) return 'd31';
+        if (d <= 0) return 'due';
+        if (d <= 1) return 'd1';
+        if (d <= 3) return 'd2';
+        if (d <= 7) return 'd4';
+        if (d <= 30) return 'd8';
+        return 'd31';
+      }
+      function csLabel(days) { return Number(days) === 0 ? '已到期' : days + ' 天'; }
+      function csSegmentsHtml(segments, total) {
+        var list = Array.isArray(segments) ? segments.filter(function (s) { return s && Number(s.remaining) > 0; }) : [];
+        var maxSeg = 0;
+        list.forEach(function (s) { maxSeg = Math.max(maxSeg, Number(s.remaining) || 0); });
+        if (!maxSeg) maxSeg = 1;
+        return list.map(function (segment) {
+          var amount = Math.max(0, Number(segment.remaining) || 0);
+          var attrTip = esc(creditSummaryTip(segment)).replace(/"/g, '&quot;');
+          var share = Math.max(0.015, amount / (total || 1));
+          var shade = 0.58 + 0.42 * Math.sqrt(amount / maxSeg);
+          return '<span class="wbs-credit-segment" style="flex:' + share.toFixed(4) + ' 1 0;opacity:' + shade.toFixed(3) + '" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+        }).join('');
+      }
+      function csAccountSegmentsHtml(rows, total) {
+        var byAccount = new Map();
+        rows.forEach(function (row) {
+          (row.segments || []).forEach(function (seg) {
+            var name = seg.accountName || '未命名账号';
+            var item = byAccount.get(name);
+            if (!item) { item = { name: name, amount: 0, count: 0, nearest: null }; byAccount.set(name, item); }
+            var amount = Math.max(0, Number(seg.remaining) || 0);
+            item.amount += amount; item.count++;
+            var exp = Number(seg.expiresAt);
+            if (isFinite(exp) && exp > 0 && (item.nearest === null || exp < item.nearest)) item.nearest = exp;
+          });
+        });
+        var list = Array.from(byAccount.values()).filter(function (it) { return it.amount > 0; });
+        var maxAmount = 0;
+        list.forEach(function (it) { maxAmount = Math.max(maxAmount, it.amount); });
+        if (!maxAmount) maxAmount = 1;
+        return list.map(function (it) {
+          var share = Math.max(0.015, it.amount / (total || 1));
+          var shade = 0.58 + 0.42 * Math.sqrt(it.amount / maxAmount);
+          var tip = it.name + '\n' + fmtCredits(it.amount) + ' 积分\n' +
+            (it.nearest ? '最早到期 ' + fmtDateTime(it.nearest) : '有效期未知') + '\n' + it.count + ' 笔额度合计';
+          var attrTip = esc(tip).replace(/"/g, '&quot;');
+          return '<span class="wbs-credit-segment" style="flex:' + share.toFixed(4) + ' 1 0;opacity:' + shade.toFixed(3) + '" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+        }).join('');
+      }
+      function csBarHtml(inner, credits, maxAmount) {
+        var width = Math.max(2.5, Math.min(100, (Number(credits) || 0) / (maxAmount || 1) * 100));
+        return '<span class="wbs-cs-track"><span class="wbs-cs-bar" style="width:' + width.toFixed(1) + '%">' + inner + '</span></span>';
+      }
+      function csAmountHtml(credits, totalAmount) {
+        var pct = totalAmount > 0 ? (Number(credits) || 0) / totalAmount * 100 : 0;
+        return '<span class="wbs-cs-amount"><b>' + esc(fmtCredits(credits)) + '</b><small>' + pct.toFixed(1) + '%</small></span>';
+      }
+      function csRowHtml(row, maxAmount, totalAmount, sub) {
+        var credits = Number(row.credits) || 0;
+        var tone = csTone(row.days);
+        return '<div class="wbs-cs-row' + (sub ? ' is-sub' : '') + '" data-tone="' + tone + '">' +
+          '<span class="wbs-cs-label"><i class="wbs-cs-dot"></i>' + esc(csLabel(row.days)) + '</span>' +
+          csBarHtml(csSegmentsHtml(row.segments, credits), credits, maxAmount) +
+          csAmountHtml(credits, totalAmount) +
+          '</div>';
+      }
+      function csGroupHtml(label, rows, maxAmount, totalAmount) {
+        var credits = 0, groupMax = 1;
+        rows.forEach(function (row) {
+          credits += Number(row.credits) || 0;
+          groupMax = Math.max(groupMax, Number(row.credits) || 0);
+        });
+        var tone = csTone(rows[0].days);
+        return '<details class="wbs-cs-group" data-tone="' + tone + '">' +
+          '<summary class="wbs-cs-row"><span class="wbs-cs-label"><i class="wbs-cs-caret"></i>' + esc(label) + '</span>' +
+          csBarHtml(csAccountSegmentsHtml(rows, credits), credits, maxAmount) + csAmountHtml(credits, totalAmount) + '</summary>' +
+          '<div class="wbs-cs-sub">' + rows.map(function (row) { return csRowHtml(row, groupMax, totalAmount, true); }).join('') + '</div>' +
+          '</details>';
+      }
+      function csFootHtml(summary) {
+        return '<div class="wbs-credit-summary-foot">' + summary.accountCount + ' 个账号' +
           (summary.unavailable ? ' · ' + summary.unavailable + ' 个未获取余额' : '') +
           (summary.unlimited ? ' · ' + summary.unlimited + ' 个不限量' : '') + '</div>';
+      }
+      var CS_TONE_COLORS = { due: '#dc2626', d1: '#ef4444', d2: '#f59e0b', d4: '#22c55e', d8: '#3b82f6', d31: '#94a3b8' };
+      function csShortTime(ts) {
+        var d = new Date(Number(ts));
+        if (!isFinite(d.getTime())) return '';
+        var p = function (n) { return String(n).padStart(2, '0'); };
+        return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+      }
+      // 按账号视图：每个账号的总积分、最近到期、逐日到期汇总（点开可见）。
+      function csAccountViews(now) {
+        var out = [];
+        (state.accounts || []).forEach(function (account) {
+          if (!account) return;
+          var name = account.nickname || account.uid || '未命名账号';
+          var unlimited = !!account.creditUnlimited;
+          var expired = !!(account.creditExpired || isIdentityExpired(account));
+          var credits = typeof account.credits === 'number' && isFinite(account.credits) ? account.credits : null;
+          if (unlimited || expired || credits === null) {
+            out.push({ name: name, credits: credits, unlimited: unlimited, expired: expired, segments: [], byDay: [], nearest: null });
+            return;
+          }
+          var segs = Array.isArray(account.creditSegments)
+            ? account.creditSegments.filter(function (s) { return s && Number(s.remaining) > 0; }).slice()
+            : [];
+          segs.sort(function (a, b) {
+            var ea = a.expiresAt ? Number(a.expiresAt) : Infinity, eb = b.expiresAt ? Number(b.expiresAt) : Infinity;
+            return ea - eb;
+          });
+          var buckets = new Map(), nearest = null;
+          segs.forEach(function (s) {
+            var expNum = s.expiresAt === null || s.expiresAt === undefined || s.expiresAt === '' ? NaN : Number(s.expiresAt);
+            var exp = isFinite(expNum) && expNum > 0 ? expNum : null;
+            var days = exp !== null ? Math.max(0, Math.ceil((exp - now) / 86400000)) : null;
+            if (exp !== null && exp > now && (nearest === null || exp < nearest)) nearest = exp;
+            var key = days === null ? 'x' : String(days);
+            var b = buckets.get(key);
+            if (!b) { b = { days: days, credits: 0, earliest: exp }; buckets.set(key, b); }
+            b.credits += Math.max(0, Number(s.remaining) || 0);
+            if (exp !== null && (b.earliest === null || exp < b.earliest)) b.earliest = exp;
+          });
+          var byDay = Array.from(buckets.values()).sort(function (a, b) {
+            if (a.days === null) return 1;
+            if (b.days === null) return -1;
+            return a.days - b.days;
+          });
+          out.push({ name: name, credits: credits, unlimited: false, expired: false, segments: segs, byDay: byDay, nearest: nearest });
+        });
+        return out;
+      }
+      function csAccountSegmentsForBar(account, now) {
+        var segs = account.segments || [];
+        var total = 0, maxSeg = 1;
+        segs.forEach(function (s) { total += Math.max(0, Number(s.remaining) || 0); });
+        if (!total) total = 1;
+        segs.forEach(function (s) { maxSeg = Math.max(maxSeg, Number(s.remaining) || 0); });
+        return segs.map(function (s) {
+          var amount = Math.max(0, Number(s.remaining) || 0);
+          var expNum = s.expiresAt === null || s.expiresAt === undefined || s.expiresAt === '' ? NaN : Number(s.expiresAt);
+          var exp = isFinite(expNum) && expNum > 0 ? expNum : null;
+          var days = exp !== null ? Math.max(0, Math.ceil((exp - now) / 86400000)) : null;
+          var tone = csTone(days);
+          var tipObj = Object.assign({}, s, { accountName: account.name });
+          var attrTip = esc(creditSummaryTip(tipObj)).replace(/"/g, '&quot;');
+          var share = Math.max(0.015, amount / total);
+          var shade = 0.58 + 0.42 * Math.sqrt(amount / maxSeg);
+          return '<span class="wbs-credit-segment" style="flex:' + share.toFixed(4) + ' 1 0;opacity:' + shade.toFixed(3) + ';--cs-tone:' + CS_TONE_COLORS[tone] + '" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+        }).join('');
+      }
+      function csAccountViewHtml(now) {
+        var list = csAccountViews(now);
+        if (!list.length) return '<div class="wbs-empty">暂无账号</div>';
+        return list.map(function (account) {
+          if (account.unlimited) {
+            return '<div class="wbs-cs-acct"><div class="wbs-cs-acct-head is-static"><span class="wbs-cs-acct-name">' + esc(account.name) + '</span><em class="wbs-cs-acct-tag">企业配额 · 不限量</em></div></div>';
+          }
+          if (account.expired) {
+            return '<div class="wbs-cs-acct"><div class="wbs-cs-acct-head is-static"><span class="wbs-cs-acct-name">' + esc(account.name) + '</span><em class="wbs-cs-acct-tag">登录身份过期</em></div></div>';
+          }
+          if (account.credits === null) {
+            return '<div class="wbs-cs-acct"><div class="wbs-cs-acct-head is-static"><span class="wbs-cs-acct-name">' + esc(account.name) + '</span><em class="wbs-cs-acct-tag">余额未获取</em></div></div>';
+          }
+          var meta = '最近到期 ' + (account.nearest ? esc(csShortTime(account.nearest)) + '（' + esc(fmtCreditExpiry(account.nearest)) + '）' : '未知') +
+            ' · ' + account.segments.length + ' 笔额度';
+          var bar = account.segments.length
+            ? '<span class="wbs-cs-track"><span class="wbs-cs-bar" style="width:100%">' + csAccountSegmentsForBar(account, now) + '</span></span>'
+            : '';
+          var detail = account.byDay.map(function (b) {
+            return '<div class="wbs-cs-dayrow"><span class="d">' + esc(b.days === null ? '有效期未知' : csLabel(b.days)) + '</span>' +
+              '<span class="t">' + (b.earliest !== null ? esc(csShortTime(b.earliest)) : '') + '</span>' +
+              '<b>' + esc(fmtCredits(b.credits)) + '</b></div>';
+          }).join('');
+          return '<details class="wbs-cs-acct">' +
+            '<summary class="wbs-cs-acct-summary">' +
+            '<div class="wbs-cs-acct-head"><span class="wbs-cs-acct-name">' + esc(account.name) + '</span><b class="wbs-cs-acct-credits">' + esc(fmtCredits(account.credits)) + '</b></div>' +
+            '<div class="wbs-cs-acct-meta">' + meta + '</div>' + bar + '</summary>' +
+            (detail ? '<div class="wbs-cs-acct-detail">' + detail + '</div>' : '') + '</details>';
+        }).join('');
+      }
+      function csTabsHtml(view) {
+        return '<div class="wbs-cs-tabs">' +
+          '<button type="button" class="wbs-cs-tab' + (view === 'accounts' ? '' : ' is-active') + '" data-cs-view="days">按天</button>' +
+          '<button type="button" class="wbs-cs-tab' + (view === 'accounts' ? ' is-active' : '') + '" data-cs-view="accounts">按账号</button>' +
+          '</div>';
+      }
+      function creditSummaryV2Html(summary, now, view) {
+        var head = '<div class="wbs-credit-summary-head"><strong>积分到期分布</strong><span>剩余天数 · 积分</span></div>';
+        var tabs = csTabsHtml(view);
+        if (view === 'accounts') {
+          return head + tabs + '<div class="wbs-credit-summary-chart">' + csAccountViewHtml(now) + '</div>' + csFootHtml(summary);
+        }
+        var rows = (summary.rows || []).filter(function (r) { return r && r.days !== null && r.days !== undefined && isFinite(Number(r.days)); });
+        if (!rows.length) return head + tabs + '<div class="wbs-empty">暂无可汇总积分</div>' + csFootHtml(summary);
+        var totalAmount = 0, urgent = 0, nearest = null;
+        rows.forEach(function (row) {
+          totalAmount += Number(row.credits) || 0;
+          if (Number(row.days) <= 3) urgent += Number(row.credits) || 0;
+          (row.segments || []).forEach(function (seg) {
+            var exp = Number(seg.expiresAt);
+            if (isFinite(exp) && exp > now && (nearest === null || exp < nearest)) nearest = exp;
+          });
+        });
+        var daily = [], g1 = [], g2 = [], g3 = [];
+        rows.forEach(function (row) {
+          var d = Number(row.days);
+          if (d <= 7) daily.push(row);
+          else if (d <= 30) g1.push(row);
+          else if (d <= 90) g2.push(row);
+          else g3.push(row);
+        });
+        var groupSum = function (list) { return list.reduce(function (s, r) { return s + (Number(r.credits) || 0); }, 0); };
+        // 条长以「逐日档 / 聚合组」两者中的最大值为满格基准，组总额超过单日最大值时不会被截断。
+        var maxAmount = 1;
+        daily.forEach(function (row) { maxAmount = Math.max(maxAmount, Number(row.credits) || 0); });
+        maxAmount = Math.max(maxAmount, groupSum(g1), groupSum(g2), groupSum(g3));
+        var parts = [];
+        daily.forEach(function (row) { parts.push(csRowHtml(row, maxAmount, totalAmount, false)); });
+        if (g1.length) parts.push(csGroupHtml('8-30 天', g1, maxAmount, totalAmount));
+        if (g2.length) parts.push(csGroupHtml('31-90 天', g2, maxAmount, totalAmount));
+        if (g3.length) parts.push(csGroupHtml('90 天以上', g3, maxAmount, totalAmount));
+        var urgentPct = totalAmount > 0 ? urgent / totalAmount * 100 : 0;
+        var overview = '<div class="wbs-cs-overview">' +
+          '<div class="wbs-cs-stat"><span>到期积分合计</span><b>' + esc(fmtCredits(totalAmount)) + '</b></div>' +
+          '<div class="wbs-cs-stat is-urgent"><span>3 天内到期</span><b>' + esc(fmtCredits(urgent)) + '</b><em>' + '占 ' + urgentPct.toFixed(1) + '%</em></div>' +
+          '</div>' +
+          (nearest !== null ? '<div class="wbs-cs-nearest">最近到期 ' + esc(fmtDateTime(nearest)) + ' · ' + esc(fmtCreditExpiry(nearest)) + '</div>' : '');
+        var legend = '<div class="wbs-cs-legend">' +
+          '<span><i style="background:#ef4444"></i>1 天内</span>' +
+          '<span><i style="background:#f59e0b"></i>2-3 天</span>' +
+          '<span><i style="background:#22c55e"></i>4-7 天</span>' +
+          '<span><i style="background:#3b82f6"></i>8-30 天</span>' +
+          '<span><i style="background:#94a3b8"></i>31 天以上</span>' +
+          '</div>';
+        return head + tabs + overview +
+          '<div class="wbs-credit-summary-chart">' + parts.join('') + '</div>' +
+          legend + csFootHtml(summary);
+      }
+      var csView = 'days';
+      function render() {
+        ensureCreditSummaryV2Style();
+        var now = Date.now();
+        var summary = summarizeCreditDays(state.accounts, now);
+        popup.innerHTML = creditSummaryV2Html(summary, now, csView);
         popup.hidden = false; button.setAttribute('aria-expanded', 'true');
         var rect = button.getBoundingClientRect();
         popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + 'px';
         popup.style.top = (rect.bottom + 6) + 'px';
         popup.style.maxHeight = Math.max(80, window.innerHeight - rect.bottom - 14) + 'px';
         applyI18n(popup);
+      }
+      function show() {
+        clearTimeout(hideTimer);
+        render();
       }
       listen(button, 'mouseenter', show); listen(button, 'mouseleave', deferHide);
       listen(button, 'focus', show); listen(button, 'blur', deferHide);
@@ -9168,6 +9498,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         scrollIdleTimer = setBuildTimeout(clearSummaryScrolling, 700);
       }, true);
       listen(popup, 'pointerdown', function (event) { event.stopPropagation(); });
+      listen(popup, 'click', function (event) {
+        var tab = event.target && event.target.closest ? event.target.closest('[data-cs-view]') : null;
+        if (!tab) return;
+        var view = tab.getAttribute('data-cs-view');
+        if (view === csView) return;
+        csView = view;
+        hideCreditTooltip();
+        render();
+      });
       listen(window, 'resize', hide);
       listen(accountsPane, 'scroll', hide, true);
       listen(document, 'keydown', function (event) { if (event.key === 'Escape') hide(); });

@@ -87,3 +87,31 @@ test('credit summary popover keeps an opaque themed surface in WorkDaddy Code li
   assert.match(source, /\.wbs-credit-summary-row>span\{[^}]*color:var\(--wb-color-text-secondary,#666\)/);
   assert.match(source, /\.wbs-credit-summary-track\{[^}]*background:var\(--wb-bg-tertiary,#f0f1f3\)/);
 });
+
+
+test('credit summary popover groups distant buckets, normalizes bar width and offers a per-account view', () => {
+  const start = source.indexOf('    function setupCreditSummary()');
+  const end = source.indexOf('    var OFFICIAL_GROWTH_TARGET = ', start);
+  assert.ok(start > 0 && end > start);
+  const block = source.slice(start, end);
+  // 8 天以后聚合成三组（点开看逐日），≤7 天仍逐日
+  assert.match(block, /csGroupHtml\('8-30 天', g1, maxAmount, totalAmount\)/);
+  assert.match(block, /csGroupHtml\('31-90 天', g2, maxAmount, totalAmount\)/);
+  assert.match(block, /csGroupHtml\('90 天以上', g3, maxAmount, totalAmount\)/);
+  // 条长按最大值归一，而不是每行等宽
+  assert.match(block, /\(Number\(credits\) \|\| 0\) \/ \(maxAmount \|\| 1\) \* 100/);
+  // 顶部概览 + 按天/按账号切换
+  assert.match(block, /wbs-cs-overview/);
+  assert.match(block, /data-cs-view="days"/);
+  assert.match(block, /data-cs-view="accounts"/);
+  assert.match(block, /function csAccountViewHtml\(now\)/);
+});
+
+test('credit summary new copy ships with English translations', () => {
+  const start = source.indexOf('var WBS_I18N_EN = {');
+  const dict = source.slice(start, source.indexOf('\n  };', start));
+  for (const key of ['按天', '按账号', '到期积分合计', '3 天内到期', '最近到期', '1 天内', '2-3 天', '4-7 天', '8-30 天', '31-90 天', '90 天以上', '31 天以上', '最早到期', '余额未获取']) {
+    assert.ok(dict.includes("'" + key + "': '"), 'missing translation: ' + key);
+  }
+  assert.match(dict, /'占 \{n\}%': 'Share \{n\}%'/);
+});

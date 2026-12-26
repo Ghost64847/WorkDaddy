@@ -1276,7 +1276,7 @@ function launchWorkBuddy(wb) {
   const args = environmentMode ? [] : ['--remote-debugging-port=' + CDP_PORT];
   if (PROFILE.nativeDebugPort) args.push('--inspect=127.0.0.1:' + PROFILE.nativeDebugPort);
   args.push(...getClientLaunchArgs(DATA_DIR, PROFILE.id, process.platform));
-  const env = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env);
+  const env = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env, { binary: wb, cdpPort: CDP_PORT });
   if (environmentMode) env.WORKBUDDY_REMOTE_DEBUGGING_PORT = String(CDP_PORT);
   const child = spawn(wb, args, {
     // WorkBuddy 是 GUI 程序：windowsHide:true 会把 STARTUPINFO 的 wShowWindow 置为 SW_HIDE，

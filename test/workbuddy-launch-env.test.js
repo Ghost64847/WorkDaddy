@@ -69,6 +69,49 @@ for (const id of ['workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-int
   });
 }
 
+test('Windows WorkBuddy 5.14.1+ uses the launched version for CDP on startup and relaunch', async t => {
+  const dir = fixture(t);
+  const parent = Object.freeze({ Node_Env: 'production' });
+  for (const [id, exe] of [['workbuddy-cn', 'WorkBuddy-app.exe'], ['workbuddy-ai', 'WorkBuddyAI-app.exe']]) {
+    const profile = { ...PROFILES[id], dataRoot: path.join(dir, id), targetVersion: '5.14.0' };
+    const launches = [];
+    const ctx = launchContext(profile, dir, parent, (_, args, { env }) => launches.push(env));
+    for (const [version, enabled] of [
+      ['5.13.99', false], ['5.14.0', false], ['unknown', false], ['5.14.1-beta', false],
+      ['5.14.1', true], ['5.14.1.0', true], ['5.14.10', true], ['5.15.0', true], ['6.0.0', true],
+    ]) {
+      const binary = path.win32.join('C:\\Apps', id, 'versions', version, exe);
+      ctx.resolveWorkBuddyBinary = () => binary;
+      ctx.launchWorkBuddy(binary);
+      await ctx.relaunchWorkBuddy();
+      assert.equal(launches.length, 2);
+      for (const env of launches.splice(0)) {
+        assert.equal(env.NODE_ENV, enabled ? 'development' : undefined, version);
+        assert.equal(env.Node_Env, enabled ? undefined : 'production', version);
+      }
+    }
+  }
+  assert.deepEqual(parent, { Node_Env: 'production' });
+});
+
+test('unknown binaries, unrelated clients and invalid CDP ports preserve NODE_ENV', t => {
+  const dir = fixture(t);
+  const profile = { id: 'workbuddy-cn', dataRoot: dir, targetVersion: '5.15.0' };
+  const binary = 'C:\\Apps\\WorkBuddy\\versions\\5.14.1\\WorkBuddy-app.exe';
+  const env = { NODE_ENV: 'production' };
+  for (const port of [undefined, 0, -1, 0.5, 65536, NaN]) {
+    assert.equal(getWorkBuddyLaunchEnv(profile, dir, 'win32', env, { binary, cdpPort: port }).NODE_ENV, 'production');
+  }
+  for (const [target, platform, command] of [
+    [profile, 'win32', 'C:\\WorkBuddy.exe'], [profile, 'win32', binary.replace('WorkBuddy-app', 'Other')],
+    [profile, 'win32', binary.replace('5.14.1', '5.14.0')], [{ ...profile, id: 'workbuddy-ai' }, 'win32', binary],
+    [profile, 'linux', binary], [profile, 'darwin', binary], [{ id: 'codebuddy-cn' }, 'win32', binary],
+    [{ ...profile, customTarget: true }, 'win32', binary],
+  ]) {
+    assert.equal(getWorkBuddyLaunchEnv(target, dir, platform, env, { binary: command, cdpPort: 9222 }).NODE_ENV, 'production');
+  }
+});
+
 // Replay the official updater's two independent inputs: an environment override
 // wins over the remembered endpoint, but startup restores installers from TEMP
 // before checking the feed (main/update-service{,.win32}.js in WorkBuddy).

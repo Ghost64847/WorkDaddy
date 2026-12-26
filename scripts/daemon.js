@@ -709,9 +709,12 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 // 1.14.1：兼容 Windows WorkBuddy 5.14.1+ CDP 启动环境（仅子进程 NODE_ENV=development）；
 //         模型限流回填改为扫描本机全部账号转录并按错误内嵌的原始会话 ID 校验归属，
 //         实时上报（POST /api/model-rate-limit）不再跨账号跳过。
+// 1.14.2：修复切换账号后本地文件夹会话丢失（issue #34）——非池复制/自动同步保留
+//         本地空间归属并为目标账号复用/建立匹配的活跃本地空间（含 space_folders 绑定）；
+//         共享池归属确认窗口覆盖页面刷新，退避耗尽后保留低频重试且再次切号立即唤醒。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.14.1';
-const DAEMON_BUILD_ID = 'release-1.14.1-windows-cdp-model-limits';
+const DAEMON_VERSION = '1.14.2';
+const DAEMON_BUILD_ID = 'release-1.14.2-local-folder-session-fix';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -7419,7 +7422,7 @@ const SESSION_COPY_COLUMNS = [
   'id', 'cwd', 'user_id', 'title', 'custom_title', 'status', 'created_at', 'updated_at',
   'last_activity_at', 'is_playground', 'source_mode', 'is_background_automation', 'mode', 'model',
   'expert_id', 'expert_locale', 'expert_runtime_identity', 'expert_marketplace', 'permission_mode',
-  'use_sandbox_cli', 'project_id',
+  'use_sandbox_cli', 'project_id', 'space_id',
 ];
 const sessionCopyLocks = new Map();
 
@@ -7432,6 +7435,115 @@ function sqlPlaceholders(values) {
   return values.map(() => '?').join(',');
 }
 
+function normalizeSpaceFolderKey(value) {
+  const canonical = typeof canonicalWorkspace === 'function' ? canonicalWorkspace(value) : String(value || '').trim();
+  if (!canonical) return '';
+  return IS_WIN ? canonical.toLowerCase() : canonical;
+}
+
+// 仅保留 space_id 而不准备目标账号的空间行会更糟：官方「最近」列表用 NOT vh 排除
+// 绑定到全局活跃空间的会话，而空间列表又只列 user_id = 当前账号的空间，会导致会话
+// 彻底从侧栏消失（issue #34）。这里为目标账号复用同路径活跃本地空间或新建一个（含
+// space_folders 绑定），让副本 space_id 指向目标账号可见的空间；任何异常都回退 null
+// 保持原有未分组复制行为，绝不阻断会话复制。
+async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid) {
+  try {
+    if (typeof sqliteQuery !== 'function' || typeof SESSION_DB === 'undefined' || !SESSION_DB ||
+        typeof SESSION_DB.all !== 'function' || typeof SESSION_DB.transaction !== 'function' ||
+        typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') return null;
+    const sourceSpaceId = String(srcSpaceId || '').trim();
+    const requestedTargetUid = String(targetUid || '').trim();
+    if (!sourceSpaceId || sourceSpaceId === '-1' || sourceSpaceId.length > 200 || !requestedTargetUid) return null;
+    const targetRawUid = typeof assertSessionAccountIdentity === 'function'
+      ? assertSessionAccountIdentity(requestedTargetUid)
+      : requestedTargetUid;
+
+    const srcRows = await sqliteQuery(
+      "SELECT id, name, device_id, primary_folder_path, create_folder_path FROM spaces WHERE id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local') LIMIT 1;",
+      [sourceSpaceId]
+    );
+    if (!srcRows.length) return null;
+    const srcSpace = srcRows[0];
+
+    const ownedRows = await sqliteQuery(
+      "SELECT id FROM spaces WHERE id = ? AND user_id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local') LIMIT 1;",
+      [sourceSpaceId, targetRawUid]
+    );
+    let existingTargetId = ownedRows.length ? String(ownedRows[0].id || '') : '';
+    if (!existingTargetId) {
+      const sourcePathKey = normalizeSpaceFolderKey(srcSpace.primary_folder_path || srcSpace.create_folder_path);
+      const candidates = sourcePathKey ? await sqliteQuery(
+        "SELECT id, primary_folder_path, create_folder_path FROM spaces WHERE user_id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local');",
+        [targetRawUid]
+      ) : [];
+      for (const cand of candidates) {
+        if (!cand || !cand.id) continue;
+        const candKeys = [cand.primary_folder_path, cand.create_folder_path].map(normalizeSpaceFolderKey).filter(Boolean);
+        if (candKeys.includes(sourcePathKey)) {
+          existingTargetId = String(cand.id);
+          break;
+        }
+      }
+    }
+
+    const now = Date.now();
+    const targetSpaceId = existingTargetId || crypto.randomUUID();
+    const statements = [];
+    if (!existingTargetId) {
+      const spaceTableInfo = await SESSION_DB.all('PRAGMA table_info(spaces);');
+      const spaceColSet = new Set(spaceTableInfo.map((r) => String(r.name || '')).filter(Boolean));
+      const desired = {
+        id: targetSpaceId,
+        user_id: targetRawUid,
+        device_id: String(srcSpace.device_id || ''),
+        name: String(srcSpace.name || '').trim() || String(srcSpace.primary_folder_path || srcSpace.create_folder_path || '').split(/[\\/]/).filter(Boolean).pop() || 'Folder',
+        primary_folder_path: srcSpace.primary_folder_path || null,
+        create_folder_path: srcSpace.create_folder_path || null,
+        pinned: 0,
+        sort_order: null,
+        status: 'active',
+        transport: 'local',
+        conversation_origin: null,
+        deleted_at: -1,
+        created_at: now,
+        updated_at: now,
+        source_kind: 'user',
+        last_activity_at: now,
+      };
+      const cols = Object.keys(desired).filter((c) => spaceColSet.has(c));
+      statements.push({
+        sql: 'INSERT INTO spaces (' + cols.join(',') + ') VALUES (' + sqlPlaceholders(cols) + ');',
+        params: cols.map((c) => desired[c]),
+      });
+    }
+
+    const folderColSet = new Set(
+      (await SESSION_DB.all('PRAGMA table_info(space_folders);')).map((r) => String(r.name || '')).filter(Boolean)
+    );
+    if (folderColSet.has('space_id') && folderColSet.has('path')) {
+      let sourceFolderRows = [];
+      try { sourceFolderRows = await SESSION_DB.all('SELECT * FROM space_folders WHERE space_id = ?;', [sourceSpaceId]); } catch (_) {}
+      const folderPath = srcSpace.primary_folder_path || srcSpace.create_folder_path || '';
+      const rowsToBind = sourceFolderRows.length ? sourceFolderRows
+        : (folderPath ? [{ path: folderPath, sort_order: 0, type: 'local' }] : []);
+      for (const srcFolder of rowsToBind) {
+        const row = Object.assign({}, srcFolder, { space_id: targetSpaceId });
+        if (!row.path) continue;
+        const cols = Object.keys(row).filter((c) => folderColSet.has(c));
+        statements.push({
+          sql: 'INSERT OR IGNORE INTO space_folders (' + cols.join(',') + ') VALUES (' + sqlPlaceholders(cols) + ');',
+          params: cols.map((c) => row[c]),
+        });
+      }
+    }
+
+    if (statements.length) await SESSION_DB.transaction(statements);
+    return targetSpaceId;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function insertCopiedSession(src, targetUid, newId) {
   let rollbackNativeIndex = null;
   if (codeBuddyFiles) {
@@ -7440,6 +7552,12 @@ async function insertCopiedSession(src, targetUid, newId) {
   }
   const updatedAt = Date.now();
   const lastActivityAt = Number(src.last_activity_at || src.updated_at || updatedAt);
+  const copyCols = Array.from(SESSION_COPY_COLUMNS);
+  const managesSpaceId = copyCols[copyCols.length - 1] === 'space_id';
+  let targetSpaceId = null;
+  if (managesSpaceId && !codeBuddyFiles && src && src.space_id && typeof resolveTargetSpaceIdForCopy === 'function') {
+    targetSpaceId = await resolveTargetSpaceIdForCopy(src.space_id, targetUid);
+  }
   const vals = [
     newId,
     src.cwd || '',
@@ -7463,9 +7581,10 @@ async function insertCopiedSession(src, targetUid, newId) {
     src.use_sandbox_cli === null || src.use_sandbox_cli === undefined || src.use_sandbox_cli === '' ? null : Number(src.use_sandbox_cli),
     src.project_id || null,
   ];
+  if (managesSpaceId) vals.push(targetSpaceId);
   try {
   await sqliteRun(
-    'INSERT INTO sessions (' + SESSION_COPY_COLUMNS.join(',') + ') VALUES (' + sqlPlaceholders(vals) + ');',
+    'INSERT INTO sessions (' + copyCols.join(',') + ') VALUES (' + sqlPlaceholders(vals) + ');',
     vals
   );
   } catch(error) {
@@ -7476,7 +7595,7 @@ async function insertCopiedSession(src, targetUid, newId) {
   // source revision here would make every later switch look dirty.
   return Object.assign({}, src, {
     id: newId, user_id: targetUid, updated_at: updatedAt, last_activity_at: lastActivityAt,
-  });
+  }, managesSpaceId ? { space_id: targetSpaceId } : {});
 }
 
 async function createForkSession(src, selection) {

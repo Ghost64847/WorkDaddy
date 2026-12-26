@@ -9,10 +9,12 @@
 // 直接迁移。队列状态通过 onChange 落盘，daemon 重启后可以继续未完成的迁移。
 
 const DEFAULT_INTERVAL_MS = 250;
-const DEFAULT_TIMEOUT_MS = 5000;
+// 确认窗口需覆盖切号后页面 reload 与 wb.account 挂载，避免每次切号先撞短超时再退避。
+const DEFAULT_TIMEOUT_MS = 20000;
 const DEFAULT_RETRY_DELAYS_MS = [5000, 15000, 30000, 60000];
-// CDP 断开时单独使用一组更长的间隔，穷尽后停止，避免无限重试。
+// CDP 断开时使用更长的退避间隔；固定退避用尽后转入低频兜底，不永久丢弃待迁移归属。
 const DEFAULT_UNAVAILABLE_RETRY_DELAYS_MS = [15000, 30000, 60000, 120000, 300000];
+const EXHAUSTED_RETRY_INTERVAL_MS = 60000;
 
 function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -120,6 +122,23 @@ function createOwnershipMigration(options = {}) {
     return /会话(已)?不存在/.test(String(error.message || ''));
   }
 
+  function scheduleAttempt(entry, delayMs) {
+    if (entry.timer) { try { clearTimer(entry.timer); } catch (_) {} }
+    entry.timer = setTimer(() => {
+      entry.timer = null;
+      if (pending.get(entry.uid) !== entry) return;
+      serial(() => runAttempt(entry));
+    }, delayMs);
+    if (entry.timer && typeof entry.timer.unref === 'function') entry.timer.unref();
+  }
+
+  async function runAttempt(entry) {
+    if (entry.running) return null;
+    entry.running = true;
+    try { return await attempt(entry); }
+    finally { entry.running = false; }
+  }
+
   function retryLater(entry, reason, kind) {
     if (pending.get(entry.uid) !== entry) return null;
     const unavailable = kind === 'unavailable';
@@ -129,22 +148,17 @@ function createOwnershipMigration(options = {}) {
     if (unavailable) entry.unavailableAttempts += 1;
     else entry.attempts += 1;
     if (delay == null) {
-      lastFailure = {
-        uid: entry.uid,
-        startedAt: entry.startedAt,
-        lastError: reason || '账号长时间未确认',
-      };
-      finish(entry);
-      log('[shared-pool-switch] 账号未确认，停止补迁移 uid=' + shortUid(entry.uid)
-        + (reason ? ' ' + reason : ''));
+      // 慢加载、后台节流或临时未就绪不能让归属永久停在旧账号：绑定在原本地空间上的
+      // 会话会在新账号侧栏不可见。保留 pending（继续落盘）、低频兜底重试；再次切到
+      // 该账号时 enqueue 会立即唤醒确认，只有成功或确定性失败才出队。
+      const fallbackMs = Number(options.exhaustedRetryMs) > 0 ? Number(options.exhaustedRetryMs) : EXHAUSTED_RETRY_INTERVAL_MS;
+      scheduleAttempt(entry, fallbackMs);
+      log('[shared-pool-switch] 账号暂未确认，保留待迁移归属并低频重试 uid=' + shortUid(entry.uid)
+        + ' retryIn=' + fallbackMs + 'ms' + (reason ? ' ' + reason : ''));
+      notify();
       return null;
     }
-    entry.timer = setTimer(() => {
-      entry.timer = null;
-      if (pending.get(entry.uid) !== entry) return;
-      serial(() => attempt(entry));
-    }, delay);
-    if (entry.timer && typeof entry.timer.unref === 'function') entry.timer.unref();
+    scheduleAttempt(entry, delay);
     log('[shared-pool-switch] 归属迁移延后重试 uid=' + shortUid(entry.uid)
       + (unavailable ? ' kind=unavailable' : '') + ' retryIn=' + delay + 'ms'
       + (reason ? ' ' + reason : ''));
@@ -190,6 +204,12 @@ function createOwnershipMigration(options = {}) {
     if (!uid) return Promise.resolve(null);
     const existing = pending.get(uid);
     if (existing) {
+      // 再次切到该账号时，若正挂在退避定时器上且不在执行中，立即唤醒确认而不干等。
+      if (existing.timer && !existing.running) {
+        try { clearTimer(existing.timer); } catch (_) {}
+        existing.timer = null;
+        existing.done = serial(() => runAttempt(existing));
+      }
       notify();
       return existing.done;
     }
@@ -198,11 +218,12 @@ function createOwnershipMigration(options = {}) {
       startedAt: now(),
       attempts: 0,
       unavailableAttempts: 0,
+      running: false,
       timer: null,
       done: null,
     };
     pending.set(uid, entry);
-    entry.done = serial(() => attempt(entry));
+    entry.done = serial(() => runAttempt(entry));
     notify();
     return entry.done;
   }

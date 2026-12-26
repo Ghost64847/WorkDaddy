@@ -49,6 +49,6 @@ test('workbuddy switch backs up live auth state before switching', () => {
 });
 
 test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.14\.1';/);
-  assert.match(daemon, /release-1\.14\.1-windows-cdp-model-limits/);
+  assert.match(daemon, /const DAEMON_VERSION = '1\.14\.2';/);
+  assert.match(daemon, /release-1\.14\.2-local-folder-session-fix/);
 });

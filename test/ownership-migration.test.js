@@ -239,3 +239,79 @@ test('ownership migration serializes attempts, keeps other pending uids and supp
   assert.equal(cancelled.pendingCount(), 0);
   assert.equal(timers.count(), 0);
 });
+
+test('pollRendererAccount default timeout spans a normal renderer reload window', async () => {
+  let clock = 0;
+  const outcome = await pollRendererAccount({
+    expectedUid: 'two',
+    read: async () => (clock < 8000 ? '' : 'two'),
+    isConnected: () => true,
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+  });
+  assert.equal(outcome, 'confirmed', 'default timeout must not expire before a normal page reload finishes (old 5s default failed at 5s)');
+});
+
+test('unconfirmed ownership stays pending after fixed backoff and keeps low-frequency retries', async () => {
+  const timers = createTimers();
+  const migrated = [];
+  let confirmations = 0;
+  const queue = createOwnershipMigration({
+    confirm: async () => (++confirmations <= 3 ? 'timeout' : 'confirmed'),
+    migrate: async (uid) => { migrated.push(uid); return { sessions: 3 }; },
+    retryDelaysMs: [100, 200],
+    exhaustedRetryMs: 30000,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    log() {},
+  });
+  queue.enqueue('two');
+  await flush();
+  assert.equal(confirmations, 1);
+  assert.deepEqual(timers.delays(), [100]);
+
+  timers.runNext();
+  await flush();
+  assert.equal(confirmations, 2);
+  assert.deepEqual(timers.delays(), [200]);
+
+  timers.runNext();
+  await flush();
+  assert.equal(confirmations, 3);
+  assert.equal(queue.pendingCount(), 1, 'exhausting fixed backoff must not drop an unconfirmed ownership migration');
+  assert.deepEqual(timers.delays(), [30000], 'falls back to steady low-frequency retry interval');
+
+  timers.runNext();
+  await flush();
+  assert.equal(confirmations, 4);
+  assert.deepEqual(migrated, ['two']);
+  assert.equal(queue.pendingCount(), 0);
+  assert.equal(queue.status(), null);
+});
+
+test('re-enqueue wakes a pending migration that is waiting on a backoff timer', async () => {
+  const timers = createTimers();
+  const migrated = [];
+  let confirmations = 0;
+  const queue = createOwnershipMigration({
+    confirm: async () => (++confirmations === 1 ? 'timeout' : 'confirmed'),
+    migrate: async (uid) => { migrated.push(uid); return { sessions: 1 }; },
+    retryDelaysMs: [60000],
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    log() {},
+  });
+  const firstDone = queue.enqueue('two');
+  await flush();
+  assert.equal(confirmations, 1);
+  assert.equal(timers.delays().length, 1);
+  assert.deepEqual(migrated, []);
+
+  const wakeDone = queue.enqueue('two');
+  await flush();
+  assert.equal(confirmations, 2, 'second enqueue must not sit idle behind a long backoff timer');
+  assert.deepEqual(migrated, ['two']);
+  assert.equal(timers.count(), 0, 'stale backoff timer cleared');
+  assert.equal(queue.pendingCount(), 0);
+  await Promise.all([firstDone, wakeDone]);
+});

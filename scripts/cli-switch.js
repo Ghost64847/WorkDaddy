@@ -65,8 +65,18 @@ function credentialText(value) {
 
 function sameSessionCredential(a, b) {
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
-  return credentialText(a.refreshToken || a.refresh_token) === credentialText(b.refreshToken || b.refresh_token)
-    && credentialText(a.accessToken || a.access_token) === credentialText(b.accessToken || b.access_token);
+  // 只接受明文字段；解密失败时字段还是信封对象，String(obj) 会得到常量
+  // "[object Object]"，把两份不相关的密文凭据误判成同一条。
+  const tokenText = (value) => (typeof value === 'string' ? value : '');
+  const ra = tokenText(a.refreshToken) || tokenText(a.refresh_token);
+  const rb = tokenText(b.refreshToken) || tokenText(b.refresh_token);
+  // 任一方持有 refresh token 时只比 refresh：同链不同 access 是同一条凭据的新旧副本。
+  if (ra || rb) return ra === rb;
+  const aa = tokenText(a.accessToken) || tokenText(a.access_token);
+  const ab = tokenText(b.accessToken) || tokenText(b.access_token);
+  // 两份都取不到明文字段（解密失败/空凭据）时不能判成同一条链。
+  if (!aa || !ab) return false;
+  return aa === ab;
 }
 
 function sessionCredentialNewer(nextAuth, baseAuth) {
@@ -89,8 +99,8 @@ function sessionDomainMatchesCodeBuddyCn(session) {
     const domainValue = auth.domain != null ? auth.domain : (session ? session.domain : '');
     const raw = typeof domainValue === 'string' ? domainValue.toLowerCase() : '';
     if (!raw) return true;
-    const host = raw.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0];
-    return CODEBUDDY_CN_HOSTS.has(host);
+    const host = raw.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].replace(/\.+$/, '');
+    return host === 'www.codebuddy.cn' || host === 'codebuddy.cn' || host.endsWith('.codebuddy.cn');
   } catch (_) {
     return true;
   }
@@ -110,6 +120,47 @@ function freshenSessionRefreshTimestamp(session, nowMs) {
   return true;
 }
 
+const FLAT_CREDENTIAL_KEYS = ['token', 'accessToken', 'refreshToken', 'expiresAt', 'domain'];
+
+/** 移除顶层扁平凭据副本（加密信封模板用；本工具拒绝加密模板，保留以对齐参考实现）。 */
+function stripFlatCredentialFields(output) {
+  if (!output || typeof output !== 'object') return output;
+  for (const key of FLAT_CREDENTIAL_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(output, key)) delete output[key];
+  }
+  if (Object.prototype.hasOwnProperty.call(output, 'converted')) delete output.converted;
+  return output;
+}
+
+/** 把顶层扁平凭据副本对齐到 auth（明文扁平格式的 CLI 登录文件）。
+ * 官方 CLI 读登录文件时扁平副本与 auth 都会生效：只更新 auth 会留下刷新前的
+ * 旧 refresh token，CLI 拿它换发会与宿主抢跑触发复用检测整链吊销。
+ * wrapped 格式（accessToken = uid+'+'+token）按模板既有形态对齐。 */
+function syncFlatCredentialFields(output, template, auth, account) {
+  if (!output || !template || !auth || typeof auth !== 'object') return output;
+  if (wdCompatContainsEncryptedFields(template)) return stripFlatCredentialFields(output);
+  const hasFlat = FLAT_CREDENTIAL_KEYS.some((key) => Object.prototype.hasOwnProperty.call(template, key))
+    || template.converted !== undefined;
+  if (!hasFlat) return output;
+  const access = typeof auth.accessToken === 'string' ? auth.accessToken
+    : (typeof auth.access_token === 'string' ? auth.access_token : '');
+  const refresh = typeof auth.refreshToken === 'string' ? auth.refreshToken
+    : (typeof auth.refresh_token === 'string' ? auth.refresh_token : '');
+  const uid = account ? accountIdentity(account) : '';
+  if (access) {
+    output.token = access;
+    const prevToken = typeof template.token === 'string' ? template.token : '';
+    const prevAccess = typeof template.accessToken === 'string' ? template.accessToken : '';
+    const prevUid = template.account ? accountIdentity(template.account) : '';
+    const wrapped = !!(prevUid && prevToken && prevAccess === prevUid + '+' + prevToken);
+    output.accessToken = wrapped && uid ? uid + '+' + access : access;
+  }
+  if (refresh) output.refreshToken = refresh;
+  if (auth.expiresAt != null) output.expiresAt = auth.expiresAt;
+  if (auth.domain) output.domain = auth.domain;
+  return output;
+}
+
 /** 以 CLI 原文件为骨架生成输出；加密信封模板拒绝（返回 null）。 */
 function buildCliAuthOutput(templateRaw, session) {
   const auth = session && session.auth && typeof session.auth === 'object' ? session.auth : {};
@@ -118,6 +169,7 @@ function buildCliAuthOutput(templateRaw, session) {
   const output = Object.assign({}, template, { account, auth });
   if (Array.isArray(template.accounts)) output.accounts = [account];
   if (Array.isArray(template.allAccounts)) output.allAccounts = [account];
+  syncFlatCredentialFields(output, template, auth, account);
   return output;
 }
 
@@ -175,10 +227,12 @@ function switchCliAccount(options = {}) {
   }
   const currentSession = templateRaw && templateRaw.account && templateRaw.auth && typeof templateRaw.auth === 'object'
     ? templateRaw : null;
-  if (currentSession && !options.force) {
-    if (codeBuddyCliSessionEquals(currentSession, session)) {
-      return { ok: true, switched: false, skipped: true, reason: 'already-synced', uid, file: authFile };
-    }
+  if (currentSession && !options.force && codeBuddyCliSessionEquals(currentSession, session)) {
+    return { ok: true, switched: false, skipped: true, reason: 'already-synced', uid, file: authFile };
+  }
+  if (currentSession) {
+    // 同账号且 CLI 手里是更新的另一份凭据：即使 force 也不回退——CLI 的旧 refresh
+    // token 已轮换、覆盖后会与宿主/官方服务抢跑吊销整链（与参考实现一致）。
     if (accountIdentity(currentSession.account) === accountIdentity(session.account)
         && sessionCredentialNewer(currentSession.auth, session.auth)
         && !sameSessionCredential(currentSession.auth, session.auth)) {
@@ -231,6 +285,7 @@ module.exports = {
   sessionDomainMatchesCodeBuddyCn,
   freshenSessionRefreshTimestamp,
   buildCliAuthOutput,
+  syncFlatCredentialFields,
   readAccountBackupSession,
   switchCliAccount,
   listCliSwitchableAccounts,

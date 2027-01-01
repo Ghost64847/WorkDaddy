@@ -88,7 +88,8 @@ test('payload merge preserves extension-private fields and upserts accounts', ()
   assert.equal(payload.auth.accessToken, 'at-1');
   assert.equal(payload.auth.refreshToken, 'rt-1');
   assert.equal(payload.auth.refreshExpiresAt, '1700000000000');
-  assert.equal(payload.auth.lastRefreshTime, String(Date.now()));
+  assert.equal(typeof payload.auth.lastRefreshTime, 'number');
+  assert.ok(Math.abs(Number(payload.auth.lastRefreshTime) - Date.now()) < 60000);
   assert.equal(payload.account.uid, 'u1');
   assert.equal(payload.account.lastLogin, true);
   assert.equal(payload.accounts.length, 2);
@@ -97,7 +98,7 @@ test('payload merge preserves extension-private fields and upserts accounts', ()
   // 无既有 secret 时退化为单账号完整载荷。
   const fresh = JSON.parse(buildExtSessionJson(acc, null));
   assert.deepEqual(fresh.accounts.map(a => a.uid), ['u1']);
-  assert.equal(fresh.auth.refreshExpiresAt, '0');
+  assert.equal(fresh.auth.refreshExpiresAt, 0);
 });
 
 test('acc mapping decrypts envelopes and normalizes the domestic domain', () => {

@@ -12,6 +12,7 @@ const {
   sessionDomainMatchesCodeBuddyCn,
   freshenSessionRefreshTimestamp,
   buildCliAuthOutput,
+  syncFlatCredentialFields,
   switchCliAccount,
   listCliSwitchableAccounts,
 } = require('../scripts/cli-switch.js');
@@ -78,6 +79,25 @@ test('cli output keeps template fields and mirrors account lists', () => {
   assert.equal(output.auth.accessToken, 'at-u1');
   assert.deepEqual(output.accounts, [output.account]);
   assert.deepEqual(buildCliAuthOutput(null, session).account.uid, 'u1');
+});
+
+test('flat credential copy is aligned to auth, including the wrapped accessToken form', () => {
+  const session = SESSION('u1', 'https://www.codebuddy.cn');
+  // 明文扁平模板：顶层旧 token 必须被对齐，否则 CLI 会拿旧 refresh token 换发触发复用检测。
+  const flatTemplate = { token: 'old-at', accessToken: 'old-at', refreshToken: 'old-rt', expiresAt: 1, domain: 'www.codebuddy.cn', account: { uid: 'old' } };
+  const flat = buildCliAuthOutput(flatTemplate, session);
+  assert.equal(flat.token, 'at-u1');
+  assert.equal(flat.refreshToken, 'rt-u1');
+  assert.equal(flat.accessToken, 'at-u1');
+  assert.equal(flat.expiresAt, session.auth.expiresAt);
+  // wrapped 形态（accessToken = uid+'+'+token）按模板形态继续包装。
+  const wrappedTemplate = { token: 'old-at', accessToken: 'old+old-at', refreshToken: 'old-rt', account: { uid: 'old' } };
+  const wrapped = buildCliAuthOutput(wrappedTemplate, session);
+  assert.equal(wrapped.accessToken, 'u1+at-u1');
+  // 无扁平字段的模板不新增扁平副本。
+  const plain = buildCliAuthOutput({ id: 'x' }, session);
+  assert.equal(plain.token, undefined);
+  assert.equal(plain.refreshToken, undefined);
 });
 
 test('switch refuses invalid uid, missing backup, identity mismatch, foreign domain and encrypted templates', t => {

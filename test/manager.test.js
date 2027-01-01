@@ -171,7 +171,10 @@ test('manager server serves the page, protects mutations and reads the marker fr
     req.on('error', reject);
     req.end();
   });
-  const page = await request('GET', '/');
+  const denied = await request('GET', '/');
+  assert.equal(denied.status, 401);
+  assert.doesNotMatch(denied.body, new RegExp(token));
+  const page = await request('GET', '/?t=' + encodeURIComponent(token));
   assert.equal(page.status, 200);
   assert.match(page.body, /WorkDaddy 独立版/);
   assert.match(page.body, new RegExp(token));
@@ -380,7 +383,9 @@ test('migrate route chains export into import and rejects same-engine or cross-k
     req.end(payload);
   });
   const auth = { 'x-manager-token': token };
-  const overview = await request('GET', '/api/sessions/overview');
+  const sessionsDenied = await request('GET', '/api/sessions/overview');
+  assert.equal(sessionsDenied.status, 403);
+  const overview = await request('GET', '/api/sessions/overview', null, auth);
   assert.equal(overview.status, 200);
   assert.equal(overview.body.profiles[0].sessions[0].id, 's1');
   assert.equal(overview.body.profiles[0].sessions[0].title, 'demo');
@@ -475,13 +480,16 @@ test('storage overview uses engine usage, caches it and routes cleanup to suppor
     req.end(payload);
   });
   const auth = { 'x-manager-token': token };
-  const first = await request('GET', '/api/storage/overview');
+  const storageDenied = await request('GET', '/api/storage/overview');
+  assert.equal(storageDenied.status, 403);
+  const first = await request('GET', '/api/storage/overview', null, auth);
   assert.equal(first.status, 200);
   // 能力开关随平台注入：本服务器显式声明 win32，与 runner 平台无关。
   assert.equal(first.body.profiles[0].cleanupSupported, true);
   assert.equal(first.body.profiles[1].cleanupSupported, false);
   assert.equal(first.body.totals.bytes, 4096);
-  const second = await request('GET', '/api/storage/overview');
+  const second = await request('GET', '/api/storage/overview', null, auth);
+  // fake 引擎自带 storageUsage，绕过 supervisor 缓存：两次请求各统计一遍。
   assert.equal(usageCalls, 4);
   const cleanup = await request('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}', auth);
   assert.equal(cleanup.status, 200);
@@ -511,8 +519,25 @@ test('storage overview uses engine usage, caches it and routes cleanup to suppor
     req.on('error', reject);
     req.end(payload);
   });
-  const linuxOverview = await linuxRequest('GET', '/api/storage/overview');
+  const linuxOverview = await linuxRequest('GET', '/api/storage/overview', null, auth);
   assert.equal(linuxOverview.body.profiles[0].cleanupSupported, false);
   const linuxCleanup = await linuxRequest('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}', auth);
   assert.equal(linuxCleanup.status, 400);
+});
+
+test('supervisor storage usage caches per engine id with an injected filesystem', t => {
+  const dir = fixture(t);
+  let reads = 0;
+  const countingFs = {
+    readdirSync: (p, opts) => { reads += 1; return []; },
+    existsSync: () => false,
+    statSync: () => ({ size: 0 }),
+    mkdirSync: () => {},
+  };
+  const { createEngineSupervisor } = require('../scripts/manager.js');
+  const supervisor = createEngineSupervisor({ id: 'workbuddy-cn', name: 'WorkBuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' }, { fs: countingFs, spawn: () => { throw new Error('not used'); } });
+  const first = supervisor.storageUsage();
+  const second = supervisor.storageUsage();
+  assert.equal(reads, 1);
+  assert.deepEqual(first, second);
 });

@@ -50,6 +50,8 @@ const MAX_MIGRATE_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const SESSIONS_PER_ENGINE_LIMIT = 50;
 const CLI_SWITCH_ENGINE_IDS = ['codebuddy-cn'];
 const ROTATION_STATE_FILE = 'manager-rotation.json';
+// 存储用量缓存（模块级，键 = profile id + dataDir，5 分钟过期）。
+const storageCache = new Map();
 
 /* ================= 引擎注入三态（每客户端独立） ================= */
 
@@ -435,6 +437,7 @@ function createEngineSupervisor(config, options = {}) {
       const child = spawnFn(process.execPath, ['--experimental-sqlite', path.join(__dirname, 'daemon.js')], {
         cwd: __dirname,
         stdio: 'ignore',
+        windowsHide: true,
         env: Object.assign({}, process.env, {
           WBSWITCH_PROFILE: config.id,
           WBSWITCH_PORT: String(config.uiPort),
@@ -549,10 +552,10 @@ function createEngineSupervisor(config, options = {}) {
     },
     /** 数据目录用量统计（带 5 分钟缓存；不跟随符号链接）。 */
     storageUsage() {
-      const cacheKey = config.id;
+      const cacheKey = config.id + '|' + config.dataDir;
       const cached = storageCache.get(cacheKey);
       if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.value;
-      const value = computeDirectoryUsage(config.dataDir);
+      const value = computeDirectoryUsage(config.dataDir, { fs: options.fs });
       storageCache.set(cacheKey, { at: Date.now(), value });
       return value;
     },
@@ -662,13 +665,24 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-function readBody(req) {
-  return new Promise((resolve) => {
+function readBody(req, options = {}) {
+  const limit = options.limit || 1024 * 1024;
+  return new Promise((resolve, reject) => {
     let data = '';
-    req.on('data', (c) => { data += c; });
+    let bytes = 0;
+    req.on('data', (c) => {
+      bytes += c.length;
+      if (bytes > limit) {
+        reject(new Error('请求体过大'));
+        req.destroy();
+        return;
+      }
+      data += c;
+    });
     req.on('end', () => {
       try { resolve(data ? JSON.parse(data) : {}); } catch (_) { resolve({}); }
     });
+    req.on('error', () => resolve({}));
   });
 }
 
@@ -962,7 +976,6 @@ async function createManagerServer(options = {}) {
   const engines = (options.engines || engineConfigs())
     .map((item) => item && typeof item.start === 'function' ? item : createEngineSupervisor(item, options));
   const engineModes = () => readEngineModes(sharedDir);
-  const storageCache = new Map();
   // CLI 登录文件路径仅可由宿主（测试/打包）显式注入；生产环境从平台认证目录解析。
   const cliAuthFileOverride = typeof options.cliAuthFile === 'string' ? options.cliAuthFile : null;
   const resolveCliAuth = () => cliAuthFileOverride || resolveCliAuthFile({ extensionAuth: platformInfo.extensionAuth });
@@ -1006,6 +1019,12 @@ async function createManagerServer(options = {}) {
     const p = url.pathname;
     try {
       if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+        // 页面内嵌管理 token：只有携带正确令牌的链接才返回完整页面，
+        // 防止本机其它进程/页面通过 GET / 直接读取 token（DNS rebinding / drive-by）。
+        if (url.searchParams.get('t') !== token) {
+          res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+          return res.end('<!doctype html><meta charset="utf-8"><title>WorkDaddy 独立版</title><p>缺少访问令牌。请通过总控快捷方式（或 manager --open）打开。</p>');
+        }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         return res.end(managerPage(token));
       }
@@ -1046,7 +1065,7 @@ async function createManagerServer(options = {}) {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         const engine = engines.find((item) => item.id === p.split('/')[3]);
         if (!engine) return json(res, 404, { ok: false, error: '未知引擎' });
-        return readBody(req).then(async (body) => {
+        return await readBody(req).then(async (body) => {
           const mode = normalizeEngineMode(body && body.mode);
           if (!mode) return json(res, 400, { ok: false, error: 'mode 必须是 enhanced / normal / unmanaged' });
           const next = writeEngineModes(sharedDir, { ...engineModes(), [engine.id]: mode });
@@ -1072,6 +1091,7 @@ async function createManagerServer(options = {}) {
         return json(res, status, { ok: result.body && result.body.ok === true, cdp: decision.cdp, ...result.body });
       }
       if (req.method === 'GET' && p === '/api/sessions/overview') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         const range = url.searchParams.get('range') || '30d';
         const results = await Promise.all(engines.map(async (engine) => {
           const data = await engine.fetchSessions(range);
@@ -1082,7 +1102,7 @@ async function createManagerServer(options = {}) {
       }
       if (req.method === 'POST' && p === '/api/sessions/migrate') {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
-        return readBody(req).then(async (body) => {
+        return await readBody(req).then(async (body) => {
           const ids = Array.isArray(body && body.ids) ? body.ids.filter((id) => typeof id === 'string' && id.trim()) : [];
           const sourceEngine = engines.find((item) => body && item.id === body.sourceId);
           const targetEngine = engines.find((item) => body && item.id === body.targetId);
@@ -1123,7 +1143,7 @@ async function createManagerServer(options = {}) {
         if (!engine || !CLI_SWITCH_ENGINE_IDS.includes(engine.id)) {
           return json(res, 400, { ok: false, error: 'VS Code 扩展切换当前仅支持 CodeBuddy CN（国内版）账号' });
         }
-        return readBody(req).then((body) => {
+        return await readBody(req).then((body) => {
           const result = vscodeSwitch.switchVscodeAccount({
             accountsDir: path.join(engine.config.dataDir, 'accounts'),
             uid: body && body.uid,
@@ -1153,7 +1173,7 @@ async function createManagerServer(options = {}) {
         if (!engine || !CLI_SWITCH_ENGINE_IDS.includes(engine.id)) {
           return json(res, 400, { ok: false, error: '官方 CLI 切换仅支持 CodeBuddy CN（国内版）' });
         }
-        return readBody(req).then((body) => {
+        return await readBody(req).then((body) => {
           const result = switchCliAccount({
             accountsDir: path.join(engine.config.dataDir, 'accounts'),
             authFile: cliAuthFileOverride || undefined,
@@ -1181,14 +1201,14 @@ async function createManagerServer(options = {}) {
       }
       if (req.method === 'POST' && p === '/api/cli/rotation/run') {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
-        return readBody(req).then(async (body) => {
+        return await readBody(req).then(async (body) => {
           const result = await runRotation({ force: body && body.force === true, dryRun: body && body.dryRun === true });
           return json(res, result.ok ? 200 : 400, result);
         });
       }
       if (req.method === 'POST' && p === '/api/cli/rotation/config') {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
-        return readBody(req).then((body) => {
+        return await readBody(req).then((body) => {
           const state = readRotationState(sharedDir);
           const config = normalizeRotationConfig({ ...state.config, ...(body && typeof body === 'object' ? body : {}) });
           const next = writeRotationState(sharedDir, { config });
@@ -1202,6 +1222,7 @@ async function createManagerServer(options = {}) {
         return json(res, 200, { ok: true });
       }
       if (req.method === 'GET' && p === '/api/storage/overview') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         const platform = options.platform || process.platform;
         const cleanupSupportedIds = platform === 'win32' ? ['workbuddy-cn', 'workbuddy-ai'] : [];
         const results = engines.map((engine) => {
@@ -1222,25 +1243,33 @@ async function createManagerServer(options = {}) {
         if (!['workbuddy-cn', 'workbuddy-ai'].includes(engine.id) || platform !== 'win32') {
           return json(res, 400, { ok: false, error: '仅 Windows 的 WorkBuddy / WorkBuddy AI 支持临时文件清理' });
         }
-        storageCache.delete(engine.id);
+        for (const cacheKey of [...storageCache.keys()]) {
+          if (cacheKey.split('|')[0] === engine.id) storageCache.delete(cacheKey);
+        }
         const result = await engine.cleanupTemp();
         return json(res, result.status === 200 ? 200 : (result.status === 0 ? 502 : result.status), { ok: result.body && result.body.ok === true, ...result.body });
       }
       if (req.method === 'GET' && p === '/api/overview') {
         const record = readInstallMode(sharedDir);
         const modes = engineModes();
+        // 与 daemon /api/status 同一脱敏纪律：未认证请求不含 dataDir/appPath。
+        const authenticated = authorizeManagerMutation(req, token) || !req.headers.origin;
+        const enginesPayload = await Promise.all(engines.map(async (engine) => {
+          const status = await engine.status();
+          const next = { ...status, mode: engineModeFor(modes, engine.id) };
+          if (!authenticated) { delete next.dataDir; delete next.appPath; }
+          return next;
+        }));
         return json(res, 200, {
           ok: true,
           managerVersion: MANAGER_VERSION,
           mode: record && record.mode || null,
           modeVersion: record && record.version || null,
-          engines: await Promise.all(engines.map(async (engine) => ({
-            ...await engine.status(),
-            mode: engineModeFor(modes, engine.id),
-          }))),
+          engines: enginesPayload,
         });
       }
       if (req.method === 'GET' && p === '/api/credits/summary') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         const results = await Promise.all(engines.map((engine) => fetchEngineAccounts(engine)));
         return json(res, 200, { ok: true, ...summarizeCredits(results) });
       }
@@ -1267,7 +1296,7 @@ if (require.main === module) {
     log('安装形态标记已写入 unified');
   }
   const supervisorState = { adopt };
-  createManagerServer(supervisorState).then(({ server, engines, runRotation }) => {
+  createManagerServer(supervisorState).then(({ server, engines, token, runRotation }) => {
     server.on('error', (error) => {
       if (error && error.code === 'EADDRINUSE') {
         console.error(`[manager] 端口 ${defaultManagerPort()} 已被占用（总控可能已在运行）`);
@@ -1301,15 +1330,20 @@ if (require.main === module) {
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
-    if (process.argv.includes('--open')) openManagerWindow(defaultManagerPort());
+    // 崩溃兜底：尽力回收被托管的引擎，避免孤儿 daemon 占用端口与 CDP。
+    process.on('uncaughtException', (error) => {
+      log('[manager] 未捕获异常: ' + (error && error.stack || error));
+      shutdown();
+    });
+    if (process.argv.includes('--open')) openManagerWindow(defaultManagerPort(), token);
   }).catch((error) => {
     console.error('[manager] 启动失败: ' + (error && error.message || error));
     process.exit(1);
   });
 }
 
-function openManagerWindow(port) {
-  const url = `http://${HOST}:${port}/`;
+function openManagerWindow(port, token) {
+  const url = `http://${HOST}:${port}/?t=${encodeURIComponent(token || '')}`;
   const candidates = process.platform === 'win32'
     ? [process.env['ProgramFiles(x86)'] + '\\Microsoft\\Edge\\Application\\msedge.exe',
        process.env['ProgramFiles'] + '\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -1331,6 +1365,7 @@ module.exports = {
   ENGINE_MODES,
   defaultManagerPort,
   engineConfigs,
+  createEngineSupervisor,
   resolveManagerStartup,
   summarizeCredits,
   computeExpiringSoon,

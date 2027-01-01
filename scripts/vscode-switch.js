@@ -87,6 +87,9 @@ function decodeBufferData(value) {
   if (!value || typeof value !== 'object' || value.type !== 'Buffer' || !Array.isArray(value.data)) {
     throw new Error('secret 值不是 Buffer 结构');
   }
+  for (const byte of value.data) {
+    if (!Number.isInteger(byte) || byte < 0 || byte > 255) throw new Error('secret Buffer 含非法字节');
+  }
   return Buffer.from(value.data);
 }
 
@@ -189,14 +192,15 @@ function getMacOsSafeStoragePassword(service, options = {}) {
 }
 
 function getLinuxV11Key(target, options = {}) {
+  const apps = (target && Array.isArray(target.linuxSecretToolAppNames)) ? target.linuxSecretToolAppNames : [];
   const runner = options.linuxKeyringPassword;
   if (typeof runner === 'function') {
-    const password = runner(target.linuxSecretToolAppNames);
+    const password = runner(apps);
     if (password) return pbkdf2Sha1Key(password, 1);
     return null;
   }
   const { execFileSync } = require('child_process');
-  for (const app of target.linuxSecretToolAppNames) {
+  for (const app of apps) {
     try {
       const password = String(execFileSync('secret-tool', ['lookup', 'application', app], { encoding: 'utf8', timeout: 10000 }) || '').trim();
       if (password) return pbkdf2Sha1Key(password, 1);
@@ -218,7 +222,7 @@ function decryptSecretPayload(encrypted, dataDir, options = {}) {
     return decryptCbcPrefixed(encrypted, V10_PREFIX, key);
   }
   if (prefix === 'v11') {
-    const key = getLinuxV11Key(options, options) || null;
+    const key = getLinuxV11Key({ linuxSecretToolAppNames: options.linuxSecretToolAppNames || ['Code', 'code'] }, options);
     if (key) {
       try { return decryptCbcPrefixed(encrypted, V11_PREFIX, key); } catch (_) { /* 回退空密钥 */ }
     }
@@ -242,9 +246,9 @@ function encryptSecretPayload(plaintext, existingPrefix, dataDir, options = {}) 
     return encryptCbcPrefixed(V10_PREFIX, key, plaintext);
   }
   if (existingPrefix === 'v11') {
-    const key = getLinuxV11Key(options, options);
-    if (key) return encryptCbcPrefixed(V11_PREFIX, key, plaintext);
-    return encryptCbcPrefixed(V11_PREFIX, LINUX_EMPTY_KEY, plaintext);
+    const key = getLinuxV11Key({ linuxSecretToolAppNames: options.linuxSecretToolAppNames || ['Code', 'code'] }, options);
+    if (!key) throw new Error('无法从系统密钥环读取 VS Code 的 v11 密钥；请确认 gnome-keyring/KWallet 已解锁并先用 VS Code 手动登录一次');
+    return encryptCbcPrefixed(V11_PREFIX, key, plaintext);
   }
   return encryptCbcPrefixed(V10_PREFIX, LINUX_V10_KEY, plaintext);
 }
@@ -325,50 +329,66 @@ function codebuddyDomainFor(domain) {
   return trimmed;
 }
 
+function epochMs(value) {
+  if (value == null) return 0;
+  const number = Number(value);
+  if (Number.isFinite(number)) return number;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function buildExtSessionJson(acc, existing) {
   const uid = String((acc && acc.uid) || '');
   const domain = codebuddyDomainFor(acc && acc.domain);
   const refreshToken = String((acc && acc.refresh_token) || '');
   const accessToken = String((acc && acc.access_token) || '');
   const tokenType = String((acc && acc.token_type) || 'Bearer');
-  const expiresAt = Number(acc && acc.expiresAt) || 0;
-  const refreshExpiresAt = acc && acc.refreshExpiresAt != null ? Number(acc.refreshExpiresAt) : null;
+  const expiresAt = epochMs(acc && acc.expiresAt);
+  const refreshExpiresAt = acc && Object.prototype.hasOwnProperty.call(acc, 'refreshExpiresAt') ? acc.refreshExpiresAt : undefined;
   let root = {};
   try {
     const parsed = JSON.parse(existing || '');
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) root = parsed;
   } catch (_) {}
-  const accountObj = Object.assign({}, (acc && acc.profile_raw) || {}, {
-    uid,
-    nickname: String((acc && acc.nickname) || ''),
-    type: 'personal',
-    accountType: '',
-    idp: '',
-    oneidAccountId: '',
-    areaInfoComplete: false,
-    isCurrentOneIdEnterprise: false,
-    isCurrentOneIdPersonal: false,
-    isFirstLogin: false,
-    isCreator: false,
-    isAdmin: false,
-    uin: '',
-    phoneNumber: String((acc && acc.phoneNumber) || ''),
-    lastLogin: true,
-    pluginEnabled: true,
-    enterpriseId: String((acc && acc.enterpriseId) || ''),
-    enterpriseName: String((acc && acc.enterpriseName) || ''),
-  });
+  // 账号对象以备份的完整 account 为底（保留 avatar/邮箱等官方字段），标准默认值只补缺不覆盖。
+  const accountObj = Object.assign({}, (acc && acc.profile_raw) || (acc && acc.account) || {});
+  accountObj.uid = uid;
+  accountObj.nickname = String((acc && acc.nickname) || '');
+  const setdefault = (key, value) => {
+    if (!Object.prototype.hasOwnProperty.call(accountObj, key)) accountObj[key] = value;
+  };
+  setdefault('type', 'personal');
+  setdefault('accountType', '');
+  setdefault('idp', '');
+  setdefault('oneidAccountId', '');
+  setdefault('areaInfoComplete', false);
+  setdefault('isCurrentOneIdEnterprise', false);
+  setdefault('isCurrentOneIdPersonal', false);
+  setdefault('isFirstLogin', false);
+  setdefault('isCreator', false);
+  setdefault('isAdmin', false);
+  setdefault('uin', '');
+  setdefault('phoneNumber', '');
+  setdefault('pluginEnabled', true);
+  setdefault('enterpriseId', String((acc && acc.enterpriseId) || ''));
+  setdefault('enterpriseName', String((acc && acc.enterpriseName) || ''));
+  accountObj.lastLogin = true;
   const auth = Object.assign({}, root.auth && typeof root.auth === 'object' ? root.auth : {});
   auth.accessToken = accessToken;
   auth.refreshToken = refreshToken;
   auth.tokenType = tokenType;
   auth.domain = domain;
-  auth.expiresAt = String(expiresAt);
-  auth.expiresIn = String(expiresAt);
-  auth.refreshExpiresIn = '0';
-  if (refreshExpiresAt != null) auth.refreshExpiresAt = String(refreshExpiresAt);
-  else if (!Object.prototype.hasOwnProperty.call(auth, 'refreshExpiresAt')) auth.refreshExpiresAt = '0';
-  auth.lastRefreshTime = String(Date.now());
+  // 类型与参考实现（json!(i64)）一致：时间为数字而非字符串。
+  auth.expiresAt = expiresAt;
+  auth.expiresIn = expiresAt;
+  auth.refreshExpiresIn = 0;
+  if (typeof refreshExpiresAt === 'number' && Number.isFinite(refreshExpiresAt)) {
+    auth.refreshExpiresAt = refreshExpiresAt;
+  } else if (refreshExpiresAt === undefined && !Object.prototype.hasOwnProperty.call(auth, 'refreshExpiresAt')) {
+    auth.refreshExpiresAt = 0;
+  }
+  // refreshExpiresAt === null：账号库解析失败，保留既有值（与参考实现一致）。
+  auth.lastRefreshTime = Date.now();
   root.id = PAYLOAD_ID;
   root.token = accessToken;
   root.refreshToken = refreshToken;
@@ -392,6 +412,15 @@ function buildExtSessionJson(acc, existing) {
   return JSON.stringify(root);
 }
 
+/** 时间戳：数字或 ISO 字符串 → epoch ms；键存在但解析失败 → null（保留既有值）；键缺失 → undefined。 */
+function accEpoch(value) {
+  if (value == null) return null;
+  const number = Number(value);
+  if (Number.isFinite(number)) return number;
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 /** 引擎账号备份会话 → buildExtSessionJson 所需的 acc 结构（含信封解密）。 */
 function accFromBackupSession(session) {
   const account = session && session.account && typeof session.account === 'object' ? session.account : {};
@@ -405,12 +434,12 @@ function accFromBackupSession(session) {
     refresh_token: String(auth.refreshToken || auth.refresh_token || ''),
     access_token: String(auth.accessToken || auth.access_token || ''),
     token_type: String(auth.tokenType || 'Bearer'),
-    expiresAt: Number(auth.expiresAt || 0),
-    refreshExpiresAt: auth.refreshExpiresAt != null ? Number(auth.refreshExpiresAt) : null,
+    expiresAt: accEpoch(auth.expiresAt) || 0,
+    refreshExpiresAt: Object.prototype.hasOwnProperty.call(auth, 'refreshExpiresAt') ? accEpoch(auth.refreshExpiresAt) : undefined,
   };
 }
 
-/** VS Code 是否在运行（写入前必须退出；只检测不杀进程）。 */
+/** macOS 主进程可执行名是 Electron（.app/Contents/MacOS/Electron），按应用路径匹配。 */
 function isVscodeRunning(options = {}) {
   const runner = options.vscodeRunningProbe;
   if (typeof runner === 'function') return runner() === true;
@@ -421,8 +450,11 @@ function isVscodeRunning(options = {}) {
       const result = execFileSync('tasklist', ['/FI', 'IMAGENAME eq Code.exe', '/NH'], { encoding: 'utf8', timeout: 10000, windowsHide: true });
       return /Code\.exe/i.test(String(result || ''));
     }
-    const image = platform === 'darwin' ? 'Code' : 'code';
-    execFileSync('pgrep', ['-x', image], { encoding: 'utf8', timeout: 10000 });
+    if (platform === 'darwin') {
+      const result = execFileSync('pgrep', ['-f', 'Visual Studio Code\\.app/Contents/MacOS'], { encoding: 'utf8', timeout: 10000 });
+      return String(result || '').trim().length > 0;
+    }
+    execFileSync('pgrep', ['-x', 'code'], { encoding: 'utf8', timeout: 10000 });
     return true;
   } catch (_) {
     return false;

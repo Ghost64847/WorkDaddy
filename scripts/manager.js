@@ -159,6 +159,72 @@ function buildSessionUploadBody(meta, archive) {
   return body;
 }
 
+/* ================= 存储占用统计 ================= */
+
+/**
+ * 有界目录用量统计：不跟随符号链接、条目与深度受限（防御符号链接与超深目录）。
+ * 返回 { bytes, files, breakdown: [{ name, bytes, files }] }（breakdown 按大小降序）。
+ */
+function computeDirectoryUsage(dir, options = {}) {
+  const fileSystem = options.fs || fs;
+  const maxDepth = Number.isFinite(options.maxDepth) ? options.maxDepth : 8;
+  const maxEntries = Number.isFinite(options.maxEntries) ? options.maxEntries : 200000;
+  const root = String(dir || '');
+  let visited = 0;
+  let truncated = false;
+  const walk = (current, depth, bucket) => {
+    let entries;
+    try { entries = fileSystem.readdirSync(current, { withFileTypes: true }); } catch (_) { return; }
+    for (const entry of entries) {
+      if (visited >= maxEntries) { truncated = true; return; }
+      visited += 1;
+      if (entry.isSymbolicLink()) continue;
+      const child = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        if (depth >= maxDepth) { truncated = true; continue; }
+        const next = { bytes: 0, files: 0 };
+        bucket.children.push({ name: entry.name, ...next, children: [] });
+        walk(child, depth + 1, bucket.children[bucket.children.length - 1]);
+        bucket.bytes += bucket.children[bucket.children.length - 1].bytes;
+        bucket.files += bucket.children[bucket.children.length - 1].files;
+      } else if (entry.isFile()) {
+        let stat;
+        try { stat = fileSystem.statSync(child); } catch (_) { continue; }
+        bucket.bytes += stat.size;
+        bucket.files += 1;
+      }
+    }
+  };
+  const rootBucket = { bytes: 0, files: 0, children: [] };
+  walk(root, 0, rootBucket);
+  const breakdown = rootBucket.children
+    .map(({ name, bytes, files }) => ({ name, bytes, files }))
+    .sort((a, b) => b.bytes - a.bytes);
+  return { bytes: rootBucket.bytes, files: rootBucket.files, breakdown, truncated };
+}
+
+function summarizeStorage(engineResults) {
+  const profiles = [];
+  let totalBytes = 0;
+  let totalFiles = 0;
+  for (const result of Array.isArray(engineResults) ? engineResults : []) {
+    if (!result || typeof result !== 'object') continue;
+    totalBytes += result.bytes || 0;
+    totalFiles += result.files || 0;
+    profiles.push({
+      profileId: result.profileId,
+      profileName: result.profileName || ENGINE_PROFILE_NAMES[result.profileId] || result.profileId,
+      error: result.error || null,
+      bytes: result.bytes || 0,
+      files: result.files || 0,
+      truncated: result.truncated === true,
+      cleanupSupported: result.cleanupSupported === true,
+      breakdown: Array.isArray(result.breakdown) ? result.breakdown.slice(0, 8) : [],
+    });
+  }
+  return { profiles, totals: { bytes: totalBytes, files: totalFiles } };
+}
+
 /* ================= 纯函数（供单测） ================= */
 
 function defaultManagerPort() {
@@ -452,6 +518,19 @@ function createEngineSupervisor(config, options = {}) {
         req.end(archiveBody);
       });
     },
+    /** 数据目录用量统计（带 5 分钟缓存；不跟随符号链接）。 */
+    storageUsage() {
+      const cacheKey = config.id;
+      const cached = storageCache.get(cacheKey);
+      if (cached && Date.now() - cached.at < 5 * 60 * 1000) return cached.value;
+      const value = computeDirectoryUsage(config.dataDir);
+      storageCache.set(cacheKey, { at: Date.now(), value });
+      return value;
+    },
+    /** 引擎侧临时文件清理（仅 Windows WorkBuddy 系支持，返回引擎原响应）。 */
+    cleanupTemp() {
+      return postEngineJson(config.uiPort, '/api/client-temp', { pending: true }, { timeoutMs: 15000 });
+    },
   };
 }
 
@@ -599,6 +678,11 @@ button:disabled { opacity:.5; cursor:default; }
   <div class="tot" id="totals">—</div>
   <table id="credits"><thead><tr><th>端</th><th>账号</th><th>积分</th><th>临期（7 天内）</th><th>今日消耗</th></tr></thead>
   <tbody id="creditRows"><tr><td colspan="5" class="muted">—</td></tr></tbody></table></div>
+<div class="card"><b>存储占用</b> <span class="muted">（各引擎数据目录，5 分钟缓存）</span>
+  <button id="storageRefresh">重新统计</button>
+  <div class="tot" id="storageTotals">—</div>
+  <table id="storage"><thead><tr><th>端</th><th>占用</th><th>主要目录</th><th>操作</th></tr></thead>
+  <tbody id="storageRows"><tr><td colspan="4" class="muted">—</td></tr></tbody></table></div>
 <div class="card"><b>会话迁移</b> <span class="muted">（同产品族内导出 → 导入，归档经密码加密）</span>
   <button id="migrateRefresh">刷新列表</button>
   <table id="sessions"><thead><tr><th>端</th><th>会话（点击加入迁移）</th><th>大小</th></tr></thead>
@@ -657,6 +741,32 @@ async function loadOverview() {
     };
   });
 }
+const fmtBytes = (n) => n >= 1073741824 ? (n / 1073741824).toFixed(2) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? (n / 1024).toFixed(1) + ' KB' : n + ' B';
+async function loadStorage() {
+  $('storageRefresh').disabled = true;
+  try {
+    const data = await api('/api/storage/overview');
+    $('storageTotals').textContent = '合计 ' + fmtBytes(data.totals.bytes) + '（' + data.totals.files.toLocaleString() + ' 个文件）';
+    const rows = data.profiles.map((p) => {
+      const main = p.error ? '<span class="err">' + p.error + '</span>'
+        : p.breakdown.slice(0, 3).map((b) => b.name + ' ' + fmtBytes(b.bytes)).join('、') || '—';
+      const cleanup = p.cleanupSupported ? '<button data-cleanup="' + p.profileId + '">清理临时文件</button>' : '—';
+      return '<tr><td>' + p.profileName + '</td><td>' + fmtBytes(p.bytes) + (p.truncated ? ' <span class="warn">(截断)</span>' : '') + '</td><td class="nowrap">' + main + '</td><td>' + cleanup + '</td></tr>';
+    }).join('');
+    $('storageRows').innerHTML = rows || '<tr><td colspan="4" class="muted">—</td></tr>';
+    document.querySelectorAll('[data-cleanup]').forEach((b) => {
+      b.onclick = () => {
+        b.disabled = true;
+        api('/api/engines/' + b.dataset.cleanup + '/cleanup-temp', { method: 'POST', body: '{}' })
+          .then(() => { storageCacheBust(); loadStorage(); })
+          .catch(alert);
+      };
+    });
+  } catch (e) { $('storageTotals').textContent = '统计失败：' + e.message; }
+  $('storageRefresh').disabled = false;
+}
+function storageCacheBust() { api('/api/storage/refresh', { method: 'POST', body: '{}' }).catch(() => {}); }
+$('storageRefresh').onclick = () => { storageCacheBust(); loadStorage(); };
 let sessionData = { profiles: [] };
 async function loadSessions() {
   const box = $('sessionRows');
@@ -722,6 +832,7 @@ $('refreshCredits').onclick = loadCredits;
 loadOverview().catch((e) => { $('engineRows').innerHTML = '<tr><td colspan="8" class="err">' + e.message + '</td></tr>'; });
 loadCredits().catch(() => {});
 loadSessions().catch(() => {});
+loadStorage().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
 }
@@ -732,6 +843,7 @@ async function createManagerServer(options = {}) {
   const engines = (options.engines || engineConfigs())
     .map((item) => item && typeof item.start === 'function' ? item : createEngineSupervisor(item, options));
   const engineModes = () => readEngineModes(sharedDir);
+  const storageCache = new Map();
   const token = options.token || managerToken();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${HOST}:${defaultManagerPort()}`);
@@ -835,6 +947,34 @@ async function createManagerServer(options = {}) {
           log(`会话迁移 ${body.sourceId} → ${body.targetId}: 导入 ${imported.body.count || 0} 个`);
           return json(res, 200, { ok: true, sourceCount: exported.count, ...imported.body });
         });
+      }
+      if (req.method === 'POST' && p === '/api/storage/refresh') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        storageCache.clear();
+        return json(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && p === '/api/storage/overview') {
+        const cleanupSupportedIds = process.platform === 'win32' ? ['workbuddy-cn', 'workbuddy-ai'] : [];
+        const results = engines.map((engine) => {
+          try {
+            const usage = engine.storageUsage();
+            return { profileId: engine.id, profileName: engine.config.name, cleanupSupported: cleanupSupportedIds.includes(engine.id), ...usage };
+          } catch (error) {
+            return { profileId: engine.id, profileName: engine.config.name, error: error && error.message || '统计失败', bytes: 0, files: 0, breakdown: [] };
+          }
+        });
+        return json(res, 200, { ok: true, ...summarizeStorage(results) });
+      }
+      if (req.method === 'POST' && /^\/api\/engines\/[\w-]+\/cleanup-temp$/.test(p)) {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === p.split('/')[3]);
+        if (!engine) return json(res, 404, { ok: false, error: '未知引擎' });
+        if (!['workbuddy-cn', 'workbuddy-ai'].includes(engine.id) || process.platform !== 'win32') {
+          return json(res, 400, { ok: false, error: '仅 Windows 的 WorkBuddy / WorkBuddy AI 支持临时文件清理' });
+        }
+        storageCache.delete(engine.id);
+        const result = await engine.cleanupTemp();
+        return json(res, result.status === 200 ? 200 : (result.status === 0 ? 502 : result.status), { ok: result.body && result.body.ok === true, ...result.body });
       }
       if (req.method === 'GET' && p === '/api/overview') {
         const record = readInstallMode(sharedDir);
@@ -941,4 +1081,6 @@ module.exports = {
   resolveSessionMigration,
   summarizeSessions,
   buildSessionUploadBody,
+  computeDirectoryUsage,
+  summarizeStorage,
 };

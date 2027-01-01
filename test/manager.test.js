@@ -25,6 +25,8 @@ const {
   resolveSessionMigration,
   summarizeSessions,
   buildSessionUploadBody,
+  computeDirectoryUsage,
+  summarizeStorage,
 } = require('../scripts/manager.js');
 const { readInstallMode } = require('../scripts/install-mode.js');
 const { PROFILE_UI_PORTS } = require('../scripts/ui-port.js');
@@ -397,4 +399,94 @@ test('migrate route chains export into import and rejects same-engine or cross-k
   const metaLen = importedBody.readUInt32BE(0);
   assert.deepEqual(JSON.parse(importedBody.subarray(4, 4 + metaLen).toString('utf8')), { file: 'workdaddy-migrate.wds', password: 'secret1', targetUid: 'u9' });
   assert.equal(importedBody.subarray(4 + metaLen).toString(), 'ARCHIVE-s1');
+});
+
+test('directory usage walks bounded, skips symlinks and ranks top-level children', t => {
+  const dir = fixture(t);
+  fs.writeFileSync(path.join(dir, 'daemon.log'), 'x'.repeat(300));
+  fs.mkdirSync(path.join(dir, 'accounts'));
+  fs.writeFileSync(path.join(dir, 'accounts', 'u1.info'), 'y'.repeat(700));
+  fs.mkdirSync(path.join(dir, 'client-tmp', 'nested'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'client-tmp', 'nested', 'blob'), 'z'.repeat(100));
+  let symlinkCreated = false;
+  try { fs.symlinkSync(path.join(dir, 'daemon.log'), path.join(dir, 'linked.log')); symlinkCreated = true; } catch (_) { /* Windows 无特权会话无法创建符号链接 */ }
+  const usage = computeDirectoryUsage(dir);
+  assert.equal(usage.bytes, 1100);
+  assert.equal(usage.files, 3);
+  assert.equal(usage.breakdown[0].name, 'accounts');
+  assert.equal(usage.breakdown[0].bytes, 700);
+  assert.equal(usage.breakdown.find(b => b.name === 'client-tmp').bytes, 100);
+  if (symlinkCreated) assert.equal(usage.breakdown.find(b => b.name === 'linked.log'), undefined);
+  assert.equal(usage.truncated, false);
+  const tight = computeDirectoryUsage(dir, { maxEntries: 2 });
+  assert.equal(tight.truncated, true);
+});
+
+test('storage summary aggregates totals and keeps cleanup capability flags', () => {
+  const summary = summarizeStorage([
+    { profileId: 'workbuddy-cn', profileName: 'WorkBuddy', bytes: 100, files: 3, cleanupSupported: true, truncated: false, breakdown: [{ name: 'accounts', bytes: 80, files: 2 }, { name: 'logs', bytes: 20, files: 1 }] },
+    { profileId: 'codebuddy-cn', profileName: 'CodeBuddy CN', error: '统计失败', bytes: 0, files: 0, breakdown: [] },
+  ]);
+  assert.equal(summary.totals.bytes, 100);
+  assert.equal(summary.totals.files, 3);
+  assert.equal(summary.profiles[0].cleanupSupported, true);
+  assert.equal(summary.profiles[0].breakdown.length, 2);
+  assert.equal(summary.profiles[1].error, '统计失败');
+});
+
+test('storage overview uses engine usage, caches it and routes cleanup to supported engines only', async t => {
+  const dir = fixture(t);
+  const token = 'test-token';
+  let usageCalls = 0;
+  let cleanupCalls = 0;
+  const makeEngine = (config) => ({
+    id: config.id,
+    config,
+    isRunning: () => true,
+    start: () => ({ ok: true }),
+    stop: async () => ({ ok: true }),
+    storageUsage: () => { usageCalls += 1; return { bytes: 2048, files: 4, breakdown: [{ name: 'accounts', bytes: 2048, files: 4 }], truncated: false }; },
+    cleanupTemp: async () => { cleanupCalls += 1; return { status: 200, body: { ok: true } }; },
+    launchClient: async () => ({ status: 202, body: { ok: true } }),
+    fetchSessions: async () => ({ ok: true, count: 0, sessions: [] }),
+    exportSessionsArchive: async () => ({ status: 200, count: 0, archive: Buffer.alloc(0) }),
+    importSessionsArchive: async () => ({ status: 200, body: { ok: true } }),
+    status: async () => ({ id: config.id, name: config.name, uiPort: config.uiPort, installed: config.installed, supervised: true, apiOk: true, version: null, clientRunning: false, cdpConnected: false, needsDebugRelaunch: false, developmentAuth: false }),
+  });
+  const { server } = await createManagerServer({
+    sharedDir: dir, token,
+    engines: [
+      makeEngine({ id: 'workbuddy-cn', name: 'WorkBuddy', kind: 'workbuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' }),
+      makeEngine({ id: 'codebuddy-cn', name: 'CodeBuddy CN', kind: 'codebuddy', uiPort: 47834, dataDir: dir, installed: true, appPath: 'y' }),
+    ],
+    spawn: () => { throw new Error('not used'); },
+    fetchStatus: async () => null,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const request = (method, p, payload, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers: { ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}), ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : {} }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+  const auth = { 'x-manager-token': token };
+  const first = await request('GET', '/api/storage/overview');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.profiles[0].cleanupSupported, true);
+  assert.equal(first.body.profiles[1].cleanupSupported, false);
+  assert.equal(first.body.totals.bytes, 4096);
+  const second = await request('GET', '/api/storage/overview');
+  assert.equal(usageCalls, 4);
+  const cleanup = await request('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}', auth);
+  assert.equal(cleanup.status, 200);
+  assert.equal(cleanupCalls, 1);
+  const unsupported = await request('POST', '/api/engines/codebuddy-cn/cleanup-temp', '{}', auth);
+  assert.equal(unsupported.status, 400);
+  const noToken = await request('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}');
+  assert.equal(noToken.status, 403);
 });

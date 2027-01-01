@@ -278,4 +278,47 @@ function parseCreditResourceSummary(payload) {
   };
 }
 
-module.exports = { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS };
+const EXPIRED_STATUS = 2;
+// 过期关闭后 Cycle*Remain 与 Cycle*Used 会被周期侧清零/结清，作废前真正未用完的余额保留在套餐级 CapacityRemain* 中。
+const EXPIRED_REMAINING_FIELDS = ['CapacityRemainPrecise', 'CapacityRemain', 'CycleCapacityRemainPrecise', 'CycleCapacityRemain'];
+
+/**
+ * 提取「已过期作废且未用完」的积分段（不含已用完关闭的 Status=3 记录）。
+ * 时间取已过期的候选时间点中最晚者（兼容月度包 DeductionEndTime 为长期窗口、CycleEndTime 才是本周期失效点），
+ * 只保留 [now - days*86400000, now] 窗口内的段，并按到期时刻升序排列（最久远在左、刚过期在右）。
+ */
+function extractExpiredCreditSegments(accounts, options) {
+  const opts = options || {};
+  let days = Number(opts.days);
+  if (!Number.isFinite(days) || days <= 0) days = 30;
+  let now = Number(opts.now);
+  if (!Number.isFinite(now)) now = Date.now();
+  const cutoff = now - days * 86400000;
+  const tolerance = 60000;
+  const segments = [];
+  for (const item of Array.isArray(accounts) ? accounts : []) {
+    if (!item || typeof item !== 'object' || Number(item.Status) !== EXPIRED_STATUS) continue;
+    const remaining = firstNumber(item, EXPIRED_REMAINING_FIELDS);
+    if (remaining === null || remaining <= 0) continue;
+    const candidates = [];
+    for (const field of EXPIRY_FIELDS) {
+      const parsed = parseTimestamp(item[field]);
+      if (parsed !== null) candidates.push(parsed);
+    }
+    if (!candidates.length) continue;
+    const pastCandidates = candidates.filter((value) => value <= now + tolerance);
+    const expiresAt = pastCandidates.length ? Math.max(...pastCandidates) : Math.min(...candidates);
+    if (expiresAt < cutoff || expiresAt > now + tolerance) continue;
+    const total = firstNumber(item, TOTAL_FIELDS);
+    segments.push({
+      remaining: Number(remaining.toFixed(2)),
+      total: Number((total === null ? remaining : Math.max(total, remaining)).toFixed(2)),
+      expiresAt,
+      source: firstText(item, LABEL_FIELDS) || '积分',
+      packageCode: item && item.PackageCode ? String(item.PackageCode) : '',
+    });
+  }
+  return mergeCreditSegments(segments);
+}
+
+module.exports = { extractCreditSegments, extractExpiredCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS };

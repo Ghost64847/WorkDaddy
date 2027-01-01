@@ -4,16 +4,23 @@ const path = require('node:path');
 const { replaceFileWithRetry } = require('./atomic-file-write');
 
 // Public balance projection only; never persist an API response or auth data.
+function segmentProjection(segments) {
+  const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+  return (Array.isArray(segments) ? segments : []).filter(segment => segment && number(segment.remaining) !== null).map(segment => ({
+    remaining: number(segment.remaining), total: number(segment.total), expiresAt: number(segment.expiresAt),
+    source: typeof segment.source === 'string' ? segment.source : '',
+    packageCode: typeof segment.packageCode === 'string' ? segment.packageCode : '',
+  }));
+}
 function projection(result) {
   const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
   return {
     credits: number(result.credits),
     creditUnlimited: result.unlimited === true,
-    creditSegments: (Array.isArray(result.segments) ? result.segments : []).filter(segment => segment && number(segment.remaining) !== null).map(segment => ({
-      remaining: number(segment.remaining), total: number(segment.total), expiresAt: number(segment.expiresAt),
-      source: typeof segment.source === 'string' ? segment.source : '',
-      packageCode: typeof segment.packageCode === 'string' ? segment.packageCode : '',
-    })),
+    creditSegments: segmentProjection(result.segments),
+    expiredCredits: number(result.expiredCredits) || 0,
+    expiredSegments: segmentProjection(result.expiredSegments),
+    expiredDays: number(result.expiredDays) || 0,
   };
 }
 function nearestExpiry(account) {
@@ -29,7 +36,7 @@ function createAccountCreditCache(dataDir) {
   try {
     for (const [uid, value] of Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')))) {
       if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid) || !value || typeof value !== 'object') continue;
-      entries.set(uid, projection({ credits: value.credits, unlimited: value.creditUnlimited, segments: value.creditSegments }));
+      entries.set(uid, projection({ credits: value.credits, unlimited: value.creditUnlimited, segments: value.creditSegments, expiredCredits: value.expiredCredits, expiredSegments: value.expiredSegments, expiredDays: value.expiredDays }));
     }
   } catch (_) { /* A missing or corrupt optional cache is safe to discard. */ }
   function get(uid) { return entries.has(uid) ? structuredClone(entries.get(uid)) : {}; }

@@ -44,8 +44,8 @@ test('wallpaper upload validates real image magic bytes', () => {
 
 test('daemon version and build id reflect the nebula glass fix', () => {
   expectAll(daemon, [
-    /const DAEMON_VERSION = '1\.17\.4';/,
-    /const DAEMON_BUILD_ID = 'release-1\.17\.4-[a-z0-9-]+';/,
+    /const DAEMON_VERSION = '1\.18\.0';/,
+    /const DAEMON_BUILD_ID = 'release-1\.18\.0-[a-z0-9-]+';/,
     /async function applyThemeWithNotReadyRetry\(\)/,
     /if \(!notReady \|\| attempt === 3\) throw e;/,
   ], 'daemon version');

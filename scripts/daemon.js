@@ -181,8 +181,8 @@ const {
   isAccountMultiDevice,
 } = require('./lib.js');
 const { createThirdPartyImport } = require('./third-party-models.js');
-const { extractCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
-const { buildCreditResourceBody } = require('./credit-resource-queries.js');
+const { extractCreditSegments, extractExpiredCreditSegments, sortCreditSegments, mergeCreditSegments, parseEnterpriseUsage, parseCreditResourceSummary, resolveAccountCreditRemaining, ENTERPRISE_EDITIONS } = require('./credit-segments.js');
+const { buildCreditResourceBody, buildExpiredCreditResourceBody, normalizeExpiredRetentionDays } = require('./credit-resource-queries.js');
 const { fetchUsageSinceAnchor, startOfLocalDay } = require('./credit-request-usage.js');
 const { createCreditHistorySync, historyRange } = require('./credit-history-sync.js');
 const { createCreditUsageStore } = require('./credit-usage-store.js');
@@ -767,9 +767,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         「客户端自动更新」简化为单个「禁用更新」开关且每个发行版只展示自己的客户端；
 //         时间选择统一为官方 TimePicker 风格的自定义 UI（小时/分钟双列 + 此刻/确定）；
 //         免费模型额度徽标改为按可用模型数汇总（不再因单个模型耗尽显示 0%），未使用模型显示「今日未使用」。
+// 1.18.0：账号卡片支持展示近 30/90 天已过期作废积分分布（不含已用完额度，不影响可用余额），
+//         保留窗口可在「账号设置」中选择 30 天、90 天或不显示。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.4';
-const DAEMON_BUILD_ID = 'release-1.17.4-scroll-blur-update-switch-timepicker';
+const DAEMON_VERSION = '1.18.0';
+const DAEMON_BUILD_ID = 'release-1.18.0-expired-credit-segments';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -14570,14 +14572,72 @@ async function robustFetchResource(accessToken, body, label) {
   throw lastErr || new Error(label + ' 查询返回空结果');
 }
 
+const EXPIRED_CREDIT_PAGE_SIZE = 200;
+const EXPIRED_CREDIT_MAX_PAGES = 5;
+
+async function fetchExpiredCreditPage(accessToken, body) {
+  const apiHost = PROFILE.apiHost || 'https://www.workbuddy.cn';
+  const r = await fetch(`${apiHost}/v2/billing/meter/get-user-resource`, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json, text/plain, */*',
+      'content-type': 'application/json',
+      'x-client-platform': 'web',
+      origin: apiHost,
+      referer: `${apiHost}/profile/plans-usage`,
+      authorization: `Bearer ${accessToken}`,
+      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(12000),
+  });
+  const text = await r.text();
+  if (r.status === 401) {
+    const err = new Error('登录身份过期');
+    err.expired = true;
+    err.code = 'AUTH_EXPIRED';
+    throw err;
+  }
+  if (!r.ok) throw new Error(`expired credits HTTP ${r.status}: ${text.slice(0, 120)}`);
+  let o;
+  try { o = JSON.parse(text); } catch (e) { throw new Error(`expired credits parse failed: ${e.message}`); }
+  if (o.code !== 0 && o.code !== undefined) throw new Error(o.msg || `expired credits code=${o.code}`);
+  const data = (o.data && o.data.Response && o.data.Response.Data) ||
+    (o.data && o.data.data && o.data.data.Response && o.data.data.Response.Data) ||
+    null;
+  const accounts = (data && Array.isArray(data.Accounts) && data.Accounts) ||
+    (o.data && Array.isArray(o.data.accounts) && o.data.accounts) ||
+    [];
+  return { accounts, totalCount: Number(data && data.TotalCount) };
+}
+
+async function fetchExpiredCredits(accessToken, retentionDays, now = Date.now()) {
+  const days = normalizeExpiredRetentionDays(retentionDays);
+  if (days === 0) return [];
+  const collected = [];
+  for (let page = 1; page <= EXPIRED_CREDIT_MAX_PAGES; page++) {
+    const body = buildExpiredCreditResourceBody(days, new Date(now));
+    body.PageNumber = page;
+    body.PageSize = EXPIRED_CREDIT_PAGE_SIZE;
+    const result = await fetchExpiredCreditPage(accessToken, body);
+    collected.push(...result.accounts);
+    const totalCount = Number.isFinite(result.totalCount) ? result.totalCount : null;
+    if (result.accounts.length < EXPIRED_CREDIT_PAGE_SIZE) break;
+    if (totalCount !== null && collected.length >= totalCount) break;
+  }
+  return extractExpiredCreditSegments(collected, { now, days });
+}
+
 /**
  * 查询指定账号的剩余积分。账号类型分流与官方 AuthProductCoordinator.getAccountUsage 一致：
  *   enterpriseId 非空（或 type 属企业版）→ 企业接口 get-enterprise-user-usage；
  *   否则 → 个人接口 get-user-resource。
+ * options.expiredDays 仅在面板显式请求时 >0（默认 0 避免轮询/自动化路径多发历史请求）。
  * @param {string} accessToken
  * @param {object} [account] .info 备份中的 account 字段（enterpriseId / type / uid / domain）
+ * @param {object} [options]
  */
-async function fetchCredits(accessToken, account) {
+async function fetchCredits(accessToken, account, options) {
   const info = account && typeof account === 'object' ? account : {};
   const enterpriseId = typeof info.enterpriseId === 'string' ? info.enterpriseId.trim() : '';
   const isEnterpriseEdition = typeof info.type === 'string' && ENTERPRISE_EDITIONS.includes(info.type);
@@ -14591,6 +14651,7 @@ async function fetchCredits(accessToken, account) {
         meterCredits: null, packageCredits: 0,
         meterError: '缺少企业 ID', packageError: null,
         segments: [], unlimited: false, cycleResetTime: null,
+        expiredCredits: 0, expiredSegments: [], expiredDays: 0,
       };
     }
     const r = await robustFetchEnterpriseResource(accessToken, resolvedId, typeof info.domain === 'string' ? info.domain : undefined);
@@ -14605,11 +14666,23 @@ async function fetchCredits(accessToken, account) {
       segments: Array.isArray(r.segments) ? r.segments : [],
       unlimited: !!r.unlimited,
       cycleResetTime: r.cycleResetTime || null,
+      expiredCredits: 0, expiredSegments: [], expiredDays: 0,
     };
   }
 
-  // 个人账号：v2 全量资源 Account 汇总（原逻辑）
-  const result = await robustFetchResource(accessToken, buildCreditResourceBody(), 'all-resources');
+  // 个人账号：v2 全量资源 Account 汇总（原逻辑）；已过期积分作为独立旁路并发查询，失败不影响可用余额。
+  const expiredDays = normalizeExpiredRetentionDays(options && options.expiredDays, 0);
+  const [result, expiredSegments] = await Promise.all([
+    robustFetchResource(accessToken, buildCreditResourceBody(), 'all-resources'),
+    expiredDays > 0
+      ? fetchExpiredCredits(accessToken, expiredDays).catch((error) => {
+        if (error && error.expired) throw error;
+        log('[credits] 已过期积分查询失败: ' + String(error && error.message || error).slice(0, 120));
+        return [];
+      })
+      : Promise.resolve([]),
+  ]);
+  const expiredCredits = Number(expiredSegments.reduce((sum, segment) => sum + (Number(segment.remaining) || 0), 0).toFixed(2));
   const credits = result.credits;
   const totalDosage = Number(result.totalDosage) || 0;
   let segments = sortCreditSegments(result.segments || []);
@@ -14632,6 +14705,9 @@ async function fetchCredits(accessToken, account) {
     segments,
     unlimited: false,
     cycleResetTime: null,
+    expiredCredits,
+    expiredSegments,
+    expiredDays,
   };
 }
 
@@ -15892,7 +15968,8 @@ function handleApi(req, res) {
             log('[credits-usage] 账号用量同步失败: ' + error.message);
             return { synced: false };
           });
-        const [r, usage] = await Promise.all([fetchCredits(tk, j.account), usagePromise]);
+        const expiredDays = normalizeExpiredRetentionDays(body.expiredDays);
+        const [r, usage] = await Promise.all([fetchCredits(tk, j.account, { expiredDays }), usagePromise]);
         const payload = {
           ok: true,
           uid,
@@ -15906,6 +15983,9 @@ function handleApi(req, res) {
           segments: r.segments,
           unlimited: !!r.unlimited,
           cycleResetTime: r.cycleResetTime || null,
+          expiredCredits: r.expiredCredits || 0,
+          expiredSegments: Array.isArray(r.expiredSegments) ? r.expiredSegments : [],
+          expiredDays: typeof r.expiredDays === 'number' ? r.expiredDays : expiredDays,
         };
         // Cache failures must not turn a successful credit query into an error.
         try { accountCreditCache.set(uid, r); } catch (_) { log('[credits] 本地积分缓存写入失败'); }

@@ -185,7 +185,7 @@ test('manual credit refresh and /api/credits are not blocked when auto credit qu
   assert.doesNotMatch(inject.slice(inject.indexOf('function refreshCreditForAccount(uid)'), inject.indexOf('// 积分查询按 200ms')), /extraRequestOff/);
   assert.match(inject, /function fetchCreditsForAccounts\(\) \{\s*if \(typeof extraRequestOff === 'function' && extraRequestOff\('credits'\)\) return;/);
   assert.match(inject, /requestCredit\(a\.uid, true\)/);
-  assert.match(inject, /body: JSON\.stringify\(\{ uid: uid, auto: isAuto === true \}\)/);
+  assert.match(inject, /body: JSON\.stringify\(\{ uid: uid, auto: isAuto === true, expiredDays: expiredCreditDays\(\) \}\)/);
 });
 
 test('titlebar summary hot poll skips cost aggregates and quota ring respects modelQuota switch', () => {

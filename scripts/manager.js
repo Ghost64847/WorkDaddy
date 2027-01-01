@@ -28,6 +28,7 @@ const { MODES, readInstallMode, writeInstallMode, resolveLaunchPermission, launc
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const platformInfo = require('./platform.js');
 const { listCliSwitchableAccounts, switchCliAccount, resolveCliAuthFile } = require('./cli-switch.js');
+const { normalizeRotationConfig, decideCliRotation, appendRotationLog } = require('./cli-rotation.js');
 
 const MANAGER_VERSION = '1.18.0';
 const ENGINE_IDS = ['workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'];
@@ -47,6 +48,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_MIGRATE_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const SESSIONS_PER_ENGINE_LIMIT = 50;
 const CLI_SWITCH_ENGINE_IDS = ['codebuddy-cn'];
+const ROTATION_STATE_FILE = 'manager-rotation.json';
 
 /* ================= 引擎注入三态（每客户端独立） ================= */
 
@@ -153,13 +155,36 @@ function summarizeSessions(engineResults, { limit = SESSIONS_PER_ENGINE_LIMIT } 
   return { profiles };
 }
 
-/** 引擎导入接口的分帧载荷：4 字节大端长度 + JSON 元数据 + 归档字节。 */
-function buildSessionUploadBody(meta, archive) {
+/** 引擎导入接口的分帧载荷：4 字节大端长度 + JSON 元数据 + 归档字节。 */function buildSessionUploadBody(meta, archive) {
   const data = Buffer.from(JSON.stringify(meta || {}), 'utf8');
   const prefix = Buffer.alloc(4);
   prefix.writeUInt32BE(data.length);
   const body = Buffer.concat([prefix, data, Buffer.isBuffer(archive) ? archive : Buffer.from(archive || '')]);
   return body;
+}
+
+/* ================= CLI 轮换状态 ================= */
+
+function readRotationState(dir, options = {}) {
+  const fileSystem = options.fs || fs;
+  let parsed = {};
+  try { parsed = JSON.parse(fileSystem.readFileSync(path.join(dir, ROTATION_STATE_FILE), 'utf8')); } catch (_) {}
+  const source = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    config: normalizeRotationConfig(source.config),
+    lastSwitchAt: Number.isFinite(Number(source.lastSwitchAt)) ? Number(source.lastSwitchAt) : 0,
+    lastRunAt: Number.isFinite(Number(source.lastRunAt)) ? Number(source.lastRunAt) : 0,
+    lastTargetUid: typeof source.lastTargetUid === 'string' ? source.lastTargetUid : '',
+    log: Array.isArray(source.log) ? source.log.filter((entry) => entry && typeof entry === 'object').slice(-50) : [],
+  };
+}
+
+function writeRotationState(dir, patch, options = {}) {
+  const fileSystem = options.fs || fs;
+  const next = { ...readRotationState(dir, options), ...patch };
+  fileSystem.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  replaceFileWithRetry(path.join(dir, ROTATION_STATE_FILE), JSON.stringify(next, null, 2) + '\n', 0o600, { fs: fileSystem });
+  return next;
 }
 
 /* ================= 存储占用统计 ================= */
@@ -687,6 +712,16 @@ button:disabled { opacity:.5; cursor:default; }
   <table id="cliAccounts"><thead><tr><th>账号</th><th>uid</th><th>操作</th></tr></thead>
   <tbody id="cliRows"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
   <div class="muted">写入官方 CLI 登录文件并保留其原有结构；CLI 已主动退出时不会自动登回。</div>
+  <div style="margin-top:8px"><b>自动轮换</b>
+    <label class="mode"><input id="rotationEnabled" type="checkbox">启用</label>
+    间隔 <input id="rotationInterval" size="4" title="分钟（≥15）"> 分钟
+    冷却 <input id="rotationCooldown" size="4" title="分钟"> 分钟
+    <button id="rotationSave">保存配置</button>
+    <button id="rotationRun">立即轮换</button>
+    <button id="rotationPreview">预览决策</button>
+    <div id="rotationPreviewText" class="muted"></div>
+    <div id="rotationLog" class="muted nowrap"></div>
+  </div>
 </div>
 <div class="card"><b>存储占用</b> <span class="muted">（各引擎数据目录，5 分钟缓存）</span>
   <button id="storageRefresh">重新统计</button>
@@ -798,6 +833,26 @@ async function loadCliAccounts() {
   } catch (e) { box.innerHTML = '<tr><td colspan="3" class="muted">' + e.message + '</td></tr>'; }
 }
 $('cliRefresh').onclick = loadCliAccounts;
+async function loadRotation() {
+  try {
+    const data = await api('/api/cli/rotation');
+    $('rotationEnabled').checked = data.config.enabled;
+    $('rotationInterval').value = data.config.intervalMinutes;
+    $('rotationCooldown').value = data.config.cooldownMinutes;
+    const decisionText = { switch: '将切换到 ' + (data.preview.targetUid || '?'), skip: '跳过（' + (data.preview.reason || '') + '）' };
+    $('rotationPreviewText').textContent = '当前决策: ' + (decisionText[data.preview.action] || data.preview.action);
+    $('rotationLog').textContent = (data.log || []).slice(-5).map((e) => new Date(e.at).toLocaleString() + ' ' + e.action + (e.reason ? '（' + e.reason + '）' : '') + (e.targetUid ? ' → ' + e.targetUid : '')).join(' ｜ ');
+  } catch (_) { /* CLI 轮换卡片失败静默，主卡片不受影响 */ }
+}
+$('rotationSave').onclick = () => {
+  api('/api/cli/rotation/config', { method: 'POST', body: JSON.stringify({ enabled: $('rotationEnabled').checked, intervalMinutes: Number($('rotationInterval').value) || undefined, cooldownMinutes: Number($('rotationCooldown').value) || undefined }) })
+    .then(loadRotation).catch(alert);
+};
+$('rotationRun').onclick = () => {
+  $('rotationRun').disabled = true;
+  api('/api/cli/rotation/run', { method: 'POST', body: '{}' }).then((data) => { loadRotation(); loadCliAccounts(); alert(data.decision && data.decision.action === 'switch' ? '已切换到 ' + data.decision.targetUid : '跳过：' + (data.decision && data.decision.reason || data.error || '')); }).catch(alert).finally(() => { $('rotationRun').disabled = false; });
+};
+$('rotationPreview').onclick = () => { api('/api/cli/rotation/run', { method: 'POST', body: JSON.stringify({ dryRun: true }) }).then(loadRotation).catch(alert); };
 let sessionData = { profiles: [] };
 async function loadSessions() {
   const box = $('sessionRows');
@@ -865,6 +920,7 @@ loadCredits().catch(() => {});
 loadSessions().catch(() => {});
 loadStorage().catch(() => {});
 loadCliAccounts().catch(() => {});
+loadRotation().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
 }
@@ -878,7 +934,42 @@ async function createManagerServer(options = {}) {
   const storageCache = new Map();
   // CLI 登录文件路径仅可由宿主（测试/打包）显式注入；生产环境从平台认证目录解析。
   const cliAuthFileOverride = typeof options.cliAuthFile === 'string' ? options.cliAuthFile : null;
+  const resolveCliAuth = () => cliAuthFileOverride || resolveCliAuthFile({ extensionAuth: platformInfo.extensionAuth });
+  const cliSwitchFn = typeof options.cliSwitch === 'function' ? options.cliSwitch : switchCliAccount;
+  const fetchAccountsFn = typeof options.fetchAccounts === 'function' ? options.fetchAccounts : fetchEngineAccounts;
   const token = options.token || managerToken();
+  /**
+   * CLI 轮换一次：取 codebuddy-cn 引擎账号与积分缓存 → 决策 → 切换。
+   * force=true 时忽略冷却期；dryRun=true 时只做决策不落盘切换。
+   */
+  async function runRotation({ force = false, dryRun = false } = {}) {
+    const engine = engines.find((item) => item.id === CLI_SWITCH_ENGINE_IDS[0]);
+    if (!engine) return { ok: false, error: '官方 CLI 轮换仅支持 CodeBuddy CN（国内版）' };
+    const accountsResult = await fetchAccountsFn(engine);
+    if (!Array.isArray(accountsResult.accounts) || !accountsResult.accounts.length) {
+      return { ok: false, error: accountsResult.error || '暂无账号数据' };
+    }
+    const state = readRotationState(sharedDir);
+    const decision = decideCliRotation({
+      accounts: accountsResult.accounts,
+      currentUid: accountsResult.currentUid,
+      state: force ? { ...state, lastSwitchAt: 0 } : state,
+      config: state.config,
+    });
+    if (decision.action !== 'switch') {
+      const next = dryRun ? state : writeRotationState(sharedDir, { log: appendRotationLog(state.log, { action: 'skip', reason: decision.reason, targetUid: decision.targetUid || '' }) });
+      return { ok: true, decision, state: next, dryRun: dryRun || undefined };
+    }
+    if (dryRun) return { ok: true, decision, dryRun: true, state };
+    const result = await cliSwitchFn({ accountsDir: path.join(engine.config.dataDir, 'accounts'), authFile: resolveCliAuth(), uid: decision.targetUid });
+    if (!result.ok) {
+      const next = writeRotationState(sharedDir, { log: appendRotationLog(state.log, { action: 'error', targetUid: decision.targetUid, error: result.error }) });
+      return { ok: false, decision, error: result.error, state: next };
+    }
+    const next = writeRotationState(sharedDir, { lastSwitchAt: Date.now(), lastTargetUid: decision.targetUid, log: appendRotationLog(state.log, { action: 'switch', targetUid: decision.targetUid }) });
+    log(`官方 CLI 轮换: uid=${decision.targetUid}`);
+    return { ok: true, decision, result, state: next };
+  }
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${HOST}:${defaultManagerPort()}`);
     const p = url.pathname;
@@ -1011,6 +1102,36 @@ async function createManagerServer(options = {}) {
           return json(res, 200, result);
         });
       }
+      if (req.method === 'GET' && p === '/api/cli/rotation') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const state = readRotationState(sharedDir);
+        const preview = await runRotation({ dryRun: true });
+        return json(res, 200, {
+          ok: true,
+          config: state.config,
+          lastSwitchAt: state.lastSwitchAt || null,
+          lastTargetUid: state.lastTargetUid || '',
+          log: state.log.slice(-10),
+          preview: preview.ok ? preview.decision : { action: 'skip', reason: preview.error },
+        });
+      }
+      if (req.method === 'POST' && p === '/api/cli/rotation/run') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        return readBody(req).then(async (body) => {
+          const result = await runRotation({ force: body && body.force === true, dryRun: body && body.dryRun === true });
+          return json(res, result.ok ? 200 : 400, result);
+        });
+      }
+      if (req.method === 'POST' && p === '/api/cli/rotation/config') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        return readBody(req).then((body) => {
+          const state = readRotationState(sharedDir);
+          const config = normalizeRotationConfig({ ...state.config, ...(body && typeof body === 'object' ? body : {}) });
+          const next = writeRotationState(sharedDir, { config });
+          log(`CLI 轮换配置更新: enabled=${config.enabled} interval=${config.intervalMinutes}min`);
+          return json(res, 200, { ok: true, config: next.config });
+        });
+      }
       if (req.method === 'POST' && p === '/api/storage/refresh') {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         storageCache.clear();
@@ -1064,7 +1185,7 @@ async function createManagerServer(options = {}) {
       return json(res, 500, { ok: false, error: error && error.message || '内部错误' });
     }
   });
-  return { server, engines, token };
+  return { server, engines, token, runRotation };
 }
 
 /* ================= 启动 ================= */
@@ -1082,7 +1203,7 @@ if (require.main === module) {
     log('安装形态标记已写入 unified');
   }
   const supervisorState = { adopt };
-  createManagerServer(supervisorState).then(({ server, engines }) => {
+  createManagerServer(supervisorState).then(({ server, engines, runRotation }) => {
     server.on('error', (error) => {
       if (error && error.code === 'EADDRINUSE') {
         console.error(`[manager] 端口 ${defaultManagerPort()} 已被占用（总控可能已在运行）`);
@@ -1093,7 +1214,24 @@ if (require.main === module) {
     server.listen(defaultManagerPort(), HOST, () => {
       log(`总控就绪: http://${HOST}:${defaultManagerPort()}  (数据根: ${SHARED_DIR})`);
     });
+    // CLI 轮换自动调度：每分钟检查一次配置与上次运行时间，到期才真正执行。
+    let rotationTimer = null;
+    const rotationTick = async () => {
+      try {
+        const state = readRotationState(SHARED_DIR);
+        if (state.config.enabled && Date.now() - state.lastRunAt >= state.config.intervalMinutes * 60 * 1000) {
+          writeRotationState(SHARED_DIR, { lastRunAt: Date.now() });
+          await runRotation({});
+        }
+      } catch (error) {
+        log('[rotation] 自动轮换失败: ' + (error && error.message || error));
+      } finally {
+        rotationTimer = setTimeout(rotationTick, 60 * 1000);
+      }
+    };
+    rotationTimer = setTimeout(rotationTick, 60 * 1000);
     const shutdown = async () => {
+      if (rotationTimer) clearTimeout(rotationTimer);
       for (const engine of engines) await engine.stop();
       process.exit(0);
     };
@@ -1148,4 +1286,7 @@ module.exports = {
   buildSessionUploadBody,
   computeDirectoryUsage,
   summarizeStorage,
+  normalizeRotationConfig,
+  decideCliRotation,
+  appendRotationLog,
 };

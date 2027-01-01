@@ -454,7 +454,7 @@ test('storage overview uses engine usage, caches it and routes cleanup to suppor
     status: async () => ({ id: config.id, name: config.name, uiPort: config.uiPort, installed: config.installed, supervised: true, apiOk: true, version: null, clientRunning: false, cdpConnected: false, needsDebugRelaunch: false, developmentAuth: false }),
   });
   const { server } = await createManagerServer({
-    sharedDir: dir, token,
+    sharedDir: dir, token, platform: 'win32',
     engines: [
       makeEngine({ id: 'workbuddy-cn', name: 'WorkBuddy', kind: 'workbuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' }),
       makeEngine({ id: 'codebuddy-cn', name: 'CodeBuddy CN', kind: 'codebuddy', uiPort: 47834, dataDir: dir, installed: true, appPath: 'y' }),

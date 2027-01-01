@@ -29,6 +29,7 @@ const { replaceFileWithRetry } = require('./atomic-file-write.js');
 const platformInfo = require('./platform.js');
 const { listCliSwitchableAccounts, switchCliAccount, resolveCliAuthFile } = require('./cli-switch.js');
 const { normalizeRotationConfig, decideCliRotation, appendRotationLog } = require('./cli-rotation.js');
+const vscodeSwitch = require('./vscode-switch.js');
 
 const MANAGER_VERSION = '1.18.0';
 const ENGINE_IDS = ['workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'];
@@ -723,6 +724,13 @@ button:disabled { opacity:.5; cursor:default; }
     <div id="rotationLog" class="muted nowrap"></div>
   </div>
 </div>
+<div class="card"><b>VS Code 扩展切换</b> <span class="muted">（CodeBuddy CN 国内版账号 → VS Code 插件；写入前需退出 VS Code）</span>
+  <button id="vscodeRefresh">刷新状态</button>
+  <span class="muted" id="vscodeStatus"></span>
+  <table id="vscodeRows"><thead><tr><th>账号</th><th>uid</th><th>操作</th></tr></thead>
+  <tbody id="vscodeAccountRows"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
+  <div class="muted">读取 VS Code SafeStorage 密文并合并目标账号凭据后回写；VS Code 运行中时拒绝写入（总控不杀进程）。JetBrains 插件端暂未支持。</div>
+</div>
 <div class="card"><b>存储占用</b> <span class="muted">（各引擎数据目录，5 分钟缓存）</span>
   <button id="storageRefresh">重新统计</button>
   <div class="tot" id="storageTotals">—</div>
@@ -853,6 +861,28 @@ $('rotationRun').onclick = () => {
   api('/api/cli/rotation/run', { method: 'POST', body: '{}' }).then((data) => { loadRotation(); loadCliAccounts(); alert(data.decision && data.decision.action === 'switch' ? '已切换到 ' + data.decision.targetUid : '跳过：' + (data.decision && data.decision.reason || data.error || '')); }).catch(alert).finally(() => { $('rotationRun').disabled = false; });
 };
 $('rotationPreview').onclick = () => { api('/api/cli/rotation/run', { method: 'POST', body: JSON.stringify({ dryRun: true }) }).then(loadRotation).catch(alert); };
+async function loadVscodeAccounts() {
+  const statusEl = $('vscodeStatus');
+  try {
+    const status = await api('/api/vscode/status');
+    statusEl.textContent = (status.dataDir || '未找到 VS Code 数据目录') + (status.vscodeRunning ? ' · VS Code 运行中（拒绝写入）' : '');
+    if (!status.dataDir) { $('vscodeAccountRows').innerHTML = '<tr><td colspan="3" class="muted">未检测到 VS Code</td></tr>'; return; }
+    const data = await api('/api/cli/accounts?sourceId=codebuddy-cn');
+    $('vscodeAccountRows').innerHTML = data.accounts.map((a) =>
+      '<tr><td>' + (a.nickname || a.uid) + '</td><td class="muted">' + a.uid + '</td><td><button data-vsc="' + a.uid + '">切换</button></td></tr>'
+    ).join('') || '<tr><td colspan="3" class="muted">暂无可切换账号</td></tr>';
+    $('vscodeAccountRows').querySelectorAll('[data-vsc]').forEach((b) => {
+      b.onclick = () => {
+        b.disabled = true;
+        api('/api/engines/codebuddy-cn/vscode-switch', { method: 'POST', body: JSON.stringify({ uid: b.dataset.vsc }) })
+          .then(() => { alert('已切换 VS Code 扩展账号；重新打开 VS Code 生效'); loadVscodeAccounts(); })
+          .catch(alert)
+          .finally(() => { b.disabled = false; });
+      };
+    });
+  } catch (e) { statusEl.textContent = e.message; }
+}
+$('vscodeRefresh').onclick = loadVscodeAccounts;
 let sessionData = { profiles: [] };
 async function loadSessions() {
   const box = $('sessionRows');
@@ -921,6 +951,7 @@ loadSessions().catch(() => {});
 loadStorage().catch(() => {});
 loadCliAccounts().catch(() => {});
 loadRotation().catch(() => {});
+loadVscodeAccounts().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
 }
@@ -1071,6 +1102,39 @@ async function createManagerServer(options = {}) {
           if (imported.status !== 200) return json(res, imported.status === 0 ? 502 : imported.status, { ok: false, error: imported.body && imported.body.error || '导入失败' });
           log(`会话迁移 ${body.sourceId} → ${body.targetId}: 导入 ${imported.body.count || 0} 个`);
           return json(res, 200, { ok: true, sourceCount: exported.count, ...imported.body });
+        });
+      }
+      if (req.method === 'GET' && p === '/api/vscode/status') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const dataDir = vscodeSwitch.vscodeDataDir(options.vscodeDataDir ? { dataDir: options.vscodeDataDir } : {});
+        let stateDbExists = false;
+        let hasSecretRow = false;
+        if (dataDir) {
+          try { stateDbExists = !!vscodeSwitch.findExistingStateDbPath(dataDir); } catch (_) {}
+          if (stateDbExists) { try { hasSecretRow = vscodeSwitch.hasSecretRowFor(dataDir, options); } catch (_) {} }
+        }
+        let vscodeRunning = false;
+        try { vscodeRunning = vscodeSwitch.isVscodeRunning(options); } catch (_) {}
+        return json(res, 200, { ok: true, dataDir: dataDir || null, stateDbExists, hasSecretRow, vscodeRunning, vscodeRunningRequiredNote: '写入前需完全退出 VS Code（主进程缓存会覆盖外部写入），总控只检测不杀进程' });
+      }
+      if (req.method === 'POST' && /^\/api\/engines\/[\w-]+\/vscode-switch$/.test(p)) {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === p.split('/')[3]);
+        if (!engine || !CLI_SWITCH_ENGINE_IDS.includes(engine.id)) {
+          return json(res, 400, { ok: false, error: 'VS Code 扩展切换当前仅支持 CodeBuddy CN（国内版）账号' });
+        }
+        return readBody(req).then((body) => {
+          const result = vscodeSwitch.switchVscodeAccount({
+            accountsDir: path.join(engine.config.dataDir, 'accounts'),
+            uid: body && body.uid,
+            dataDir: options.vscodeDataDir,
+            vscodeRunningProbe: options.vscodeRunningProbe,
+            platform: options.vscodePlatform || options.platform,
+            vscodeKeyOverride: options.vscodeKeyOverride,
+          });
+          if (!result.ok) return json(res, 400, { ok: false, error: result.error });
+          log(`VS Code 扩展切换: uid=${result.uid} db=${result.dbPath}`);
+          return json(res, 200, result);
         });
       }
       if (req.method === 'GET' && p === '/api/cli/accounts') {

@@ -26,6 +26,8 @@ const { getProfile, profileDataDir, sharedDataDir, resolveProfileAppPath } = req
 const { PROFILE_UI_PORTS } = require('./ui-port.js');
 const { MODES, readInstallMode, writeInstallMode, resolveLaunchPermission, launchFormFromEnv } = require('./install-mode.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
+const platformInfo = require('./platform.js');
+const { listCliSwitchableAccounts, switchCliAccount, resolveCliAuthFile } = require('./cli-switch.js');
 
 const MANAGER_VERSION = '1.18.0';
 const ENGINE_IDS = ['workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'];
@@ -44,6 +46,7 @@ const EXPIRING_SOON_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_MIGRATE_ARCHIVE_BYTES = 1024 * 1024 * 1024;
 const SESSIONS_PER_ENGINE_LIMIT = 50;
+const CLI_SWITCH_ENGINE_IDS = ['codebuddy-cn'];
 
 /* ================= 引擎注入三态（每客户端独立） ================= */
 
@@ -678,6 +681,13 @@ button:disabled { opacity:.5; cursor:default; }
   <div class="tot" id="totals">—</div>
   <table id="credits"><thead><tr><th>端</th><th>账号</th><th>积分</th><th>临期（7 天内）</th><th>今日消耗</th></tr></thead>
   <tbody id="creditRows"><tr><td colspan="5" class="muted">—</td></tr></tbody></table></div>
+<div class="card"><b>官方 CLI 切换</b> <span class="muted">（CodeBuddy CN 国内版命令行；免打开客户端切换登录文件）</span>
+  <button id="cliRefresh">刷新账号</button>
+  <span class="muted" id="cliAuthFile"></span>
+  <table id="cliAccounts"><thead><tr><th>账号</th><th>uid</th><th>操作</th></tr></thead>
+  <tbody id="cliRows"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
+  <div class="muted">写入官方 CLI 登录文件并保留其原有结构；CLI 已主动退出时不会自动登回。</div>
+</div>
 <div class="card"><b>存储占用</b> <span class="muted">（各引擎数据目录，5 分钟缓存）</span>
   <button id="storageRefresh">重新统计</button>
   <div class="tot" id="storageTotals">—</div>
@@ -767,6 +777,27 @@ async function loadStorage() {
 }
 function storageCacheBust() { api('/api/storage/refresh', { method: 'POST', body: '{}' }).catch(() => {}); }
 $('storageRefresh').onclick = () => { storageCacheBust(); loadStorage(); };
+async function loadCliAccounts() {
+  const box = $('cliRows');
+  box.innerHTML = '<tr><td colspan="3" class="muted">加载中…</td></tr>';
+  try {
+    const data = await api('/api/cli/accounts?sourceId=codebuddy-cn');
+    $('cliAuthFile').textContent = data.cliAuthFile || '';
+    box.innerHTML = data.accounts.map((a) =>
+      '<tr><td>' + (a.nickname || a.uid) + '</td><td class="muted">' + a.uid + '</td><td><button data-cli="' + a.uid + '">切换</button></td></tr>'
+    ).join('') || '<tr><td colspan="3" class="muted">暂无可切换账号（需先在 CodeBuddy CN 端备份账号）</td></tr>';
+    box.querySelectorAll('[data-cli]').forEach((b) => {
+      b.onclick = () => {
+        b.disabled = true;
+        api('/api/engines/codebuddy-cn/cli-switch', { method: 'POST', body: JSON.stringify({ uid: b.dataset.cli }) })
+          .then((data) => { alert(data.switched ? '已切换官方 CLI 账号' : '已是该账号（无需变更）'); })
+          .catch(alert)
+          .finally(() => { b.disabled = false; });
+      };
+    });
+  } catch (e) { box.innerHTML = '<tr><td colspan="3" class="muted">' + e.message + '</td></tr>'; }
+}
+$('cliRefresh').onclick = loadCliAccounts;
 let sessionData = { profiles: [] };
 async function loadSessions() {
   const box = $('sessionRows');
@@ -833,6 +864,7 @@ loadOverview().catch((e) => { $('engineRows').innerHTML = '<tr><td colspan="8" c
 loadCredits().catch(() => {});
 loadSessions().catch(() => {});
 loadStorage().catch(() => {});
+loadCliAccounts().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
 }
@@ -844,6 +876,8 @@ async function createManagerServer(options = {}) {
     .map((item) => item && typeof item.start === 'function' ? item : createEngineSupervisor(item, options));
   const engineModes = () => readEngineModes(sharedDir);
   const storageCache = new Map();
+  // CLI 登录文件路径仅可由宿主（测试/打包）显式注入；生产环境从平台认证目录解析。
+  const cliAuthFileOverride = typeof options.cliAuthFile === 'string' ? options.cliAuthFile : null;
   const token = options.token || managerToken();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${HOST}:${defaultManagerPort()}`);
@@ -946,6 +980,35 @@ async function createManagerServer(options = {}) {
           if (imported.status !== 200) return json(res, imported.status === 0 ? 502 : imported.status, { ok: false, error: imported.body && imported.body.error || '导入失败' });
           log(`会话迁移 ${body.sourceId} → ${body.targetId}: 导入 ${imported.body.count || 0} 个`);
           return json(res, 200, { ok: true, sourceCount: exported.count, ...imported.body });
+        });
+      }
+      if (req.method === 'GET' && p === '/api/cli/accounts') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === (url.searchParams.get('sourceId') || CLI_SWITCH_ENGINE_IDS[0]));
+        if (!engine || !CLI_SWITCH_ENGINE_IDS.includes(engine.id)) {
+          return json(res, 400, { ok: false, error: '官方 CLI 切换仅支持 CodeBuddy CN（国内版）' });
+        }
+        const result = listCliSwitchableAccounts({ accountsDir: path.join(engine.config.dataDir, 'accounts') });
+        if (result.error) return json(res, 500, { ok: false, error: result.error });
+        return json(res, 200, { ok: true, cliAuthFile: cliAuthFileOverride || resolveCliAuthFile({ extensionAuth: platformInfo.extensionAuth }), accounts: result.accounts });
+      }
+      if (req.method === 'POST' && /^\/api\/engines\/[\w-]+\/cli-switch$/.test(p)) {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === p.split('/')[3]);
+        if (!engine || !CLI_SWITCH_ENGINE_IDS.includes(engine.id)) {
+          return json(res, 400, { ok: false, error: '官方 CLI 切换仅支持 CodeBuddy CN（国内版）' });
+        }
+        return readBody(req).then((body) => {
+          const result = switchCliAccount({
+            accountsDir: path.join(engine.config.dataDir, 'accounts'),
+            authFile: cliAuthFileOverride || undefined,
+            uid: body && body.uid,
+            force: body && body.force === true,
+            extensionAuth: platformInfo.extensionAuth,
+          });
+          if (!result.ok) return json(res, 400, { ok: false, error: result.error });
+          log(`官方 CLI 切换: uid=${result.uid} switched=${result.switched === true}`);
+          return json(res, 200, result);
         });
       }
       if (req.method === 'POST' && p === '/api/storage/refresh') {

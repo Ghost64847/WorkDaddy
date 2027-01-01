@@ -43,6 +43,65 @@ const ENGINE_PROFILE_NAMES = {
 const EXPIRING_SOON_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/* ================= 引擎注入三态（每客户端独立） ================= */
+
+const ENGINE_MODES = Object.freeze({
+  ENHANCED: 'enhanced',  // 带调试端口启动：全功能（浮窗/主题/会话/自动化）
+  NORMAL: 'normal',      // 不带调试参数：daemon 降级文件监听，仅切号/备份/积分
+  UNMANAGED: 'unmanaged', // 不启动该端引擎与客户端，仅发现与状态展示
+});
+const ENGINE_MODE_FILE = 'manager-state.json';
+const DEFAULT_ENGINE_MODE = ENGINE_MODES.ENHANCED;
+
+function normalizeEngineMode(value) {
+  return value === ENGINE_MODES.ENHANCED || value === ENGINE_MODES.NORMAL || value === ENGINE_MODES.UNMANAGED
+    ? value : null;
+}
+
+function readEngineModes(dir, options = {}) {
+  const fileSystem = options.fs || fs;
+  try {
+    const parsed = JSON.parse(fileSystem.readFileSync(path.join(dir, ENGINE_MODE_FILE), 'utf8'));
+    const stored = parsed && typeof parsed === 'object' && parsed.engineModes && typeof parsed.engineModes === 'object'
+      ? parsed.engineModes : {};
+    const modes = {};
+    for (const id of ENGINE_IDS) {
+      const mode = normalizeEngineMode(stored[id]);
+      if (mode) modes[id] = mode;
+    }
+    return modes;
+  } catch (_) {
+    return {};
+  }
+}
+
+function writeEngineModes(dir, modes, options = {}) {
+  const fileSystem = options.fs || fs;
+  const clean = {};
+  for (const id of ENGINE_IDS) {
+    const mode = normalizeEngineMode(modes && modes[id]);
+    if (mode) clean[id] = mode;
+  }
+  fileSystem.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  replaceFileWithRetry(path.join(dir, ENGINE_MODE_FILE), JSON.stringify({ engineModes: clean }, null, 2) + '\n', 0o600, { fs: fileSystem });
+  return clean;
+}
+
+function engineModeFor(modes, id) {
+  return (modes && normalizeEngineMode(modes[id])) || DEFAULT_ENGINE_MODE;
+}
+
+/**
+ * 「启动客户端」决策：不托管/未安装拒绝；增强模式带 CDP，普通模式不带。
+ * 模式切换影响登录态（5.14.1+ 增强模式用独立 -dev.info 登录文件），由 UI 明示。
+ */
+function resolveLaunchClient({ mode, installed }) {
+  const normalized = normalizeEngineMode(mode) || DEFAULT_ENGINE_MODE;
+  if (normalized === ENGINE_MODES.UNMANAGED) return { ok: false, error: '该端为不托管模式，请先切换回增强或普通模式' };
+  if (!installed) return { ok: false, error: '未检测到已安装的官方客户端' };
+  return { ok: true, cdp: normalized === ENGINE_MODES.ENHANCED, mode: normalized };
+}
+
 /* ================= 纯函数（供单测） ================= */
 
 function defaultManagerPort() {
@@ -266,6 +325,10 @@ function createEngineSupervisor(config, options = {}) {
         developmentAuth: !!(remote && remote.client && remote.client.developmentAuth),
       };
     },
+    /** 通过引擎的 loopback 公开路由启动客户端（引擎已运行）；cdp=false 为普通模式。 */
+    launchClient(cdp) {
+      return postEngineJson(config.uiPort, '/api/client/launch', { cdp: cdp === true });
+    },
   };
 }
 
@@ -281,6 +344,28 @@ function fetchEngineStatus(port, options = {}) {
     });
     req.on('timeout', () => { req.destroy(); resolve(null); });
     req.on('error', () => resolve(null));
+  });
+}
+
+function postEngineJson(port, requestPath, body, options = {}) {
+  const timeoutMs = options.timeoutMs || 20000;
+  return new Promise((resolve) => {
+    const payload = JSON.stringify(body || {});
+    const req = http.request({
+      host: HOST, port, path: requestPath, method: 'POST', timeout: timeoutMs,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        let parsed = null;
+        try { parsed = JSON.parse(data); } catch (_) {}
+        resolve({ status: res.statusCode, body: parsed || {} });
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: { ok: false, error: '引擎响应超时' } }); });
+    req.on('error', (error) => resolve({ status: 0, body: { ok: false, error: String((error && error.message) || error) } }));
+    req.end(payload);
   });
 }
 
@@ -328,6 +413,16 @@ function json(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
+function readBody(req) {
+  return new Promise((resolve) => {
+    let data = '';
+    req.on('data', (c) => { data += c; });
+    req.on('end', () => {
+      try { resolve(data ? JSON.parse(data) : {}); } catch (_) { resolve({}); }
+    });
+  });
+}
+
 function managerPage(token) {
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -357,7 +452,7 @@ button:disabled { opacity:.5; cursor:default; }
   <span id="modeActions"></span></div>
 <div class="card"><b>引擎</b><table id="engines"><thead><tr>
   <th>客户端</th><th>状态</th><th>端口</th><th>客户端</th><th>CDP</th><th>版本</th><th>操作</th>
-</tr></thead><tbody id="engineRows"><tr><td colspan="7" class="muted">加载中…</td></tr></tbody></table></div>
+</tr></thead><tbody id="engineRows"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody></table></div>
 <div class="card"><b>积分汇总</b> <span class="muted">（缓存投影，刷新走各引擎）</span>
   <button id="refreshCredits">刷新</button>
   <div class="tot" id="totals">—</div>
@@ -384,14 +479,26 @@ async function loadOverview() {
     const state = e.supervised ? badge('运行中', 'ok') : (e.installed ? badge('已停止', 'muted') : badge('未安装', 'err'));
     const client = e.installed ? (e.clientRunning ? badge('运行中', 'ok') : badge('未运行', 'muted')) : badge('未安装', 'err');
     const cdp = !e.installed ? '—' : (e.cdpConnected ? badge('已连接', 'ok') : (e.needsDebugRelaunch ? badge('需恢复', 'warn') : badge('未连接', 'muted')));
+    const launch = e.installed && e.mode !== 'unmanaged'
+      ? '<button data-launch="' + e.id + '"' + (e.clientRunning ? ' title="客户端已在运行"' : '') + '>启动客户端</button>' : '';
     const action = e.installed
-      ? (e.supervised ? '<button data-stop="' + e.id + '">停止</button>' : '<button data-start="' + e.id + '">启动</button>')
-      : '—';
-    return '<tr><td>' + e.name + '</td><td>' + state + '</td><td>' + (e.supervised ? e.uiPort : '—') + '</td><td>' + client + '</td><td>' + cdp + '</td><td class="muted">' + (e.version || '—') + '</td><td>' + action + '</td></tr>';
+      ? (e.supervised ? '<button data-stop="' + e.id + '">停止引擎</button>' : '<button data-start="' + e.id + '">启动引擎</button>') : '—';
+    const modeLabel = { enhanced: '增强', normal: '普通', unmanaged: '不托管' };
+    const modes = ['enhanced', 'normal', 'unmanaged'].map((m) =>
+      '<label class="mode"><input type="radio" name="mode-' + e.id + '" value="' + m + '"' + (e.mode === m ? ' checked' : '') + '>' + modeLabel[m] + '</label>').join('');
+    return '<tr><td>' + e.name + '</td><td>' + state + '</td><td>' + (e.supervised ? e.uiPort : '—') + '</td><td>' + client + '</td><td>' + cdp + '</td><td class="muted">' + (e.version || '—') + '</td><td>' + action + ' ' + launch + '</td><td>' + modes + '</td></tr>';
   }).join('');
-  $('engineRows').innerHTML = rows || '<tr><td colspan="7" class="muted">无</td></tr>';
+  $('engineRows').innerHTML = rows || '<tr><td colspan="8" class="muted">无</td></tr>';
   document.querySelectorAll('[data-start]').forEach((b) => { b.onclick = () => { b.disabled = true; api('/api/engines/' + b.dataset.start + '/start', { method: 'POST', body: '{}' }).then(loadOverview).catch(alert); }; });
   document.querySelectorAll('[data-stop]').forEach((b) => { b.onclick = () => { b.disabled = true; api('/api/engines/' + b.dataset.stop + '/stop', { method: 'POST', body: '{}' }).then(loadOverview).catch(alert); }; });
+  document.querySelectorAll('[data-launch]').forEach((b) => { b.onclick = () => { b.disabled = true; api('/api/engines/' + b.dataset.launch + '/launch-client', { method: 'POST', body: '{}' }).then(loadOverview).catch(alert); }; });
+  document.querySelectorAll('input[name^="mode-"]').forEach((input) => {
+    input.onchange = () => {
+      const id = input.name.slice('mode-'.length);
+      if (input.value === 'unmanaged' && !confirm('不托管后该端引擎与客户端都不会被启动，确认？')) { loadOverview(); return; }
+      api('/api/engines/' + id + '/mode', { method: 'POST', body: JSON.stringify({ mode: input.value }) }).then(loadOverview).catch(alert);
+    };
+  });
 }
 async function loadCredits() {
   $('refreshCredits').disabled = true;
@@ -414,7 +521,7 @@ async function loadCredits() {
   $('refreshCredits').disabled = false;
 }
 $('refreshCredits').onclick = loadCredits;
-loadOverview().catch((e) => { $('engineRows').innerHTML = '<tr><td colspan="7" class="err">' + e.message + '</td></tr>'; });
+loadOverview().catch((e) => { $('engineRows').innerHTML = '<tr><td colspan="8" class="err">' + e.message + '</td></tr>'; });
 loadCredits().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
@@ -425,6 +532,7 @@ async function createManagerServer(options = {}) {
   // 传入的 engines 既可以是纯配置（包装成 supervisor），也可以是现成的 supervisor。
   const engines = (options.engines || engineConfigs())
     .map((item) => item && typeof item.start === 'function' ? item : createEngineSupervisor(item, options));
+  const engineModes = () => readEngineModes(sharedDir);
   const token = options.token || managerToken();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${HOST}:${defaultManagerPort()}`);
@@ -457,19 +565,57 @@ async function createManagerServer(options = {}) {
         const record = readInstallMode(sharedDir);
         const decision = resolveManagerStartup(record, { adopt: options.adopt === true });
         if (decision.action === 'refuse') return json(res, 409, { ok: false, error: decision.reason });
-        if (action === 'start' && decision.action === 'adopt') writeInstallMode(sharedDir, { mode: MODES.UNIFIED, version: MANAGER_VERSION });
+        if (action === 'start') {
+          if (engineModeFor(engineModes(), engine.id) === ENGINE_MODES.UNMANAGED) {
+            return json(res, 409, { ok: false, error: '该端为不托管模式，请先切换回增强或普通模式' });
+          }
+          if (decision.action === 'adopt') writeInstallMode(sharedDir, { mode: MODES.UNIFIED, version: MANAGER_VERSION });
+        }
         const result = action === 'start' ? engine.start() : await engine.stop();
         log(`引擎 ${engine.id} ${action}: ${JSON.stringify(result)}`);
         return json(res, 200, { ok: true, ...result });
       }
+      if (req.method === 'POST' && /^\/api\/engines\/[\w-]+\/mode$/.test(p)) {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === p.split('/')[3]);
+        if (!engine) return json(res, 404, { ok: false, error: '未知引擎' });
+        return readBody(req).then(async (body) => {
+          const mode = normalizeEngineMode(body && body.mode);
+          if (!mode) return json(res, 400, { ok: false, error: 'mode 必须是 enhanced / normal / unmanaged' });
+          const next = writeEngineModes(sharedDir, { ...engineModes(), [engine.id]: mode });
+          if (mode === ENGINE_MODES.UNMANAGED && engine.isRunning()) await engine.stop();
+          log(`引擎 ${engine.id} 注入模式: ${mode}`);
+          return json(res, 200, { ok: true, mode, engineModes: next });
+        });
+      }
+      if (req.method === 'POST' && /^\/api\/engines\/[\w-]+\/launch-client$/.test(p)) {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const engine = engines.find((item) => item.id === p.split('/')[3]);
+        if (!engine) return json(res, 404, { ok: false, error: '未知引擎' });
+        const decision = resolveLaunchClient({ mode: engineModeFor(engineModes(), engine.id), installed: engine.config.installed });
+        if (!decision.ok) return json(res, 409, { ok: false, error: decision.error });
+        const record = readInstallMode(sharedDir);
+        const modeDecision = resolveManagerStartup(record, { adopt: options.adopt === true });
+        if (modeDecision.action === 'refuse') return json(res, 409, { ok: false, error: modeDecision.reason });
+        if (modeDecision.action === 'adopt') writeInstallMode(sharedDir, { mode: MODES.UNIFIED, version: MANAGER_VERSION });
+        if (!engine.isRunning()) engine.start();
+        const result = await engine.launchClient(decision.cdp);
+        const status = result.status === 202 ? 202 : (result.status === 0 ? 502 : result.status);
+        log(`引擎 ${engine.id} 启动客户端（${decision.mode}）: ${result.status}`);
+        return json(res, status, { ok: result.body && result.body.ok === true, cdp: decision.cdp, ...result.body });
+      }
       if (req.method === 'GET' && p === '/api/overview') {
         const record = readInstallMode(sharedDir);
+        const modes = engineModes();
         return json(res, 200, {
           ok: true,
           managerVersion: MANAGER_VERSION,
           mode: record && record.mode || null,
           modeVersion: record && record.version || null,
-          engines: await Promise.all(engines.map((engine) => engine.status())),
+          engines: await Promise.all(engines.map(async (engine) => ({
+            ...await engine.status(),
+            mode: engineModeFor(modes, engine.id),
+          }))),
         });
       }
       if (req.method === 'GET' && p === '/api/credits/summary') {
@@ -543,6 +689,7 @@ function openManagerWindow(port) {
 module.exports = {
   MANAGER_VERSION,
   ENGINE_IDS,
+  ENGINE_MODES,
   defaultManagerPort,
   engineConfigs,
   resolveManagerStartup,
@@ -554,4 +701,9 @@ module.exports = {
   createManagerServer,
   fetchEngineStatus,
   launchFormFromEnv,
+  normalizeEngineMode,
+  readEngineModes,
+  writeEngineModes,
+  engineModeFor,
+  resolveLaunchClient,
 };

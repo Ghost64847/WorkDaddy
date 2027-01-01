@@ -16,6 +16,12 @@ const {
   authorizeManagerMutation,
   tokenMatches,
   createManagerServer,
+  ENGINE_MODES,
+  normalizeEngineMode,
+  readEngineModes,
+  writeEngineModes,
+  engineModeFor,
+  resolveLaunchClient,
 } = require('../scripts/manager.js');
 const { readInstallMode } = require('../scripts/install-mode.js');
 const { PROFILE_UI_PORTS } = require('../scripts/ui-port.js');
@@ -197,4 +203,99 @@ test('manager spawn declares unified form with the canonical port and sqlite fla
   assert.match(source, /x-manager-token/);
   const daemon = read('daemon.js');
   assert.match(daemon, /resolveLaunchPermission\(readInstallMode\(sharedDataDir\(\)\), installModeLaunchForm\)/);
+});
+
+test('engine injection modes persist atomically and unknown values fall back to enhanced', t => {
+  const dir = fixture(t);
+  assert.deepEqual(readEngineModes(dir), {});
+  assert.equal(engineModeFor(readEngineModes(dir), 'workbuddy-cn'), 'enhanced');
+  writeEngineModes(dir, { 'workbuddy-cn': 'normal', 'workbuddy-ai': 'unmanaged', 'junk': 'enhanced' });
+  assert.deepEqual(readEngineModes(dir), { 'workbuddy-cn': 'normal', 'workbuddy-ai': 'unmanaged' });
+  writeEngineModes(dir, { 'codebuddy-intl': 'enhanced', 'workbuddy-cn': 'weird' });
+  const modes = readEngineModes(dir);
+  assert.equal(modes['codebuddy-intl'], 'enhanced');
+  assert.equal(modes['workbuddy-cn'], undefined);
+  assert.equal(normalizeEngineMode('weird'), null);
+  assert.equal(normalizeEngineMode('enhanced'), 'enhanced');
+  assert.deepEqual(Object.values(ENGINE_MODES).sort(), ['enhanced', 'normal', 'unmanaged']);
+});
+
+test('launch client decision honours the three-state mode and installation', () => {
+  assert.deepEqual(resolveLaunchClient({ mode: 'enhanced', installed: true }), { ok: true, cdp: true, mode: 'enhanced' });
+  assert.deepEqual(resolveLaunchClient({ mode: 'normal', installed: true }), { ok: true, cdp: false, mode: 'normal' });
+  assert.equal(resolveLaunchClient({ mode: 'unmanaged', installed: true }).ok, false);
+  assert.match(resolveLaunchClient({ mode: 'unmanaged', installed: true }).error, /不托管/);
+  assert.equal(resolveLaunchClient({ mode: 'enhanced', installed: false }).ok, false);
+  assert.match(resolveLaunchClient({ mode: 'enhanced', installed: false }).error, /未检测到/);
+  assert.deepEqual(resolveLaunchClient({ mode: null, installed: true }).cdp, true);
+});
+
+test('mode and launch-client routes persist state, stop unmanaged engines and forward engine responses', async t => {
+  const dir = fixture(t);
+  const token = 'test-token';
+  const launches = [];
+  let engineRunning = false;
+  const makeEngine = (config) => ({
+    id: config.id,
+    config,
+    isRunning: () => engineRunning,
+    start: () => { engineRunning = true; return { ok: true }; },
+    stop: async () => { engineRunning = false; return { ok: true }; },
+    launchClient: async (cdp) => { launches.push({ id: config.id, cdp }); return { status: 202, body: { ok: true, pending: true } }; },
+    status: async () => ({ id: config.id, name: config.name, uiPort: config.uiPort, installed: config.installed, supervised: engineRunning, apiOk: false, version: null, clientRunning: false, cdpConnected: false, needsDebugRelaunch: false, developmentAuth: false }),
+  });
+  const engines = [
+    makeEngine({ id: 'workbuddy-cn', name: 'WorkBuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' }),
+  ];
+  const { server } = await createManagerServer({ sharedDir: dir, token, engines, spawn: () => { throw new Error('not used'); }, fetchStatus: async () => null });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const request = (method, p, body, headers = {}) => new Promise((resolve, reject) => {
+    const payload = body == null ? null : JSON.stringify(body);
+    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers: { ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}), ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : {} }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+  const auth = { 'x-manager-token': token };
+  const badMode = await request('POST', '/api/engines/workbuddy-cn/mode', { mode: 'weird' }, auth);
+  assert.equal(badMode.status, 400);
+  const setNormal = await request('POST', '/api/engines/workbuddy-cn/mode', { mode: 'normal' }, auth);
+  assert.equal(setNormal.status, 200);
+  assert.equal(readEngineModes(dir)['workbuddy-cn'], 'normal');
+  const launchNormal = await request('POST', '/api/engines/workbuddy-cn/launch-client', {}, auth);
+  assert.equal(launchNormal.status, 202);
+  assert.deepEqual(launches, [{ id: 'workbuddy-cn', cdp: false }]);
+  assert.equal(engineRunning, true);
+  const setUnmanaged = await request('POST', '/api/engines/workbuddy-cn/mode', { mode: 'unmanaged' }, auth);
+  assert.equal(setUnmanaged.status, 200);
+  assert.equal(engineRunning, false);
+  const launchUnmanaged = await request('POST', '/api/engines/workbuddy-cn/launch-client', {}, auth);
+  assert.equal(launchUnmanaged.status, 409);
+  assert.match(launchUnmanaged.body.error, /不托管/);
+  const startUnmanaged = await request('POST', '/api/engines/workbuddy-cn/start', {}, auth);
+  assert.equal(startUnmanaged.status, 409);
+  const overview = await request('GET', '/api/overview');
+  assert.equal(overview.body.engines[0].mode, 'unmanaged');
+  const setEnhanced = await request('POST', '/api/engines/workbuddy-cn/mode', { mode: 'enhanced' }, auth);
+  assert.equal(setEnhanced.status, 200);
+  const launchEnhanced = await request('POST', '/api/engines/workbuddy-cn/launch-client', {}, auth);
+  assert.equal(launchEnhanced.status, 202);
+  assert.deepEqual(launches[1], { id: 'workbuddy-cn', cdp: true });
+});
+
+test('daemon exposes the launch route as a loopback action guarded against a running client', () => {
+  const daemon = read('daemon.js');
+  assert.match(daemon, /'\/api\/client\/launch'/);
+  assert.match(daemon, /p === '\/api\/client\/launch'/);
+  assert.match(daemon, /客户端已在运行；如需恢复调试端口请使用一键恢复/);
+  assert.match(daemon, /withCdp \? relaunchWorkBuddy\(\) : launchWorkBuddyWithoutCdp\(\)/);
+  assert.match(daemon, /function launchWorkBuddyWithoutCdp\(\)/);
+  assert.match(daemon, /getClientLaunchArgs\(DATA_DIR, PROFILE\.id, process\.platform\)/);
+  assert.match(daemon, /const DAEMON_BUILD_ID = 'release-1\.18\.0-unified-manager';/);
+  assert.doesNotMatch(daemon, /NODE_ENV = 'development'.*launchWorkBuddyWithoutCdp/);
 });

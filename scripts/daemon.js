@@ -212,6 +212,7 @@ const {
   fetchDailyProgress,
 } = require('./growth-daily.js');
 const { getProfile, profileDataDir, listInstalledModelSources, listProfiles, resolveProfileAppPath, sharedDataDir } = require('./profiles.js');
+const { readInstallMode, resolveLaunchPermission, launchFormFromEnv } = require('./install-mode.js');
 const plat = require('./platform.js');
 const { readWorkBuddyTarget, officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
@@ -299,6 +300,18 @@ const { runCompletionReport, probeAccountCompletion } = require('./completion-re
 const { createPrimaryAccountStore } = require('./primary-account.js');
 const PROFILE = getProfile();
 const DATA_DIR = defaultDataDir();
+
+// 安装形态互斥：共享根 installation-mode.json 与启动方声明（WBSWITCH_LAUNCH_FORM）
+// 不一致时拒绝启动。标记缺失或未声明形态时保持旧行为，对现有安装零影响。
+const installModeLaunchForm = launchFormFromEnv(process.env);
+const installModeConflict = resolveLaunchPermission(readInstallMode(sharedDataDir()), installModeLaunchForm);
+if (!installModeConflict.allowed) {
+  const message = `安装形态冲突：数据根已标记为 ${installModeConflict.conflict}，本次启动声明为 ${installModeLaunchForm}。` +
+    '请卸载其中一种形态，或在对应面板中执行形态切换。';
+  console.error('[install-mode] ' + message);
+  process.exit(0);
+}
+
 const codeBuddyFiles = PROFILE.kind === 'codebuddy' ? createCodeBuddyFiles({root: PROFILE.historyRoot, nativeRoot: PROFILE.dataRoot, sync:sessionSync, resolveAccountUid: uid => assertSessionAccountIdentity(uid)}) : null;
 if (codeBuddyFiles) sessionSync = codeBuddyFiles.sync;
 
@@ -772,8 +785,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         `.msg-center-badge`/`.msg-center-dot` 类名、额度锚定提醒依赖模型额度轮询易漏报
 //         （改为独立 30 秒轮询 `/api/quota-anchor`），并自愈状态缺失时遗留的更新端点拦截。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.5';
-const DAEMON_BUILD_ID = 'release-1.17.5-update-card-hide-badge-auto-anchor';
+// 1.18.0：新增安装形态标记（installation-mode.json）：独立版（unified）与分立版（split）
+//         共用数据根时按 WBSWITCH_LAUNCH_FORM 声明互斥，watchdog/daemon 启动前校验，
+//         冲突即拒绝启动（标记缺失或未声明形态保持旧行为）。
+const DAEMON_VERSION = '1.18.0';
+const DAEMON_BUILD_ID = 'release-1.18.0-unified-install-mode';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.

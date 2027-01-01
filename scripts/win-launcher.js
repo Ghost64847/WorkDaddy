@@ -63,6 +63,8 @@ process.env.WBSWITCH_APP_DIR = WORKDADDY_APP_DIR;
 const HOST = '127.0.0.1';
 const PROFILE_ID = process.env.WBSWITCH_PROFILE || 'workbuddy-cn';
 if (!process.env.WBSWITCH_PROFILE) process.env.WBSWITCH_PROFILE = PROFILE_ID;
+// 分立版启动器声明自身形态，供 daemon/watchdog 与共享根 installation-mode.json 做互斥校验。
+if (!process.env.WBSWITCH_LAUNCH_FORM) process.env.WBSWITCH_LAUNCH_FORM = 'split';
 const PROFILE = getProfile(PROFILE_ID);
 const WBS_BRAND = PROFILE.appName || 'WorkDaddy'; // 品牌显示名跟随 profile（WorkDaddy AI / WorkDaddy）
 const DATA_DIR =

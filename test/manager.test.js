@@ -22,6 +22,9 @@ const {
   writeEngineModes,
   engineModeFor,
   resolveLaunchClient,
+  resolveSessionMigration,
+  summarizeSessions,
+  buildSessionUploadBody,
 } = require('../scripts/manager.js');
 const { readInstallMode } = require('../scripts/install-mode.js');
 const { PROFILE_UI_PORTS } = require('../scripts/ui-port.js');
@@ -298,4 +301,100 @@ test('daemon exposes the launch route as a loopback action guarded against a run
   assert.match(daemon, /getClientLaunchArgs\(DATA_DIR, PROFILE\.id, process\.platform\)/);
   assert.match(daemon, /const DAEMON_BUILD_ID = 'release-1\.18\.0-unified-manager';/);
   assert.doesNotMatch(daemon, /NODE_ENV = 'development'.*launchWorkBuddyWithoutCdp/);
+});
+
+test('session migration decision honours kind, modes, ids and password', () => {
+  const okSource = { id: 'workbuddy-cn', name: 'WorkBuddy', kind: 'workbuddy', installed: true, mode: 'enhanced' };
+  const okTarget = { id: 'workbuddy-ai', name: 'WorkBuddy AI', kind: 'workbuddy', installed: true, mode: 'normal' };
+  const args = { sourceId: 'workbuddy-cn', targetId: 'workbuddy-ai', ids: ['a'], password: 'secret1', sourceEngine: okSource, targetEngine: okTarget };
+  assert.deepEqual(resolveSessionMigration(args).ok, true);
+  assert.match(resolveSessionMigration({ ...args, ids: [] }).error, /未选择会话/);
+  assert.match(resolveSessionMigration({ ...args, password: 'abc' }).error, /至少 4 位/);
+  assert.match(resolveSessionMigration({ ...args, sourceId: 'workbuddy-ai', targetId: 'workbuddy-ai' }).error, /同端会话/);
+  assert.match(resolveSessionMigration({ ...args, targetEngine: { ...okTarget, installed: false } }).error, /未安装/);
+  assert.match(resolveSessionMigration({ ...args, targetEngine: { ...okTarget, mode: 'unmanaged' } }).error, /不托管/);
+  const codeTarget = { id: 'codebuddy-cn', name: 'CodeBuddy CN', kind: 'codebuddy', installed: true, mode: 'enhanced' };
+  assert.match(resolveSessionMigration({ ...args, targetId: 'codebuddy-cn', targetEngine: codeTarget }).error, /跨产品族/);
+});
+
+test('session summaries flatten rows with per-engine caps', () => {
+  const rows = Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, title: 't' + i, totalBytes: 1024 * (i + 1) }));
+  const summary = summarizeSessions([
+    { profileId: 'workbuddy-cn', profileName: 'WorkBuddy', count: 60, sessions: rows },
+    { profileId: 'workbuddy-ai', profileName: 'WorkBuddy AI', error: '引擎不可达', sessions: [] },
+  ]);
+  assert.equal(summary.profiles[0].count, 60);
+  assert.equal(summary.profiles[0].sessions.length, 50);
+  assert.equal(summary.profiles[0].sessions[0].totalBytes, 1024);
+  assert.equal(summary.profiles[1].error, '引擎不可达');
+});
+
+test('session upload body frames metadata with a 4-byte big-endian prefix', () => {
+  const meta = { file: 'a.wds', password: 'p' };
+  const body = buildSessionUploadBody(meta, Buffer.from('ARCHIVE'));
+  const metaLen = body.readUInt32BE(0);
+  assert.equal(metaLen, Buffer.byteLength(JSON.stringify(meta)));
+  assert.deepEqual(JSON.parse(body.subarray(4, 4 + metaLen).toString('utf8')), meta);
+  assert.equal(body.subarray(4 + metaLen).toString(), 'ARCHIVE');
+});
+
+test('migrate route chains export into import and rejects same-engine or cross-kind moves', async t => {
+  const dir = fixture(t);
+  const token = 'test-token';
+  const calls = [];
+  let engineRunning = true;
+  const makeEngine = (config) => ({
+    id: config.id,
+    config,
+    isRunning: () => engineRunning,
+    start: () => ({ ok: true }),
+    stop: async () => ({ ok: true }),
+    fetchSessions: async () => ({ ok: true, count: 1, sessions: [{ id: 's1', title: 'demo', user_id: 'u1', status: 'done' }] }),
+    exportSessionsArchive: async ({ ids }) => { calls.push(['export', config.id, ids]); return { status: 200, count: ids.length, archive: Buffer.from('ARCHIVE-' + ids.join(',')) }; },
+    importSessionsArchive: async (body) => { calls.push(['import', config.id, body.toString('binary')]); return { status: 200, body: { ok: true, count: 1, imported: ['n1'], failed: 0, errors: [] } }; },
+    launchClient: async () => ({ status: 202, body: { ok: true } }),
+    status: async () => ({ id: config.id, name: config.name, uiPort: config.uiPort, installed: config.installed, supervised: engineRunning, apiOk: true, version: null, clientRunning: false, cdpConnected: false, needsDebugRelaunch: false, developmentAuth: false }),
+  });
+  const { server } = await createManagerServer({
+    sharedDir: dir, token,
+    engines: [
+      makeEngine({ id: 'workbuddy-cn', name: 'WorkBuddy', kind: 'workbuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' }),
+      makeEngine({ id: 'workbuddy-ai', name: 'WorkBuddy AI', kind: 'workbuddy', uiPort: 47833, dataDir: dir, installed: true, appPath: 'y' }),
+      makeEngine({ id: 'codebuddy-cn', name: 'CodeBuddy CN', kind: 'codebuddy', uiPort: 47834, dataDir: dir, installed: true, appPath: 'z' }),
+    ],
+    spawn: () => { throw new Error('not used'); },
+    fetchStatus: async () => null,
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const request = (method, p, payload, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: p, headers: { ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}), ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : {} }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+  const auth = { 'x-manager-token': token };
+  const overview = await request('GET', '/api/sessions/overview');
+  assert.equal(overview.status, 200);
+  assert.equal(overview.body.profiles[0].sessions[0].id, 's1');
+  assert.equal(overview.body.profiles[0].sessions[0].title, 'demo');
+  const same = await request('POST', '/api/sessions/migrate', JSON.stringify({ sourceId: 'workbuddy-cn', targetId: 'workbuddy-cn', ids: ['s1'], password: 'secret1' }), auth);
+  assert.equal(same.status, 409);
+  const crossKind = await request('POST', '/api/sessions/migrate', JSON.stringify({ sourceId: 'workbuddy-cn', targetId: 'codebuddy-cn', ids: ['s1'], password: 'secret1' }), auth);
+  assert.equal(crossKind.status, 409);
+  assert.match(crossKind.body.error, /跨产品族/);
+  const noToken = await request('POST', '/api/sessions/migrate', JSON.stringify({ sourceId: 'workbuddy-cn', targetId: 'workbuddy-ai', ids: ['s1'], password: 'secret1' }));
+  assert.equal(noToken.status, 403);
+  const okReq = await request('POST', '/api/sessions/migrate', JSON.stringify({ sourceId: 'workbuddy-cn', targetId: 'workbuddy-ai', ids: ['s1'], password: 'secret1', targetUid: 'u9' }), auth);
+  assert.equal(okReq.status, 200);
+  assert.equal(okReq.body.count, 1);
+  assert.deepEqual(calls[0], ['export', 'workbuddy-cn', ['s1']]);
+  const importedBody = Buffer.from(calls[1][2], 'binary');
+  const metaLen = importedBody.readUInt32BE(0);
+  assert.deepEqual(JSON.parse(importedBody.subarray(4, 4 + metaLen).toString('utf8')), { file: 'workdaddy-migrate.wds', password: 'secret1', targetUid: 'u9' });
+  assert.equal(importedBody.subarray(4 + metaLen).toString(), 'ARCHIVE-s1');
 });

@@ -42,6 +42,8 @@ const ENGINE_PROFILE_NAMES = {
 };
 const EXPIRING_SOON_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_MIGRATE_ARCHIVE_BYTES = 1024 * 1024 * 1024;
+const SESSIONS_PER_ENGINE_LIMIT = 50;
 
 /* ================= 引擎注入三态（每客户端独立） ================= */
 
@@ -100,6 +102,61 @@ function resolveLaunchClient({ mode, installed }) {
   if (normalized === ENGINE_MODES.UNMANAGED) return { ok: false, error: '该端为不托管模式，请先切换回增强或普通模式' };
   if (!installed) return { ok: false, error: '未检测到已安装的官方客户端' };
   return { ok: true, cdp: normalized === ENGINE_MODES.ENHANCED, mode: normalized };
+}
+
+/* ================= 跨端会话迁移（导出 → 导入链） ================= */
+
+/**
+ * 迁移决策：同引擎走面板内复制；WorkBuddy 与 CodeBuddy 会话结构不同，禁止直迁；
+ * 不托管/未安装拒绝；ids 与密码必填。
+ */
+function resolveSessionMigration({ sourceId, targetId, ids, password, sourceEngine, targetEngine }) {
+  if (!Array.isArray(ids) || !ids.length) return { ok: false, error: '未选择会话' };
+  if (typeof password !== 'string' || password.length < 4) return { ok: false, error: '请输入至少 4 位归档密码' };
+  if (!sourceEngine || !targetEngine) return { ok: false, error: '未知的源端或目标端' };
+  if (sourceId === targetId) return { ok: false, error: '同端会话请在对应客户端的 WorkDaddy 面板里复制' };
+  for (const engine of [sourceEngine, targetEngine]) {
+    if (!engine.installed) return { ok: false, error: `「${engine.name}」未安装官方客户端` };
+    if (engineModeFor({ [engine.id]: engine.mode }, engine.id) === ENGINE_MODES.UNMANAGED) {
+      return { ok: false, error: `「${engine.name}」为不托管模式` };
+    }
+  }
+  if (sourceEngine.kind !== targetEngine.kind) {
+    return { ok: false, error: 'WorkBuddy 与 CodeBuddy 的会话结构不同，暂不支持跨产品族直接迁移' };
+  }
+  return { ok: true };
+}
+
+function summarizeSessions(engineResults, { limit = SESSIONS_PER_ENGINE_LIMIT } = {}) {
+  const profiles = [];
+  for (const result of Array.isArray(engineResults) ? engineResults : []) {
+    if (!result || typeof result !== 'object') continue;
+    const rows = Array.isArray(result.sessions) ? result.sessions : [];
+    profiles.push({
+      profileId: result.profileId,
+      profileName: result.profileName || ENGINE_PROFILE_NAMES[result.profileId] || result.profileId,
+      error: result.error || null,
+      count: result.count != null ? result.count : rows.length,
+      sessions: rows.slice(0, limit).map((row) => ({
+        id: typeof row.id === 'string' ? row.id : '',
+        title: typeof row.custom_title === 'string' && row.custom_title ? row.custom_title
+          : typeof row.title === 'string' ? row.title : '(未命名)',
+        status: typeof row.status === 'string' ? row.status : '',
+        lastActivityAt: row.last_activity_at != null ? row.last_activity_at : row.updated_at || null,
+        totalBytes: Number.isFinite(Number(row.totalBytes)) ? Number(row.totalBytes) : null,
+      })).filter((row) => row.id),
+    });
+  }
+  return { profiles };
+}
+
+/** 引擎导入接口的分帧载荷：4 字节大端长度 + JSON 元数据 + 归档字节。 */
+function buildSessionUploadBody(meta, archive) {
+  const data = Buffer.from(JSON.stringify(meta || {}), 'utf8');
+  const prefix = Buffer.alloc(4);
+  prefix.writeUInt32BE(data.length);
+  const body = Buffer.concat([prefix, data, Buffer.isBuffer(archive) ? archive : Buffer.from(archive || '')]);
+  return body;
 }
 
 /* ================= 纯函数（供单测） ================= */
@@ -217,6 +274,7 @@ function engineConfigs(options = {}) {
     return {
       id,
       name: profile.name || ENGINE_PROFILE_NAMES[id],
+      kind: profile.kind,
       uiPort: PROFILE_UI_PORTS[id][0],
       dataDir: profileDataDir(profile),
       appPath,
@@ -329,6 +387,71 @@ function createEngineSupervisor(config, options = {}) {
     launchClient(cdp) {
       return postEngineJson(config.uiPort, '/api/client/launch', { cdp: cdp === true });
     },
+    /** 会话列表（range=all 表示不过滤时间）。 */
+    fetchSessions(range) {
+      return getEngineJson(config.uiPort, '/api/sessions?range=' + encodeURIComponent(range || '30d'), readEngineToken(config.dataDir));
+    },
+    /** 流式导出会话归档（非后台任务，直接返回归档字节与数量）。 */
+    exportSessionsArchive({ ids, password, includeAttachments } = {}, options = {}) {
+      const timeoutMs = options.timeoutMs || 10 * 60 * 1000;
+      const token = readEngineToken(config.dataDir);
+      const payload = JSON.stringify({ ids, password, includeAttachments: includeAttachments !== false });
+      return new Promise((resolve) => {
+        const req = http.request({
+          host: HOST, port: config.uiPort, path: '/api/sessions/export', method: 'POST', timeout: timeoutMs,
+          headers: {
+            'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+            ...(token ? { 'X-WorkDaddy-Token': token } : {}),
+          },
+        }, (res) => {
+          if (res.statusCode !== 200) {
+            let data = '';
+            res.on('data', (c) => { data += c; });
+            res.on('end', () => {
+              let parsed = {}; try { parsed = JSON.parse(data); } catch (_) {}
+              resolve({ status: res.statusCode, error: parsed.error || `引擎返回 ${res.statusCode}` });
+            });
+            return;
+          }
+          const count = parseInt(res.headers['x-workdaddy-count'] || '0', 10) || 0;
+          const chunks = [];
+          let bytes = 0;
+          res.on('data', (chunk) => {
+            bytes += chunk.length;
+            if (bytes > MAX_MIGRATE_ARCHIVE_BYTES) { req.destroy(); resolve({ status: 413, error: '归档超出迁移大小上限' }); return; }
+            chunks.push(chunk);
+          });
+          res.on('end', () => resolve({ status: 200, count, archive: Buffer.concat(chunks) }));
+        });
+        req.on('timeout', () => { req.destroy(); resolve({ status: 0, error: '导出超时' }); });
+        req.on('error', (error) => resolve({ status: 0, error: String((error && error.message) || error) }));
+        req.end(payload);
+      });
+    },
+    /** 分帧上传归档到目标引擎 /api/sessions/import。 */
+    importSessionsArchive(archiveBody, options = {}) {
+      const timeoutMs = options.timeoutMs || 10 * 60 * 1000;
+      const token = readEngineToken(config.dataDir);
+      return new Promise((resolve) => {
+        const req = http.request({
+          host: HOST, port: config.uiPort, path: '/api/sessions/import', method: 'POST', timeout: timeoutMs,
+          headers: {
+            'Content-Type': 'application/octet-stream', 'Content-Length': archiveBody.length,
+            ...(token ? { 'X-WorkDaddy-Token': token } : {}),
+          },
+        }, (res) => {
+          let data = '';
+          res.on('data', (c) => { data += c; });
+          res.on('end', () => {
+            let parsed = {}; try { parsed = JSON.parse(data); } catch (_) {}
+            resolve({ status: res.statusCode, body: parsed });
+          });
+        });
+        req.on('timeout', () => { req.destroy(); resolve({ status: 0, body: { ok: false, error: '导入超时' } }); });
+        req.on('error', (error) => resolve({ status: 0, body: { ok: false, error: String((error && error.message) || error) } }));
+        req.end(archiveBody);
+      });
+    },
   };
 }
 
@@ -347,8 +470,26 @@ function fetchEngineStatus(port, options = {}) {
   });
 }
 
-function postEngineJson(port, requestPath, body, options = {}) {
-  const timeoutMs = options.timeoutMs || 20000;
+function getEngineJson(port, requestPath, token, options = {}) {
+  const timeoutMs = options.timeoutMs || 8000;
+  return new Promise((resolve) => {
+    const req = http.get({
+      host: HOST, port, path: requestPath, timeout: timeoutMs,
+      headers: token ? { 'X-WorkDaddy-Token': token } : {},
+    }, (res) => {
+      let data = '';
+      res.on('data', (chunk) => { data += chunk; });
+      res.on('end', () => {
+        if (res.statusCode !== 200) return resolve(null);
+        try { resolve(JSON.parse(data)); } catch (_) { resolve(null); }
+      });
+    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
+    req.on('error', () => resolve(null));
+  });
+}
+
+function postEngineJson(port, requestPath, body, options = {}) {  const timeoutMs = options.timeoutMs || 20000;
   return new Promise((resolve) => {
     const payload = JSON.stringify(body || {});
     const req = http.request({
@@ -458,6 +599,22 @@ button:disabled { opacity:.5; cursor:default; }
   <div class="tot" id="totals">—</div>
   <table id="credits"><thead><tr><th>端</th><th>账号</th><th>积分</th><th>临期（7 天内）</th><th>今日消耗</th></tr></thead>
   <tbody id="creditRows"><tr><td colspan="5" class="muted">—</td></tr></tbody></table></div>
+<div class="card"><b>会话迁移</b> <span class="muted">（同产品族内导出 → 导入，归档经密码加密）</span>
+  <button id="migrateRefresh">刷新列表</button>
+  <table id="sessions"><thead><tr><th>端</th><th>会话（点击加入迁移）</th><th>大小</th></tr></thead>
+  <tbody id="sessionRows"><tr><td colspan="3" class="muted">—</td></tr></tbody></table>
+  <div style="margin-top:8px">
+    源端 <select id="migrateSource"></select>
+    目标端 <select id="migrateTarget"></select>
+    归档密码 <input id="migratePassword" type="password" size="12">
+    目标账号 uid（可选） <input id="migrateUid" size="16">
+    <label class="mode"><input id="migrateNoAttachments" type="checkbox">不含附件</label>
+    <button id="migrateRun">迁移所选</button>
+    <span id="migrateStatus" class="muted"></span>
+  </div>
+  <textarea id="migrateIds" rows="2" style="width:100%;margin-top:6px" placeholder="会话 ID（点击上方会话自动填入，逗号分隔）"></textarea>
+  <div class="muted">说明：仅支持同产品族（WorkBuddy ↔ WorkBuddy AI）；CodeBuddy 端暂不参与迁移。目标端会把会话复制为新 ID，不改动源端。</div>
+</div>
 <script>
 const TOKEN = ${JSON.stringify(token)};
 const $ = (id) => document.getElementById(id);
@@ -500,6 +657,47 @@ async function loadOverview() {
     };
   });
 }
+let sessionData = { profiles: [] };
+async function loadSessions() {
+  const box = $('sessionRows');
+  box.innerHTML = '<tr><td colspan="3" class="muted">加载中…</td></tr>';
+  try {
+    const data = await api('/api/sessions/overview');
+    sessionData = data;
+    const rows = [];
+    for (const p of data.profiles) {
+      if (p.error) rows.push('<tr><td>' + p.profileName + '</td><td colspan="2" class="err nowrap">' + p.error + '</td></tr>');
+      for (const s of p.sessions) {
+        rows.push('<tr><td>' + p.profileName + '</td><td class="nowrap"><a href="#" data-sid="' + s.id + '" data-spname="' + p.profileName + '">' + s.title + '</a></td><td class="muted">' + (s.totalBytes != null ? (s.totalBytes / 1048576).toFixed(1) + ' MB' : '—') + '</td></tr>');
+      }
+    }
+    box.innerHTML = rows.join('') || '<tr><td colspan="3" class="muted">各端暂无近期会话</td></tr>';
+    box.querySelectorAll('[data-sid]').forEach((a) => {
+      a.onclick = (ev) => { ev.preventDefault(); $('migrateIds').value = ($('migrateIds').value ? $('migrateIds').value + ', ' : '') + a.dataset.sid; };
+    });
+    const options = data.profiles.map((p) => '<option value="' + p.profileId + '">' + p.profileName + '</option>').join('');
+    $('migrateSource').innerHTML = options; $('migrateTarget').innerHTML = options;
+    if (!$('migrateSource').value && data.profiles.length) $('migrateSource').value = data.profiles[0].profileId;
+    if (data.profiles.length > 1) $('migrateTarget').value = data.profiles[1].profileId;
+  } catch (e) { box.innerHTML = '<tr><td colspan="3" class="err">' + e.message + '</td></tr>'; }
+}
+$('migrateRun').onclick = () => {
+  const ids = $('migrateIds').value.split(/[,\s]+/).map(s => s.trim()).filter(Boolean);
+  const payload = {
+    sourceId: $('migrateSource').value, targetId: $('migrateTarget').value, ids,
+    password: $('migratePassword').value, targetUid: $('migrateUid').value || undefined,
+    includeAttachments: !$('migrateNoAttachments').checked,
+  };
+  if (!ids.length) return alert('请先从会话列表点击要迁移的会话');
+  if (payload.password && payload.password.length < 4) return alert('归档密码至少 4 位');
+  if (payload.sourceId === payload.targetId) return alert('源端与目标端相同；同端复制请在对应面板操作');
+  $('migrateRun').disabled = true; $('migrateStatus').textContent = '导出并导入中，请稍候…';
+  api('/api/sessions/migrate', { method: 'POST', body: JSON.stringify(payload) })
+    .then((data) => { $('migrateStatus').textContent = '完成：导入 ' + data.count + ' 个，失败 ' + (data.failed || 0) + ' 个'; loadSessions(); })
+    .catch((e) => { $('migrateStatus').textContent = ''; alert(e.message); })
+    .finally(() => { $('migrateRun').disabled = false; });
+};
+$('migrateRefresh').onclick = loadSessions;
 async function loadCredits() {
   $('refreshCredits').disabled = true;
   try {
@@ -523,6 +721,7 @@ async function loadCredits() {
 $('refreshCredits').onclick = loadCredits;
 loadOverview().catch((e) => { $('engineRows').innerHTML = '<tr><td colspan="8" class="err">' + e.message + '</td></tr>'; });
 loadCredits().catch(() => {});
+loadSessions().catch(() => {});
 setInterval(loadOverview, 5000);
 </script></body></html>`;
 }
@@ -603,6 +802,39 @@ async function createManagerServer(options = {}) {
         const status = result.status === 202 ? 202 : (result.status === 0 ? 502 : result.status);
         log(`引擎 ${engine.id} 启动客户端（${decision.mode}）: ${result.status}`);
         return json(res, status, { ok: result.body && result.body.ok === true, cdp: decision.cdp, ...result.body });
+      }
+      if (req.method === 'GET' && p === '/api/sessions/overview') {
+        const range = url.searchParams.get('range') || '30d';
+        const results = await Promise.all(engines.map(async (engine) => {
+          const data = await engine.fetchSessions(range);
+          if (!data || !data.ok) return { profileId: engine.id, profileName: engine.config.name, error: '引擎不可达或未运行', sessions: [] };
+          return { profileId: engine.id, profileName: engine.config.name, count: data.count, sessions: data.sessions };
+        }));
+        return json(res, 200, { ok: true, ...summarizeSessions(results) });
+      }
+      if (req.method === 'POST' && p === '/api/sessions/migrate') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        return readBody(req).then(async (body) => {
+          const ids = Array.isArray(body && body.ids) ? body.ids.filter((id) => typeof id === 'string' && id.trim()) : [];
+          const sourceEngine = engines.find((item) => body && item.id === body.sourceId);
+          const targetEngine = engines.find((item) => body && item.id === body.targetId);
+          const modes = engineModes();
+          const decision = resolveSessionMigration({
+            sourceId: body && body.sourceId, targetId: body && body.targetId, ids, password: body && body.password,
+            sourceEngine: sourceEngine && { ...sourceEngine.config, mode: engineModeFor(modes, sourceEngine.id), supervised: sourceEngine.isRunning() },
+            targetEngine: targetEngine && { ...targetEngine.config, mode: engineModeFor(modes, targetEngine.id), supervised: targetEngine.isRunning() },
+          });
+          if (!decision.ok) return json(res, 409, { ok: false, error: decision.error });
+          if (!sourceEngine.isRunning()) sourceEngine.start();
+          if (!targetEngine.isRunning()) targetEngine.start();
+          const exported = await sourceEngine.exportSessionsArchive({ ids, password: body.password, includeAttachments: body.includeAttachments !== false });
+          if (exported.status !== 200) return json(res, exported.status === 0 ? 502 : exported.status, { ok: false, error: exported.error || '导出失败' });
+          const upload = buildSessionUploadBody({ file: 'workdaddy-migrate.wds', password: body.password, targetUid: typeof body.targetUid === 'string' ? body.targetUid : undefined }, exported.archive);
+          const imported = await targetEngine.importSessionsArchive(upload);
+          if (imported.status !== 200) return json(res, imported.status === 0 ? 502 : imported.status, { ok: false, error: imported.body && imported.body.error || '导入失败' });
+          log(`会话迁移 ${body.sourceId} → ${body.targetId}: 导入 ${imported.body.count || 0} 个`);
+          return json(res, 200, { ok: true, sourceCount: exported.count, ...imported.body });
+        });
       }
       if (req.method === 'GET' && p === '/api/overview') {
         const record = readInstallMode(sharedDir);
@@ -706,4 +938,7 @@ module.exports = {
   writeEngineModes,
   engineModeFor,
   resolveLaunchClient,
+  resolveSessionMigration,
+  summarizeSessions,
+  buildSessionUploadBody,
 };

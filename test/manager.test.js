@@ -477,6 +477,7 @@ test('storage overview uses engine usage, caches it and routes cleanup to suppor
   const auth = { 'x-manager-token': token };
   const first = await request('GET', '/api/storage/overview');
   assert.equal(first.status, 200);
+  // 能力开关随平台注入：本服务器显式声明 win32，与 runner 平台无关。
   assert.equal(first.body.profiles[0].cleanupSupported, true);
   assert.equal(first.body.profiles[1].cleanupSupported, false);
   assert.equal(first.body.totals.bytes, 4096);
@@ -489,4 +490,29 @@ test('storage overview uses engine usage, caches it and routes cleanup to suppor
   assert.equal(unsupported.status, 400);
   const noToken = await request('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}');
   assert.equal(noToken.status, 403);
+
+  // 非 Windows 平台：清理能力整体关闭，路由 400。
+  const { server: linuxServer } = await createManagerServer({
+    sharedDir: fixture(t), token,
+    platform: 'linux',
+    engines: [makeEngine({ id: 'workbuddy-cn', name: 'WorkBuddy', kind: 'workbuddy', uiPort: 47832, dataDir: dir, installed: true, appPath: 'x' })],
+    spawn: () => { throw new Error('not used'); },
+    fetchStatus: async () => null,
+  });
+  await new Promise((resolve) => linuxServer.listen(0, '127.0.0.1', resolve));
+  const linuxPort = linuxServer.address().port;
+  t.after(() => new Promise((resolve) => linuxServer.close(resolve)));
+  const linuxRequest = (method, p, payload, headers = {}) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: linuxPort, method, path: p, headers: { ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}), ...headers } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => resolve({ status: res.statusCode, body: data ? JSON.parse(data) : {} }));
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+  const linuxOverview = await linuxRequest('GET', '/api/storage/overview');
+  assert.equal(linuxOverview.body.profiles[0].cleanupSupported, false);
+  const linuxCleanup = await linuxRequest('POST', '/api/engines/workbuddy-cn/cleanup-temp', '{}', auth);
+  assert.equal(linuxCleanup.status, 400);
 });

@@ -32,7 +32,10 @@ test('uid pattern, auth file resolution and domain matching', () => {
   assert.equal(CLI_UID_PATTERN.test('../escape'), false);
   assert.equal(resolveCliAuthFile({ extensionAuth: 'E', env: {} }), path.join('E', 'Tencent-Cloud.coding-copilot.info'));
   assert.equal(resolveCliAuthFile({ extensionAuth: 'E', env: { CODEBUDDY_AUTH_ID: 'Foo.bar' } }), path.join('E', 'Foo.bar.info'));
-  assert.equal(resolveCliAuthFile({ extensionAuth: 'E', env: { CODEBUDDY_AUTH_FILE_PATH: 'C:\\explicit\\cli.info' } }), path.resolve('C:\\explicit\\cli.info'));
+  // 显式路径必须是平台绝对路径：Windows 用盘符，POSIX 用 / 开头。
+  const explicitPath = process.platform === 'win32' ? 'C:\\explicit\\cli.info' : '/explicit/cli.info';
+  assert.equal(resolveCliAuthFile({ extensionAuth: 'E', env: { CODEBUDDY_AUTH_FILE_PATH: explicitPath } }), path.resolve(explicitPath));
+  assert.equal(resolveCliAuthFile({ extensionAuth: 'E', env: { CODEBUDDY_AUTH_FILE_PATH: 'relative/cli.info' } }), path.join('E', 'Tencent-Cloud.coding-copilot.info'));
   assert.equal(resolveCliAuthFile({ extensionAuth: '', env: {} }), '');
   assert.equal(sessionDomainMatchesCodeBuddyCn(SESSION('u', 'https://www.codebuddy.cn')), true);
   assert.equal(sessionDomainMatchesCodeBuddyCn(SESSION('u', 'https://www.workbuddy.cn')), false);

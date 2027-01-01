@@ -1017,7 +1017,8 @@ async function createManagerServer(options = {}) {
         return json(res, 200, { ok: true });
       }
       if (req.method === 'GET' && p === '/api/storage/overview') {
-        const cleanupSupportedIds = process.platform === 'win32' ? ['workbuddy-cn', 'workbuddy-ai'] : [];
+        const platform = options.platform || process.platform;
+        const cleanupSupportedIds = platform === 'win32' ? ['workbuddy-cn', 'workbuddy-ai'] : [];
         const results = engines.map((engine) => {
           try {
             const usage = engine.storageUsage();
@@ -1032,7 +1033,8 @@ async function createManagerServer(options = {}) {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         const engine = engines.find((item) => item.id === p.split('/')[3]);
         if (!engine) return json(res, 404, { ok: false, error: '未知引擎' });
-        if (!['workbuddy-cn', 'workbuddy-ai'].includes(engine.id) || process.platform !== 'win32') {
+        const platform = options.platform || process.platform;
+        if (!['workbuddy-cn', 'workbuddy-ai'].includes(engine.id) || platform !== 'win32') {
           return json(res, 400, { ok: false, error: '仅 Windows 的 WorkBuddy / WorkBuddy AI 支持临时文件清理' });
         }
         storageCache.delete(engine.id);

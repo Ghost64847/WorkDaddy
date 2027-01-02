@@ -82,9 +82,16 @@ const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
 const PROFILE_CDP_PORTS = {
   'workbuddy-cn': [9222, 9226, 9227, 9228, 9229, 9230, 9231, 9232],
   'workbuddy-ai': [9223, 9233, 9234, 9235, 9236, 9237, 9238, 9239],
-  'codebuddy-cn': [9224],
-  'codebuddy-intl': [9225],
+  'codebuddy-cn': [9224, 9240, 9241, 9242, 9243, 9244, 9245, 9246],
+  'codebuddy-intl': [9225, 9247, 9248, 9249, 9250, 9251, 9252, 9253],
 };
+// 其它 profile 的固定端口池：cdp-port.json 里的端口如果落在这些端口上，
+// 说明是历史串用/误写，不能当作本 profile 的动态端口采信。
+const OTHER_PROFILE_CDP_PORTS = new Set(
+  Object.entries(PROFILE_CDP_PORTS)
+    .filter(([id]) => id !== PROFILE.id)
+    .flatMap(([, ports]) => ports)
+);
 const DEFAULT_CDP_PORT = Number(PROFILE.cdp && PROFILE.cdp.port) || (PROFILE_CDP_PORTS[PROFILE.id] || [9222])[0];
 const cliCdpPort = process.argv.find((arg) => /^--cdp-port=\d+$/i.test(arg));
 const HAS_EXPLICIT_CDP_PORT = Boolean(process.env.WBSWITCH_CDP_PORT || cliCdpPort);
@@ -284,11 +291,41 @@ function cdpPortCandidates() {
   const result = [];
   const profilePorts = PROFILE_CDP_PORTS[PROFILE.id] || [DEFAULT_CDP_PORT];
   const add = (port) => { if (validCdpPort(port) && !result.includes(port)) result.push(port); };
-  if (HAS_EXPLICIT_CDP_PORT || profilePorts.includes(CDP_PORT) || CDP_PORT_DYNAMIC) add(CDP_PORT);
+  if (HAS_EXPLICIT_CDP_PORT) add(CDP_PORT);
   const savedPort = readCdpPortFile();
-  if (profilePorts.includes(savedPort)) add(savedPort);
+  // 采信 cdp-port.json 上次实际使用的端口，包括固定端口耗尽后回退到的系统动态端口
+  // （issue #65：Code CN 固定池只有 9224，落到动态端口后旧逻辑完全看不到该端口，
+  // 更新重启时把仍带 CDP 的旧实例误判为「无 CDP」并尝试结束）。其它 profile 的固定
+  // 端口仍然拒绝，避免串用。
+  if (validCdpPort(savedPort) && (profilePorts.includes(savedPort) || !OTHER_PROFILE_CDP_PORTS.has(savedPort))) {
+    add(savedPort);
+  }
+  if (profilePorts.includes(CDP_PORT) || CDP_PORT_DYNAMIC) add(CDP_PORT);
   for (const port of profilePorts) add(port);
   return result;
+}
+
+// 从同 profile 运行中进程的命令行读取实际 --remote-debugging-port（只读诊断，不结束进程）。
+function runningCdpPortsFromProcesses(binary = null) {
+  const ports = [];
+  try {
+    for (const proc of workBuddyProcesses(binary)) {
+      const port = processCdpPort(proc);
+      if (validCdpPort(port) && !ports.includes(port)) ports.push(port);
+    }
+  } catch (error) {
+    log('读取运行中 WorkBuddy 调试端口失败: ' + error.message);
+  }
+  return ports;
+}
+
+// 候选端口里没有命中时，再探测运行中实例命令行里的动态端口，并用 CDP 归属校验确认。
+async function discoverRunningWorkBuddyCdpPort(binary = null) {
+  const ports = runningCdpPortsFromProcesses(binary);
+  for (const port of ports) {
+    if (await isWorkBuddyCdpAt(port, binary)) return port;
+  }
+  return 0;
 }
 
 function portOpen(port) {
@@ -404,6 +441,17 @@ async function configureCdpPort() {
       log('发现 WorkBuddy CDP 端口: ' + port);
       return port;
     }
+  }
+  // 固定端口与 cdp-port.json 都未命中时，从运行中同 profile 进程命令行读取实际
+  // 动态调试端口并校验归属后复用，避免误判「已运行但没有 CDP」而重启失败。
+  const discoveredPort = await discoverRunningWorkBuddyCdpPort();
+  if (discoveredPort) {
+    CDP_PORT = discoveredPort;
+    CDP_PORT_DYNAMIC = true;
+    process.env.WBSWITCH_CDP_PORT = String(discoveredPort);
+    writeCdpPortFile(discoveredPort);
+    log('发现运行中 WorkBuddy 实际 CDP 端口: ' + discoveredPort);
+    return discoveredPort;
   }
   for (const port of cdpPortCandidates()) {
     // TCP connect 对无响应的残留 socket 可能返回超时并误报空闲；bind 才能确认新进程能否监听。
@@ -1458,7 +1506,10 @@ function stopNativeWorkBuddy() {
   const result = runNativeHelper(['--terminate-workbuddy', '--profile', PROFILE.id], { timeout: 60000 });
   if (result.status !== 0) {
     const detail = String(result.stderr || '').trim();
-    const error = new Error('无法精确重启当前 WorkBuddy（错误码 ' + result.status + '）' + (detail ? ': ' + detail : ''));
+    const guidance = result.status === 11
+      ? '；旧实例可能以管理员权限运行，或运行在动态 CDP 端口上，请完全退出旧实例后重试'
+      : '';
+    const error = new Error('无法精确重启当前 WorkBuddy（错误码 ' + result.status + '）' + (detail ? ': ' + detail : '') + guidance);
     error.exitCode = result.status;
     throw error;
   }
@@ -1899,7 +1950,22 @@ async function nativeStartupMain() {
       if (await isWorkBuddyCdp()) return true;
       if (nativeWorkBuddyRunning()) {
         log('WorkBuddy 已运行但没有 CDP，按当前 profile 的唯一真实路径精确重启');
-        stopNativeWorkBuddy();
+        try {
+          stopNativeWorkBuddy();
+        } catch (error) {
+          // 结束旧实例被拒绝（如错误码 11 权限不足）：先从同 profile 进程命令行读取
+          // 实际调试端口，能通过 CDP 归属校验就直接接管注入，不让整个启动失败退出。
+          const reusedPort = await discoverRunningWorkBuddyCdpPort(wb);
+          if (reusedPort) {
+            CDP_PORT = reusedPort;
+            CDP_PORT_DYNAMIC = true;
+            process.env.WBSWITCH_CDP_PORT = String(reusedPort);
+            writeCdpPortFile(reusedPort);
+            log('结束旧实例失败，改用运行中实例的实际 CDP 端口接管: ' + reusedPort);
+            return true;
+          }
+          throw error;
+        }
         await sleep(1000);
       }
       return waitForWorkBuddyCdpNative(wb);

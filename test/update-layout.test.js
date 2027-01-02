@@ -873,7 +873,7 @@ test('portable Windows daemon never checks or applies installer updates', () => 
   const daemon = read('daemon.js');
   assert.match(daemon, /IS_PORTABLE_WIN = IS_WIN && fs\.existsSync\(path\.join\(WORKDADDY_DIR_WIN, 'WorkDaddy\.portable'\)\)/);
   assert.match(daemon, /if \(IS_PORTABLE_WIN && \['\/api\/update-download', '\/api\/update-apply'\]\.includes\(p\)\)/);
-  assert.match(daemon, /if \(!IS_PORTABLE_WIN\) \{\s*setTimeout\(\(\) => \{ if \(readUpdatePrefs\(\)\.autoCheckEnabled\) checkUpdate\(true\)/);
+  assert.match(daemon, /if \(!IS_PORTABLE_WIN && !UNIFIED_UPDATE_MANAGED\) \{\s*setTimeout\(\(\) => \{ if \(readUpdatePrefs\(\)\.autoCheckEnabled\) checkUpdate\(true\)/);
   assert.match(daemon, /if \(IS_PORTABLE_WIN\) return Promise\.resolve\(updateState\);/);
 });
 

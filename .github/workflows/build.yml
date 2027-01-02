@@ -176,6 +176,9 @@ jobs:
         run: |
           set -euo pipefail
           version="$(grep -m1 -o "DAEMON_VERSION = '[^']*'" scripts/daemon.js | cut -d"'" -f2)"
+          for expected in "WorkDaddy-${version}.dmg" "WorkDaddy-AI-${version}.dmg" "WorkDaddy-Code-CN-${version}.dmg" "WorkDaddy-Code-${version}.dmg" "WorkDaddy-Unified-${version}.dmg"; do
+            [ -f "release/macos/$expected" ] || { echo "::error::缺少 macOS 产物 $expected"; exit 1; }
+          done
           mount="$(mktemp -d)"
           for dmg in release/macos/*-"$version".dmg; do
             hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
@@ -264,7 +267,7 @@ jobs:
             "WorkDaddy-Code-CN-Setup-$version.exe", "WorkDaddy-Code-Setup-$version.exe",
             "WorkDaddy-Portable-$version.zip", "WorkDaddy-AI-Portable-$version.zip",
             "WorkDaddy-Code-CN-Portable-$version.zip", "WorkDaddy-Code-Portable-$version.zip",
-            "WorkDaddy-Unified-Portable-$version.zip"
+            "WorkDaddy-Unified-Setup-$version.exe", "WorkDaddy-Unified-Portable-$version.zip"
           )
           $actual = @(Get-ChildItem -LiteralPath release\windows -File | ForEach-Object Name)
           if (@(Compare-Object $expected $actual).Count -ne 0) {
@@ -282,7 +285,7 @@ jobs:
             Expand-Archive -LiteralPath "release\windows\$name-Portable-$version.zip" -DestinationPath $extract -Force
             $requiredFiles = @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'scripts\runtime\node\node.exe')
             if ($profile -ne 'unified') { $requiredFiles += 'WorkDaddyLauncher.exe' }
-            else { $requiredFiles += 'scripts\manager.js' }
+            else { $requiredFiles += 'scripts\manager.js'; $requiredFiles += 'scripts\runtime\win\WorkDaddyJobHost.exe' }
             foreach ($file in $requiredFiles) {
               if (-not (Test-Path -LiteralPath (Join-Path $extract $file) -PathType Leaf)) { throw "$name ZIP 缺少 $file" }
             }
@@ -310,6 +313,7 @@ jobs:
             release/windows/WorkDaddy-AI-Portable-*.zip
             release/windows/WorkDaddy-Code-CN-Portable-*.zip
             release/windows/WorkDaddy-Code-Portable-*.zip
+            release/windows/WorkDaddy-Unified-Setup-*.exe
             release/windows/WorkDaddy-Unified-Portable-*.zip
           if-no-files-found: error
           retention-days: 14

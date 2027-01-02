@@ -79,7 +79,7 @@ test('Windows release builds four split profiles plus the unified package and up
   for (const name of [
     'WorkDaddy-Setup', 'WorkDaddy-AI-Setup', 'WorkDaddy-Code-CN-Setup', 'WorkDaddy-Code-Setup',
     'WorkDaddy-Portable', 'WorkDaddy-AI-Portable', 'WorkDaddy-Code-CN-Portable', 'WorkDaddy-Code-Portable',
-    'WorkDaddy-Unified-Portable',
+    'WorkDaddy-Unified-Setup', 'WorkDaddy-Unified-Portable',
   ]) {
     assert.ok(build.includes(name + '-$version'), `Windows 产物清单缺少 ${name}`);
     assert.ok(build.includes('release/windows/' + name + '-*.'),

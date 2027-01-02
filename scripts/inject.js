@@ -3310,6 +3310,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     // —— 独立版总控「启动客户端」路由（daemon 侧校验/报错文案） ——
     '客户端已在运行；如需恢复调试端口请使用一键恢复': 'Client is already running; use one-click relaunch to restore the debug port',
     '普通模式': 'Normal mode', '(空)': '(empty)',
+    // —— 独立版统一更新通道（daemon 侧提示文案） ——
+    '更新由独立版总控统一管理': 'Updates are managed centrally by the standalone manager',
+    '独立版更新由独立版总控统一管理': 'Standalone edition updates are managed by the standalone manager',
     // —— 第十六批：自动化「新建任务」指定工作区（daemon 侧校验/报错文案） ——
     '工作区': 'Workspace', '(无)': '(none)',
     // —— 第十七批：会话排序/归档与更新线路测速 ——

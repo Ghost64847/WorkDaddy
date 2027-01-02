@@ -104,17 +104,13 @@ function Invoke-WindowsInstallerBuild {
   $packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='WorkDaddy-Code-CN'; 'codebuddy-intl'='WorkDaddy-Code'; 'unified'='WorkDaddy-Unified'})[$Profile]
   $setup = Join-Path $OutputDirectory "$packageName-Setup-$ReleaseVersion.exe"
   $portable = Join-Path $OutputDirectory "$packageName-Portable-$ReleaseVersion.zip"
+  if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
+    throw "未找到生成的安装包: $setup"
+  }
   if (-not (Test-Path -LiteralPath $portable -PathType Leaf)) {
     throw "未找到生成的便携包: $portable"
   }
-  if ($Profile -ne 'unified') {
-    if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) {
-      throw "未找到生成的安装包: $setup"
-    }
-    return $setup, $portable
-  }
-  # unified 独立版当前仅发布便携 ZIP，没有 Setup.exe。
-  return $portable
+  return $setup, $portable
 }
 
 try {

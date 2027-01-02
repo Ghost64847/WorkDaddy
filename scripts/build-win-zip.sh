@@ -85,6 +85,12 @@ echo "==> 编译原生 Windows 启动器"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 "$GO_BIN" build -trimpath \
   -ldflags '-s -w -H=windowsgui' -o "$NATIVE_LAUNCHER" ./scripts/windows-native/main.go
 test -s "$NATIVE_LAUNCHER"
+# Job Object 宿主：独立版总控崩溃/被结束时内核清理全部引擎进程（KILL_ON_JOB_CLOSE）。
+JOBHOST_BIN="$NODE_CACHE/WorkDaddyJobHost.exe"
+echo "==> 编译 Job Object 宿主（独立版引擎托管）"
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 "$GO_BIN" build -trimpath \
+  -ldflags '-s -w -H=windowsgui' -o "$JOBHOST_BIN" ./scripts/windows-native/jobhost/main.go
+test -s "$JOBHOST_BIN"
 NODE_ARCHIVE_PATH="${WORKDADDY_NODE_ARCHIVE:-$NODE_CACHE/$NODE_ARCHIVE}"
 if [ ! -f "$NODE_ARCHIVE_PATH" ]; then
   echo "==> 下载 Node.js v${NODE_VERSION} Windows x64 运行时"
@@ -154,13 +160,13 @@ fi
 cp scripts/Start-WorkDaddy.cmd "$STAGE/Start-WorkDaddy.cmd"
 cp scripts/Stop-WorkDaddy.cmd "$STAGE/Stop-WorkDaddy.cmd"
 printf 'portable\n' > "$STAGE/WorkDaddy.portable"
-# unified 独立版：启动入口改为总控 manager（免安装，node 运行时在 scripts/runtime/node）。
+# unified 独立版：启动入口改为总控 manager（Job Object 宿托管，node 运行时在 scripts/runtime/node）。
 if [ "$PROFILE" = "unified" ]; then
   cat > "$STAGE/Start-WorkDaddy.cmd" <<'EOF'
 @echo off
 setlocal
 set "HERE=%~dp0"
-"%HERE%scripts\runtime\node\node.exe" "%HERE%scripts\manager.js" --open
+"%HERE%scripts\runtime\win\WorkDaddyJobHost.exe" "%HERE%scripts\runtime\node\node.exe" "%HERE%scripts\manager.js" --open
 EOF
   cat > "$STAGE/Stop-WorkDaddy.cmd" <<'EOF'
 @echo off
@@ -196,7 +202,9 @@ if [ "$PROFILE" = "unified" ]; then
     "$STAGE/scripts/install-win.cmd" "$STAGE/scripts/uninstall-win.cmd" \
     "$STAGE/scripts/launcher.cmd" "$STAGE/scripts/launcher-hidden.vbs" \
     "$STAGE/scripts/verify-win.cmd"
-  echo "==> 独立版入口: Start-WorkDaddy.cmd -> scripts/manager.js（4 引擎 + 总控界面）"
+  mkdir -p "$STAGE/scripts/runtime/win"
+  cp "$JOBHOST_BIN" "$STAGE/scripts/runtime/win/WorkDaddyJobHost.exe"
+  echo "==> 独立版入口: Start-WorkDaddy.cmd -> WorkDaddyJobHost.exe -> scripts/manager.js（4 引擎 + 总控界面）"
 else
   echo "==> 原生入口: WorkDaddyLauncher.exe (${PROFILE})"
 fi

@@ -42,20 +42,18 @@ if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
 }
 
 $isUnified = $Profile -eq 'unified'
-# unified 独立版当前仅发布便携 ZIP（安装器流程待安装/卸载脚本改造后启用）。
-if (-not $isUnified) {
-  if (-not $IsccPath) {
-    $candidates = @(
-      (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-      (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
-    )
-    $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-    if ($command) { $candidates += $command.Source }
-    $IsccPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
-  }
-  if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
-    throw 'Inno Setup 6 ISCC.exe was not found.'
-  }
+if (-not $IsccPath) {
+  $candidates = @(
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe')
+  )
+  $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+  if ($command) { $candidates += $command.Source }
+  $IsccPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+}
+if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
+  throw 'Inno Setup 6 ISCC.exe was not found.'
 }
 
 $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ('workdaddy-installer-' + [guid]::NewGuid().ToString('N'))
@@ -63,15 +61,12 @@ New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 try {
   Expand-Archive -LiteralPath $zipPath -DestinationPath $stageRoot -Force
   $scriptsPayload = Join-Path $stageRoot 'scripts'
-  if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddy.portable') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Start-WorkDaddy.cmd') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Stop-WorkDaddy.cmd') -PathType Leaf)) {
-    throw 'Portable ZIP is missing its marker or lifecycle entries.'
-  }
-  # unified 独立版不包含 per-profile 原生启动器，仅分立 profile 校验它。
-  if (-not $isUnified -and
-      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddyLauncher.exe') -PathType Leaf)) {
-    throw 'Portable ZIP is missing its native launcher.'
+  $requiredEntries = @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd')
+  if (-not $isUnified) { $requiredEntries += 'WorkDaddyLauncher.exe' }
+  foreach ($entry in $requiredEntries) {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot $entry) -PathType Leaf)) {
+      throw "Portable ZIP is missing its marker or entry ($entry)."
+    }
   }
   $stagedProfile = (Get-Content -LiteralPath (Join-Path $scriptsPayload 'profile-id.txt') -Raw -Encoding UTF8).Trim()
   if ($stagedProfile -ne $Profile) { throw "Portable ZIP profile mismatch: $stagedProfile != $Profile" }
@@ -82,19 +77,12 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $scriptsPayload 'manager.js') -PathType Leaf)) {
       throw 'Unified ZIP is missing scripts/manager.js.'
     }
+    if (-not (Test-Path -LiteralPath (Join-Path $scriptsPayload 'runtime\win\WorkDaddyJobHost.exe') -PathType Leaf)) {
+      throw 'Unified ZIP is missing scripts/runtime/win/WorkDaddyJobHost.exe.'
+    }
     if (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddyLauncher.exe') -PathType Leaf) {
       throw 'Unified ZIP must not contain the per-profile native launcher.'
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'Start-WorkDaddy.cmd') -PathType Leaf)) {
-      throw 'Unified ZIP is missing the manager start entry.'
-    }
-    $portable = Join-Path $OutputDirectory ("$packageName-Portable-$version.zip")
-    Move-Item -LiteralPath $zipPath -Destination $portable -Force
-    if (-not (Test-Path -LiteralPath $portable -PathType Leaf) -or (Get-Item -LiteralPath $portable).Length -le 0) {
-      throw "Portable artifact is missing or empty: $portable"
-    }
-    Write-Host "Created $portable"
-    return
   }
   $builtinPayload = Join-Path $scriptsPayload 'builtin'
   $wallpaperPayload = Join-Path $builtinPayload 'wallpapers'
@@ -112,7 +100,7 @@ try {
   if (-not $stagedVersionMatch.Success -or $stagedVersionMatch.Groups[1].Value -ne $version) {
     throw "ZIP 内部 daemon 版本与安装器版本不一致: $($stagedVersionMatch.Groups[1].Value) != $version"
   }
-  $iss = Join-Path $scriptsRoot 'win\workdaddy.iss'
+  $iss = if ($isUnified) { Join-Path $scriptsRoot 'win\workdaddy-unified.iss' } else { Join-Path $scriptsRoot 'win\workdaddy.iss' }
   $args = @(
     "/DAppVersion=$version",
     "/DProfileId=$Profile",

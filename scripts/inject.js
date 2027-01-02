@@ -2374,7 +2374,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }
           return api('/api/credits', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ uid: account.uid })
+            body: JSON.stringify({ uid: account.uid, expiredDays: 0 })
           }).then(function (result) {
             if (!isCurrentAccountLoad(serial)) return;
             account.credits = typeof result.credits === 'number' && isFinite(result.credits) ? result.credits : null;
@@ -2588,6 +2588,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   var WBS_INITIAL_AUTO_COPY_ALL_KEY = 'workdaddy.initial.autoCopyAllSessions.' + PROFILE_ID;
   var WBS_ACCOUNT_NOTE_HOVER_KEY = 'workdaddy.account.noteHover.' + PROFILE_ID;
   var WBS_GROWTH_PLAN_HOVER_KEY = 'workdaddy.account.growthPlanHover.' + PROFILE_ID;
+  var WBS_EXPIRED_CREDIT_DAYS_KEY = 'workdaddy.account.expiredCreditDays.' + PROFILE_ID;
+  function expiredCreditDays() {
+    try {
+      var raw = localStorage.getItem(WBS_EXPIRED_CREDIT_DAYS_KEY);
+      if (raw === null || raw === undefined || raw === '') return 30;
+      var value = Number(raw);
+      return value === 0 || value === 90 ? value : 30;
+    } catch (_) { return 30; }
+  }
   var WBS_I18N_EN = {
     'CDP 连接已断开': 'CDP connection closed',
     '页面脚本异常': 'Renderer script error',
@@ -3756,6 +3765,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '主会话': 'Main session',
     '子代理': 'Subagent',
     '条记录': 'records',
+    // —— 已过期积分分布新增文案 ——
+    '已过期积分': 'Expired credits',
+    '已过期积分分布': 'Expired credit distribution',
+    '不显示': 'Hide',
+    '保留 30 天': 'Keep 30 days',
+    '保留 90 天': 'Keep 90 days',
+    '近 {n} 天': 'Last {n} days',
+    '仅统计过期作废且未用完的积分，不影响可用余额。': 'Only unused credits that expired are counted; available balance is unaffected.',
   };
   function wbsSystemLanguage() {
     var value = String((navigator && (navigator.language || navigator.userLanguage)) || '').toLowerCase();
@@ -4124,6 +4141,28 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   function creditOpacity(days) {
     if (days === null || days === undefined || !isFinite(Number(days))) return 1;
     return 0.05 + 0.95 * Math.max(0, Math.min(29, Number(days) - 1)) / 29;
+  }
+
+  // 已过期色深与未过期镜像：最左（最久前过期）最淡，最右（刚过期）最深，保留窗口末端不隐形。
+  function expiredCreditOpacity(daysAgo, retentionDays) {
+    var span = Number(retentionDays) > 0 ? Number(retentionDays) : 30;
+    if (daysAgo === null || daysAgo === undefined || !isFinite(Number(daysAgo))) return 0.5;
+    var ratio = 1 - Math.max(0, Math.min(1, Number(daysAgo) / span));
+    return 0.18 + 0.82 * ratio;
+  }
+
+  // 按当前保留窗口过滤已过期的段（缓存可能来自更大的窗口），不改动未过期 creditSegments。
+  function visibleExpiredCreditSegments(segments, retentionDays, now) {
+    var days = Number(retentionDays);
+    if (days !== 30 && days !== 90) return [];
+    var current = isFinite(Number(now)) ? Number(now) : Date.now();
+    var cutoff = current - days * 86400000;
+    return (Array.isArray(segments) ? segments : []).filter(function (segment) {
+      if (!segment || !isFinite(Number(segment.remaining)) || Number(segment.remaining) <= 0) return false;
+      var expiresAt = Number(segment.expiresAt);
+      return segment.expiresAt !== null && segment.expiresAt !== undefined && segment.expiresAt !== '' &&
+        isFinite(expiresAt) && expiresAt >= cutoff && expiresAt <= current + 60000;
+    }).slice().sort(function (a, b) { return Number(a.expiresAt) - Number(b.expiresAt); });
   }
 
   function createAvatarLibrary(storage) {
@@ -9963,6 +10002,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         '<div data-fixed-order>' +
         '<div class="wbs-account-order-list" role="list" aria-label="固定账号顺序"></div></div>' +
         '<label class="wbs-account-settings-toggle"><span>积分不足时的账号切换建议</span><span class="wbs-switch"><input type="checkbox" data-rotation-reminder><span class="wbs-switch-slider"></span></span></label>' +
+        '<div class="wbs-account-settings-section">已过期积分</div>' +
+        '<div class="wbs-account-order-modes wbs-expired-credit-modes"><label><input type="radio" name="wbs-expired-credit-days" value="0">不显示</label>' +
+        '<label><input type="radio" name="wbs-expired-credit-days" value="30">保留 30 天</label>' +
+        '<label><input type="radio" name="wbs-expired-credit-days" value="90">保留 90 天</label></div>' +
+        '<div class="wbs-persona-description">仅统计过期作废且未用完的积分，不影响可用余额。</div>' +
         '<div class="wbs-account-settings-section">悬浮窗口</div>' +
         '<label class="wbs-account-settings-toggle"><span>鼠标悬浮显示账号备注</span><span class="wbs-switch"><input type="checkbox" data-account-note-hover><span class="wbs-switch-slider"></span></span></label>' +
         '<label class="wbs-account-settings-toggle"><span>鼠标悬浮显示成长计划</span><span class="wbs-switch"><input type="checkbox" data-growth-plan-hover><span class="wbs-switch-slider"></span></span></label>' +
@@ -9976,6 +10020,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       reminderInput.checked = rotationReminderEnabled();
       mask.querySelector('[data-account-note-hover]').checked = accountNoteHoverEnabled();
       mask.querySelector('[data-growth-plan-hover]').checked = growthPlanHoverEnabled();
+      var currentExpiredDays = expiredCreditDays();
+      mask.querySelectorAll('input[name="wbs-expired-credit-days"]').forEach(function (radio) {
+        radio.checked = Number(radio.value) === currentExpiredDays;
+      });
       var busy = false, dragged = null;
       function close() {
         if (busy) return;
@@ -10055,6 +10103,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         var reminder = mask.querySelector('[data-rotation-reminder]').checked;
         var noteHover = mask.querySelector('[data-account-note-hover]').checked;
         var growthHover = mask.querySelector('[data-growth-plan-hover]').checked;
+        var expiredDaysValue = 30;
+        mask.querySelectorAll('input[name="wbs-expired-credit-days"]').forEach(function (radio) {
+          if (radio.checked) expiredDaysValue = Number(radio.value);
+        });
         busy = true;
         mask.querySelectorAll('button,input,select').forEach(function (node) { node.disabled = true; });
         mask.querySelector('[data-order-save]').textContent = '保存中…';
@@ -10068,11 +10120,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             try { localStorage.setItem(rotationReminderKey, reminder ? '1' : '0'); } catch (_) {}
             try { localStorage.setItem(WBS_ACCOUNT_NOTE_HOVER_KEY, noteHover ? '1' : '0'); } catch (_) {}
             try { localStorage.setItem(WBS_GROWTH_PLAN_HOVER_KEY, growthHover ? '1' : '0'); } catch (_) {}
+            try { localStorage.setItem(WBS_EXPIRED_CREDIT_DAYS_KEY, String(expiredDaysValue)); } catch (_) {}
             applyAccountNoteHoverState();
             if (!reminder) closeRotationNotice();
             if (!noteHover && typeof closeAccountNotePopover === 'function') closeAccountNotePopover();
             if (!growthHover && typeof closeDailyProgressPopover === 'function') closeDailyProgressPopover();
             sortAccountsByCreditExpiry(); reorderAccountCards();
+            state.accounts.forEach(function (account) { updateCreditCell(account.uid, account.credits, account.creditSegments); });
+            if (typeof fetchCreditsForAccounts === 'function') fetchCreditsForAccounts();
             busy = false; close();
           }).catch(function (error) {
             busy = false;
@@ -21767,6 +21822,35 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return '<div class="wbs-credit-bar" role="img" aria-label="积分到期分布">' + cells + '</div>';
     }
 
+    function expiredCreditTip(segment) {
+      var amount = fmtCredits(segment.remaining) + ' 积分';
+      var expiry = segment.expiresAt ? fmtDateTime(segment.expiresAt) : '';
+      var daysAgo = segment.expiresAt ? Math.max(0, Math.ceil((Date.now() - Number(segment.expiresAt)) / 86400000)) : 0;
+      return '已过期积分' + '\n' + amount + '\n' + (expiry ? '到期时间 ' + expiry + '（已过期 ' + daysAgo + ' 天）' : '已过期');
+    }
+
+    // 已过期积分独立成条：段长 = 该笔占过期总额的比例（与未过期色条一致），色深 = 距过期越久越淡。
+    function expiredCreditBarHtml(account) {
+      var days = expiredCreditDays();
+      if (days === 0 || !account || account.creditUnlimited || isIdentityExpired(account) || account.creditExpired) return '';
+      var list = visibleExpiredCreditSegments(account.expiredSegments, days, Date.now());
+      if (!list.length) return '';
+      var total = list.reduce(function (sum, segment) { return sum + Math.max(0, Number(segment.remaining) || 0); }, 0) || 1;
+      var cells = list.map(function (segment) {
+        var amount = Math.max(0, Number(segment.remaining) || 0);
+        var weight = Math.max(0.008, amount / total);
+        var tip = expiredCreditTip(segment);
+        var attrTip = esc(tip).replace(/"/g, '&quot;');
+        var daysAgo = segment.expiresAt ? Math.max(0, (Date.now() - Number(segment.expiresAt)) / 86400000) : null;
+        return '<span class="wbs-credit-segment" style="--wbs-credit-alpha:' + expiredCreditOpacity(daysAgo, days).toFixed(5) + ';flex:' + weight.toFixed(4) + ' 1 0" data-tip="' + attrTip + '" aria-label="' + attrTip + '"></span>';
+      }).join('');
+      return '<div class="wbs-credit-expired">' +
+        '<div class="wbs-credit-expired-line"><span class="wbs-credit-expired-label">已过期积分</span>' +
+        '<span class="wbs-credit-expired-window">' + '近 ' + days + ' 天</span><b>' + fmtCredits(total) + '</b></div>' +
+        '<div class="wbs-credit-bar wbs-credit-bar-expired" role="img" aria-label="已过期积分分布">' + cells + '</div>' +
+        '</div>';
+    }
+
     function todayUsageHtml(a) {
       var usage = a && a.todayUsage;
       if (!usage || usage.synced !== true) return '';
@@ -21924,6 +22008,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       return '<div class="wbs-credit-block">' +
         '<div class="wbs-credit-line"><div class="wbs-credit-left"><span class="wbs-lbl">剩余</span><span class="wbs-credit-total">' + CREDIT_ICON + '<b>' + fmtCredits(credits) + '</b></span></div>' + usage + '</div>' +
         creditBarHtml(credits, segments) +
+        expiredCreditBarHtml(account) +
         '</div>';
     }
 
@@ -21983,6 +22068,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (isIdentityExpired(account) || account.creditExpired === true) {
           account.credits = null;
           account.creditSegments = [];
+          account.expiredSegments = [];
           account.creditUnlimited = false;
           account.creditExpired = true;
         }
@@ -21994,7 +22080,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (!account) return; // 删除的账号不能被缓存复活。
         var identityExpired = isIdentityExpired(account);
         var creditExpired = account.creditExpired === true;
-        ['credits', 'creditSegments', 'creditUnlimited', 'dailyProgress', 'growthTodayActive'].forEach(function (key) {
+        ['credits', 'creditSegments', 'expiredSegments', 'creditUnlimited', 'dailyProgress', 'growthTodayActive'].forEach(function (key) {
           if (account[key] === undefined && cached[key] !== undefined) account[key] = cached[key];
         });
         // An expired identity must never inherit a previous balance. The
@@ -22003,6 +22089,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         if (identityExpired || creditExpired) {
           account.credits = null;
           account.creditSegments = [];
+          account.expiredSegments = [];
           account.creditUnlimited = false;
           account.creditExpired = true;
         } else if (account.creditExpired === undefined) {
@@ -23617,7 +23704,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         api('/api/credits', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ uid: uid, auto: isAuto === true }),
+          body: JSON.stringify({ uid: uid, auto: isAuto === true, expiredDays: expiredCreditDays() }),
         }).then(function (r) {
           if (settled) return;
           settled = true;
@@ -23650,6 +23737,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (isIdentityExpired(account) || account.creditExpired) {
         account.credits = null;
         account.creditSegments = [];
+        account.expiredSegments = [];
         account.creditUnlimited = false;
         account.creditExpired = true;
         updateCreditCell(uid, null, []);
@@ -23663,6 +23751,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         state.creditRefreshGeneration[uid] = generation + 1;
         account.credits = typeof result.credits === 'number' && isFinite(result.credits) ? result.credits : null;
         account.creditSegments = Array.isArray(result.segments) ? result.segments : [];
+        account.expiredSegments = Array.isArray(result.expiredSegments) ? result.expiredSegments : [];
         account.creditUnlimited = !!result.unlimited;
         account.creditExpired = false;
         if (Object.prototype.hasOwnProperty.call(result, 'todayUsage')) account.todayUsage = result.todayUsage;
@@ -23709,6 +23798,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
             if (state.accounts[i].uid === a.uid) {
               state.accounts[i].credits = null;
               state.accounts[i].creditSegments = [];
+              state.accounts[i].expiredSegments = [];
               state.accounts[i].creditUnlimited = false;
               state.accounts[i].creditExpired = true;
               break;
@@ -23731,6 +23821,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               if (state.accounts[i].uid === a.uid) {
                 state.accounts[i].credits = credits;
                 state.accounts[i].creditSegments = segments;
+                state.accounts[i].expiredSegments = r && Array.isArray(r.expiredSegments) ? r.expiredSegments : [];
                 state.accounts[i].creditUnlimited = unlimited;
                 state.accounts[i].creditExpired = false;
                 if (hasTodayUsage) state.accounts[i].todayUsage = r.todayUsage;
@@ -25074,6 +25165,12 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '.wbs-credit-segment,.wbs-credit-summary-fill{background:color-mix(in srgb,var(--wbs-credit-theme-color,var(--wbs-primary)) calc(var(--wbs-credit-alpha,1) * 100%),transparent);border-color:color-mix(in srgb,var(--wbs-credit-theme-color,var(--wbs-primary)) calc(var(--wbs-credit-alpha,1) * 100%),transparent)}',
     '.wbs-credit-empty{height:5px;border-radius:0;background:color-mix(in srgb,var(--wb-bg-tertiary,#e8e8eb) 70%,transparent);color:var(--wb-icon-tertiary,#999);font-size:10px;line-height:5px;text-align:center}',
     '.wbs-credit-hint{color:var(--wb-icon-tertiary,#999);font-size:10px;line-height:1.4;margin-top:2px}',
+    /* 已过期积分条：复用 .wbs-credit-segment 的主题色与透明度色深，浅/深色及自定义皮肤自动跟随 */
+    '.wbs-credit-expired{margin-top:5px;width:100%;min-width:0}',
+    '.wbs-credit-expired-line{display:flex;align-items:baseline;gap:6px;margin-bottom:3px;font-size:10px;line-height:1.3;color:var(--wb-color-text-tertiary,#999);font-variant-numeric:tabular-nums;min-width:0}',
+    '.wbs-credit-expired-window{color:var(--wb-color-text-tertiary,#999);opacity:.85;white-space:nowrap}',
+    '.wbs-credit-expired-line>b{margin-left:auto;font-weight:600;color:var(--wb-color-text-secondary,#666)}',
+    '.wbs-credit-bar-expired{height:5px;min-height:5px}',
     '.wbs-account-tags{display:inline-flex;align-items:center;gap:5px;min-width:0;margin-left:auto}',
     '.wbs-usage-tag{display:inline-flex;align-items:center;gap:4px;min-width:0;white-space:nowrap;color:var(--wb-color-text-primary,#1f1f1f);font-size:12px;font-weight:400;font-variant-numeric:tabular-nums}',
     '.wbs-usage-tag svg{width:14px;height:14px;flex:0 0 14px}',

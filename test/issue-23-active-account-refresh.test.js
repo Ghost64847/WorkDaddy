@@ -50,5 +50,5 @@ test('workbuddy switch backs up live auth state before switching', () => {
 
 test('version bumped and build id reflects the fix', () => {
   assert.match(daemon, /const DAEMON_VERSION = '1\.18\.0';/);
-  assert.match(daemon, /release-1\.18\.0-unified-manager/);
+  assert.match(daemon, /release-1\.18\.0-unified-manager-expired-credits/);
 });

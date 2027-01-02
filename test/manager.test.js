@@ -304,7 +304,7 @@ test('daemon exposes the launch route as a loopback action guarded against a run
   assert.match(daemon, /withCdp \? relaunchWorkBuddy\(\) : launchWorkBuddyWithoutCdp\(\)/);
   assert.match(daemon, /function launchWorkBuddyWithoutCdp\(\)/);
   assert.match(daemon, /getClientLaunchArgs\(DATA_DIR, PROFILE\.id, process\.platform\)/);
-  assert.match(daemon, /const DAEMON_BUILD_ID = 'release-1\.18\.0-unified-manager';/);
+  assert.match(daemon, /const DAEMON_BUILD_ID = 'release-1\.18\.0-unified-manager-expired-credits';/);
   assert.doesNotMatch(daemon, /NODE_ENV = 'development'.*launchWorkBuddyWithoutCdp/);
 });
 

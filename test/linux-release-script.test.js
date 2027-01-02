@@ -97,6 +97,8 @@ test('Linux release builds a versioned, self-contained Debian package without ro
   assert.match(source, /build_package codebuddy-intl workdaddy-code \/opt\/workdaddy-code 'WorkDaddy Code'/);
   assert.match(source, /WorkDaddy-Code-CN_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
   assert.match(source, /WorkDaddy-Code_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
+  assert.match(source, /build_package unified workdaddy-unified \/opt\/workdaddy-unified 'WorkDaddy Unified'/);
+  assert.match(source, /WorkDaddy-Unified_\$\{VERSION\}_\$\{DEB_ARCH\}\.deb/);
   assert.match(source, /Architecture: \$DEB_ARCH/);
   assert.match(source, /Exec=\$install_root\/scripts\/launch-gui-linux\.sh \$profile/);
   assert.match(source, /\$package_name\.png/);

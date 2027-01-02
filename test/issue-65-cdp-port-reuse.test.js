@@ -37,11 +37,16 @@ test('cdp-port.json 中保存的动态端口被采信，Code CN/Code 固定端�
     const codeCn = probeCandidates('codebuddy-cn', 3745, dir);
     assert.equal(codeCn[0], 3745, '动态端口应排在最前优先探测');
     assert.ok(codeCn.includes(9224));
-    assert.ok(codeCn.filter((p) => p >= 9240 && p <= 9246).length === 7);
+    assert.ok(codeCn.filter((p) => p >= 9240 && p <= 9248).length === 7);
+    assert.equal(codeCn.includes(9244), false, '原生调试端口 9244 不能作为 CDP 候选');
     const codeIntl = probeCandidates('codebuddy-intl', 3746, dir);
     assert.equal(codeIntl[0], 3746);
     assert.ok(codeIntl.includes(9225));
-    assert.ok(codeIntl.filter((p) => p >= 9247 && p <= 9253).length === 7);
+    assert.ok(codeIntl.filter((p) => p >= 9249 && p <= 9255).length === 7);
+    assert.equal(codeIntl.includes(9245), false, '原生调试端口 9245 不能作为 CDP 候选');
+    // 保存成原生调试端口时不采信
+    const reserved = probeCandidates('codebuddy-cn', 9244, dir);
+    assert.equal(reserved.includes(9244), false);
     // 其它 profile 的固定端口仍不被采信
     const workbuddyCn = probeCandidates('workbuddy-cn', 9223, dir);
     assert.equal(workbuddyCn.includes(9223), false);

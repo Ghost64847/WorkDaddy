@@ -48,7 +48,7 @@ if (process.platform === 'win32') {
     process.exit(5);
   }
 }
-const { getProfile, profileDataDir, isCodeBuddyBinary } = require('./profiles.js');
+const { getProfile, profileDataDir, isCodeBuddyBinary, listProfiles } = require('./profiles.js');
 const { officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { isTargetForProfile } = require('./cdp-targets.js');
 const { replaceFileWithRetry } = require('./atomic-file-write.js');
@@ -82,15 +82,24 @@ const UI_PORT_FILE = path.join(DATA_DIR, 'ui-port.json');
 const PROFILE_CDP_PORTS = {
   'workbuddy-cn': [9222, 9226, 9227, 9228, 9229, 9230, 9231, 9232],
   'workbuddy-ai': [9223, 9233, 9234, 9235, 9236, 9237, 9238, 9239],
-  'codebuddy-cn': [9224, 9240, 9241, 9242, 9243, 9244, 9245, 9246],
-  'codebuddy-intl': [9225, 9247, 9248, 9249, 9250, 9251, 9252, 9253],
+  // 9244/9245 是 CodeBuddy 客户端 IDE 的原生调试端口（profile.nativeDebugPort），不能用作 CDP 端口
+  'codebuddy-cn': [9224, 9240, 9241, 9242, 9243, 9246, 9247, 9248],
+  'codebuddy-intl': [9225, 9249, 9250, 9251, 9252, 9253, 9254, 9255],
 };
+// 原生调试端口保留：任何 profile 的固定池与 cdp-port.json 都不能占用。
+const RESERVED_NATIVE_DEBUG_PORTS = new Set(
+  (listProfiles() || []).map((item) => Number(item && item.nativeDebugPort))
+    .filter((port) => Number.isInteger(port) && port > 0)
+);
 // 其它 profile 的固定端口池：cdp-port.json 里的端口如果落在这些端口上，
 // 说明是历史串用/误写，不能当作本 profile 的动态端口采信。
 const OTHER_PROFILE_CDP_PORTS = new Set(
-  Object.entries(PROFILE_CDP_PORTS)
-    .filter(([id]) => id !== PROFILE.id)
-    .flatMap(([, ports]) => ports)
+  [
+    ...Object.entries(PROFILE_CDP_PORTS)
+      .filter(([id]) => id !== PROFILE.id)
+      .flatMap(([, ports]) => ports),
+    ...RESERVED_NATIVE_DEBUG_PORTS,
+  ]
 );
 const DEFAULT_CDP_PORT = Number(PROFILE.cdp && PROFILE.cdp.port) || (PROFILE_CDP_PORTS[PROFILE.id] || [9222])[0];
 const cliCdpPort = process.argv.find((arg) => /^--cdp-port=\d+$/i.test(arg));
@@ -296,8 +305,9 @@ function cdpPortCandidates() {
   // 采信 cdp-port.json 上次实际使用的端口，包括固定端口耗尽后回退到的系统动态端口
   // （issue #65：Code CN 固定池只有 9224，落到动态端口后旧逻辑完全看不到该端口，
   // 更新重启时把仍带 CDP 的旧实例误判为「无 CDP」并尝试结束）。其它 profile 的固定
-  // 端口仍然拒绝，避免串用。
-  if (validCdpPort(savedPort) && (profilePorts.includes(savedPort) || !OTHER_PROFILE_CDP_PORTS.has(savedPort))) {
+  // 端口与原生调试端口仍然拒绝，避免串用。
+  if (validCdpPort(savedPort) && !RESERVED_NATIVE_DEBUG_PORTS.has(savedPort) &&
+      (profilePorts.includes(savedPort) || !OTHER_PROFILE_CDP_PORTS.has(savedPort))) {
     add(savedPort);
   }
   if (profilePorts.includes(CDP_PORT) || CDP_PORT_DYNAMIC) add(CDP_PORT);

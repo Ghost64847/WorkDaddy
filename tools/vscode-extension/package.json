@@ -1,0 +1,30 @@
+{
+  "name": "workdaddy-vscode",
+  "displayName": "WorkDaddy",
+  "description": "WorkDaddy 独立版 VS Code 集成：查看四端账号与积分概览、切换 CodeBuddy CLI 账号、立即轮换",
+  "version": "1.18.0",
+  "publisher": "workdaddy",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "workdaddy.showAccounts",
+        "title": "WorkDaddy: 账号与积分概览"
+      },
+      {
+        "command": "workdaddy.switchCliAccount",
+        "title": "WorkDaddy: 切换 CodeBuddy CLI 账号"
+      },
+      {
+        "command": "workdaddy.rotateCli",
+        "title": "WorkDaddy: 立即轮换 CLI 账号"
+      }
+    ]
+  }
+}

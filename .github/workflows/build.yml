@@ -195,6 +195,10 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/build-linux-deb.sh
 
+      - name: "Build VS Code extension (.vsix)"
+        if: runner.os == 'Linux'
+        run: node scripts/build-vscode-vsix.js
+
       - name: "Verify Linux packages"
         if: runner.os == 'Linux'
         run: |
@@ -297,6 +301,7 @@ jobs:
           path: |
             release/macos/*.dmg
             release/linux/*.deb
+            release/vscode/*.vsix
             release/windows/WorkDaddy-Setup-*.exe
             release/windows/WorkDaddy-AI-Setup-*.exe
             release/windows/WorkDaddy-Code-CN-Setup-*.exe

@@ -65,9 +65,13 @@ try {
   $scriptsPayload = Join-Path $stageRoot 'scripts'
   if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddy.portable') -PathType Leaf) -or
       -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Start-WorkDaddy.cmd') -PathType Leaf) -or
-      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Stop-WorkDaddy.cmd') -PathType Leaf) -or
+      -not (Test-Path -LiteralPath (Join-Path $stageRoot 'Stop-WorkDaddy.cmd') -PathType Leaf)) {
+    throw 'Portable ZIP is missing its marker or lifecycle entries.'
+  }
+  # unified 独立版不包含 per-profile 原生启动器，仅分立 profile 校验它。
+  if (-not $isUnified -and
       -not (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddyLauncher.exe') -PathType Leaf)) {
-    throw 'Portable ZIP is missing its marker or native launcher.'
+    throw 'Portable ZIP is missing its native launcher.'
   }
   $stagedProfile = (Get-Content -LiteralPath (Join-Path $scriptsPayload 'profile-id.txt') -Raw -Encoding UTF8).Trim()
   if ($stagedProfile -ne $Profile) { throw "Portable ZIP profile mismatch: $stagedProfile != $Profile" }

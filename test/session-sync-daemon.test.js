@@ -1341,3 +1341,37 @@ test('shared pool delete copy and hidden sync controls are surfaced in the sessi
   assert.match(inject, /共享会话池已开启：所有账号共用这一份会话，删除后所有账号都会移除，删除无法撤销。/);
   assert.match(inject, /var confirmed = !allAccounts && !poolOn;/);
 });
+
+test('issue #54: synced copies follow source group changes and keep target space mapped', async t => {
+  const h = harness(t);
+  const spaceMap = { groupA: 'targetA', groupB: 'targetB' };
+  h.ctx.resolveTargetSpaceIdForCopy = async (spaceId) => spaceMap[spaceId] || null;
+  const baseRun = h.ctx.sqliteRun;
+  h.ctx.sqliteRun = async (sql, params) => {
+    if (sql.startsWith('UPDATE sessions SET space_id = ? WHERE id = ?')) {
+      const row = h.rows.get(params[1]);
+      if (!row || row.user_id !== params[2] || String(row.space_id || '') !== String(params[3] || '')) return { changes: 0 };
+      row.space_id = params[0]; return { changes: 1 };
+    }
+    if (sql.startsWith('UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ?, space_id = ?')) {
+      const row = h.rows.get(params[6]);
+      assert.ok(row); Object.assign(row, { title: params[0], custom_title: params[1], status: params[2], updated_at: params[3], last_activity_at: params[4], space_id: params[5] });
+      return { changes: 1 };
+    }
+    return baseRun(sql, params);
+  };
+  h.rows.get('a').space_id = 'groupA';
+  h.rows.get('b').space_id = null;
+  const first = await h.copy();
+  assert.equal(first.status, 'copied');
+  assert.equal(h.rows.get('b').space_id, 'targetA');
+  // 仅移动源会话分组（文件内容不变）：快路径必须失效并同步新的目标分组
+  h.rows.get('a').space_id = 'groupB';
+  const second = await h.copy();
+  assert.equal(second.status, 'copied');
+  assert.equal(h.rows.get('b').space_id, 'targetB');
+  // 再切一次无变化时跳过
+  const third = await h.copy();
+  assert.equal(third.status, 'skipped');
+  assert.equal(h.rows.get('b').space_id, 'targetB');
+});

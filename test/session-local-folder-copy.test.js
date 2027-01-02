@@ -167,7 +167,7 @@ test('same-account copy and non-local sources preserve prior behavior without cr
   assert.equal(String((await all('SELECT space_id FROM sessions WHERE id = ?', [sameUidCopy]))[0].space_id), spA, 'same-account fork/copy stays in the original local folder');
 
   const nullSpaceCopy = crypto.randomUUID();
-  await ctx.insertCopiedSession(makeSrc({ space_id: null }), 'uid-b', nullSpaceCopy);
+  await ctx.insertCopiedSession(makeSrc({ space_id: null, cwd: '/tmp/ungrouped' }), 'uid-b', nullSpaceCopy);
   assert.equal((await all('SELECT space_id FROM sessions WHERE id = ?', [nullSpaceCopy]))[0].space_id, null);
 
   const detachedCopy = crypto.randomUUID();
@@ -186,4 +186,69 @@ test('session copy still succeeds when legacy schema has no spaces table', async
   const copyId = crypto.randomUUID();
   await ctx.insertCopiedSession(makeSrc({ space_id: 'any-space-id' }), 'uid-b', copyId);
   assert.equal(String((await all('SELECT user_id FROM sessions WHERE id = ?', [copyId]))[0].user_id), 'uid-b');
+});
+
+
+test('issue #54: 手动命名多文件夹分组（无 primary/create 路径）完整镜像到目标账号并复用', async (t) => {
+  const { ctx, all, insertSpace, makeSrc } = await createFixture(t);
+  const groupA = await insertSpace({
+    user_id: 'uid-a', name: '做账与报表', primary_folder_path: null, create_folder_path: null,
+    pinned: 1, sort_order: 3, source_kind: 'user',
+  });
+  await ctx.sqliteRun("INSERT INTO space_folders (space_id, path, sort_order, type, display_name) VALUES (?, ?, 0, 'local', '账簿'), (?, ?, 1, 'local', '报表')",
+    [groupA, '/tmp/acc-book', groupA, '/tmp/acc-report']);
+  const copy1 = crypto.randomUUID();
+  const copy2 = crypto.randomUUID();
+  await ctx.insertCopiedSession(makeSrc({ id: 's1', cwd: '/tmp/acc-book', space_id: groupA }), 'uid-b', copy1);
+  await ctx.insertCopiedSession(makeSrc({ id: 's2', cwd: '/tmp/acc-report', space_id: groupA }), 'uid-b', copy2);
+
+  const targetSpaceId = String((await all('SELECT space_id FROM sessions WHERE id = ?', [copy1]))[0].space_id);
+  assert.ok(targetSpaceId && targetSpaceId !== groupA, '目标账号应建立自己的分组空间');
+  assert.equal(String((await all('SELECT space_id FROM sessions WHERE id = ?', [copy2]))[0].space_id), targetSpaceId, '同一分组的两条会话复用同一目标分组');
+  const spaces = await all("SELECT id, user_id, name, pinned, sort_order, primary_folder_path FROM spaces WHERE user_id = 'uid-b' AND deleted_at < 0");
+  assert.equal(spaces.length, 1, '多文件夹分组不能每次复制都新建重复分组');
+  assert.equal(String(spaces[0].name), '做账与报表');
+  assert.equal(Number(spaces[0].pinned), 1);
+  assert.equal(Number(spaces[0].sort_order), 3);
+  const folders = (await all('SELECT path, display_name FROM space_folders WHERE space_id = ? ORDER BY sort_order', [targetSpaceId])).map((r) => String(r.path) + ':' + String(r.display_name));
+  assert.deepEqual(folders, ['/tmp/acc-book:账簿', '/tmp/acc-report:报表']);
+});
+
+test('issue #54: space_id 为空但 cwd 属于命名分组文件夹时也会归入目标分组', async (t) => {
+  const { ctx, all, insertSpace, makeSrc } = await createFixture(t);
+  const groupA = await insertSpace({ user_id: 'uid-a', name: '财税情报与知识库', primary_folder_path: null, create_folder_path: null });
+  await ctx.sqliteRun("INSERT INTO space_folders (space_id, path, sort_order, type, display_name) VALUES (?, ?, 0, 'local', '资料')", [groupA, '/tmp/tax-docs']);
+  const copyId = crypto.randomUUID();
+  await ctx.insertCopiedSession(makeSrc({ space_id: null, cwd: '/tmp/tax-docs/sub' }), 'uid-b', copyId);
+  const targetSpaceId = String((await all('SELECT space_id FROM sessions WHERE id = ?', [copyId]))[0].space_id);
+  assert.ok(targetSpaceId && targetSpaceId !== groupA);
+  assert.equal(String((await all('SELECT name FROM spaces WHERE id = ?', [targetSpaceId]))[0].name), '财税情报与知识库');
+  assert.equal(String((await all('SELECT path FROM space_folders WHERE space_id = ?', [targetSpaceId]))[0].path), '/tmp/tax-docs');
+});
+
+test('issue #54: 分组改名/排序变化回写到目标账号已有分组', async (t) => {
+  const { ctx, all, insertSpace, makeSrc } = await createFixture(t);
+  const groupA = await insertSpace({ user_id: 'uid-a', name: '旧名字', primary_folder_path: null, create_folder_path: null, sort_order: 5 });
+  await ctx.sqliteRun("INSERT INTO space_folders (space_id, path, sort_order, type, display_name) VALUES (?, ?, 0, 'local', 'd')", [groupA, '/tmp/g1']);
+  await ctx.insertCopiedSession(makeSrc({ id: 's1', cwd: '/tmp/g1', space_id: groupA }), 'uid-b', crypto.randomUUID());
+  const targetSpaceId = String((await all("SELECT id FROM spaces WHERE user_id = 'uid-b'"))[0].id);
+  await ctx.sqliteRun("UPDATE spaces SET name = ?, sort_order = ? WHERE id = ?", ['新名字', 1, groupA]);
+  await ctx.insertCopiedSession(makeSrc({ id: 's2', cwd: '/tmp/g1', space_id: groupA }), 'uid-b', crypto.randomUUID());
+  const row = (await all('SELECT name, sort_order FROM spaces WHERE id = ?', [targetSpaceId]))[0];
+  assert.equal(String(row.name), '新名字');
+  assert.equal(Number(row.sort_order), 1);
+  assert.equal((await all("SELECT id FROM spaces WHERE user_id = 'uid-b' AND deleted_at < 0")).length, 1);
+});
+
+test('issue #54: syncAccountSpaces 把源账号全部分组（含空分组）镜像到新账号', async (t) => {
+  const { ctx, all, insertSpace } = await createFixture(t);
+  const groupA = await insertSpace({ user_id: 'uid-a', name: '小程序与软件开发', primary_folder_path: null, create_folder_path: null, sort_order: 2 });
+  await insertSpace({ user_id: 'uid-a', name: '合同审核', primary_folder_path: '/tmp/contract', create_folder_path: '/tmp/contract', sort_order: 1 });
+  await ctx.sqliteRun("INSERT INTO space_folders (space_id, path, sort_order, type, display_name) VALUES (?, ?, 0, 'local', '小程序')", [groupA, '/tmp/miniapp']);
+  const mirrored = await ctx.syncAccountSpaces('uid-a', 'uid-b');
+  assert.equal(mirrored, 2);
+  const names = (await all("SELECT name FROM spaces WHERE user_id = 'uid-b' AND deleted_at < 0 ORDER BY sort_order")).map((r) => String(r.name));
+  assert.deepEqual(names, ['合同审核', '小程序与软件开发']);
+  await ctx.syncAccountSpaces('uid-a', 'uid-b');
+  assert.equal((await all("SELECT id FROM spaces WHERE user_id = 'uid-b' AND deleted_at < 0")).length, 2);
 });

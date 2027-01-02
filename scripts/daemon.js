@@ -7761,50 +7761,122 @@ function normalizeSpaceFolderKey(value) {
 // 彻底从侧栏消失（issue #34）。这里为目标账号复用同路径活跃本地空间或新建一个（含
 // space_folders 绑定），让副本 space_id 指向目标账号可见的空间；任何异常都回退 null
 // 保持原有未分组复制行为，绝不阻断会话复制。
-async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid) {
+//
+// issue #54：手动新建的命名分组可以绑定多个文件夹（primary_folder_path/create_folder_path
+// 为空，仅 space_folders 有路径），且分组名/排序/成员调整需要跟随切号同步。因此：
+//   - 源空间查询放宽到所有未删除的本地空间（status 为空/active，transport 为空/local）；
+//   - 目标空间匹配按「文件夹集合」或同名匹配，避免多文件夹分组每次复制都新建重复分组；
+//   - 会话 space_id 为空/-1 时按 cwd 匹配源账号的分组文件夹（官方分组按文件夹归属）；
+//   - 已存在的目标空间会补齐文件夹绑定，并同步分组名称、置顶与排序。
+async function loadSpaceFolderRows(spaceId) {
+  try {
+    return await SESSION_DB.all('SELECT * FROM space_folders WHERE space_id = ?;', [spaceId]);
+  } catch (_) {
+    return [];
+  }
+}
+
+function spaceFolderKeySet(spaceRow, folderRows) {
+  const keys = new Set();
+  for (const folder of Array.isArray(folderRows) ? folderRows : []) {
+    const key = normalizeSpaceFolderKey(folder && folder.path);
+    if (key) keys.add(key);
+  }
+  for (const field of ['primary_folder_path', 'create_folder_path']) {
+    const key = normalizeSpaceFolderKey(spaceRow && spaceRow[field]);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
+function sameSpaceFolderKeySet(left, right) {
+  if (!left || !right || !left.size || left.size !== right.size) return false;
+  for (const key of left) if (!right.has(key)) return false;
+  return true;
+}
+
+async function findSourceSpaceForCopy(srcSpaceId, sourceRawUid, cwd) {
+  const requestedId = String(srcSpaceId || '').trim();
+  // '-1' 是官方明确表示「未分组/移出分组」的标记，不能再用 cwd 把会话归回分组。
+  if (requestedId === '-1') return null;
+  if (requestedId && requestedId.length <= 200) {
+    const rows = await sqliteQuery(
+      "SELECT id, user_id, name, device_id, primary_folder_path, create_folder_path, pinned, sort_order, source_kind FROM spaces WHERE id = ? AND (deleted_at IS NULL OR deleted_at < 0) AND (status IS NULL OR status = '' OR status = 'active') AND (transport IS NULL OR transport = '' OR transport = 'local') LIMIT 1;",
+      [requestedId]
+    );
+    if (rows.length) {
+      const space = rows[0];
+      return { space, folderRows: await loadSpaceFolderRows(String(space.id)) };
+    }
+  }
+  // 显式 space_id（包括云端/已删除/不存在的空间）找不到本地空间时保持未分组，
+  // 只有 space_id 为空的会话才按 cwd 归属到源账号的命名分组文件夹。
+  if (requestedId) return null;
+  const cwdKey = normalizeSpaceFolderKey(cwd);
+  if (!cwdKey || !sourceRawUid) return null;
+  const candidates = await sqliteQuery(
+    "SELECT id, user_id, name, device_id, primary_folder_path, create_folder_path, pinned, sort_order, source_kind FROM spaces WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at < 0) AND (status IS NULL OR status = '' OR status = 'active') AND (transport IS NULL OR transport = '' OR transport = 'local') ORDER BY COALESCE(pinned, 0) DESC, COALESCE(sort_order, 999999), COALESCE(created_at, 0) ASC;",
+    [sourceRawUid]
+  );
+  const pathMatchesCwd = (key) => key === cwdKey || cwdKey.startsWith(key + '/');
+  let fallback = null;
+  for (const candidate of candidates) {
+    if (!candidate || !candidate.id) continue;
+    const folderRows = await loadSpaceFolderRows(String(candidate.id));
+    const keys = spaceFolderKeySet(candidate, folderRows);
+    let matched = false;
+    for (const key of keys) { if (pathMatchesCwd(key)) { matched = true; break; } }
+    if (!matched) continue;
+    // 优先命中分组自身的 primary/create 路径（默认文件夹分组），其次才是成员目录。
+    const ownKeys = [candidate.primary_folder_path, candidate.create_folder_path].map(normalizeSpaceFolderKey).filter(Boolean);
+    if (ownKeys.some(pathMatchesCwd)) return { space: candidate, folderRows };
+    if (!fallback) fallback = { space: candidate, folderRows };
+  }
+  return fallback;
+}
+
+async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid, options) {
   try {
     if (typeof sqliteQuery !== 'function' || typeof SESSION_DB === 'undefined' || !SESSION_DB ||
         typeof SESSION_DB.all !== 'function' || typeof SESSION_DB.transaction !== 'function' ||
         typeof crypto === 'undefined' || typeof crypto.randomUUID !== 'function') return null;
-    const sourceSpaceId = String(srcSpaceId || '').trim();
+    const opts = options && typeof options === 'object' ? options : {};
     const requestedTargetUid = String(targetUid || '').trim();
-    if (!sourceSpaceId || sourceSpaceId === '-1' || sourceSpaceId.length > 200 || !requestedTargetUid) return null;
+    if (!requestedTargetUid) return null;
     const targetRawUid = typeof assertSessionAccountIdentity === 'function'
       ? assertSessionAccountIdentity(requestedTargetUid)
       : requestedTargetUid;
+    const sourceRawUid = opts.sourceUid
+      ? (typeof assertSessionAccountIdentity === 'function' ? assertSessionAccountIdentity(opts.sourceUid) : String(opts.sourceUid))
+      : '';
+    const resolved = await findSourceSpaceForCopy(srcSpaceId, sourceRawUid, opts.cwd);
+    if (!resolved) return null;
+    const srcSpace = resolved.space;
+    const sourceFolderRows = resolved.folderRows || [];
+    const sourceKeys = spaceFolderKeySet(srcSpace, sourceFolderRows);
+    const srcSpaceIdResolved = String(srcSpace.id || '').trim();
 
-    const srcRows = await sqliteQuery(
-      "SELECT id, name, device_id, primary_folder_path, create_folder_path FROM spaces WHERE id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local') LIMIT 1;",
-      [sourceSpaceId]
+    const targetCandidates = await sqliteQuery(
+      "SELECT id, user_id, name, device_id, primary_folder_path, create_folder_path, pinned, sort_order FROM spaces WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at < 0) AND (status IS NULL OR status = '' OR status = 'active') AND (transport IS NULL OR transport = '' OR transport = 'local') ORDER BY COALESCE(created_at, 0) ASC;",
+      [targetRawUid]
     );
-    if (!srcRows.length) return null;
-    const srcSpace = srcRows[0];
-
-    const ownedRows = await sqliteQuery(
-      "SELECT id FROM spaces WHERE id = ? AND user_id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local') LIMIT 1;",
-      [sourceSpaceId, targetRawUid]
-    );
-    let existingTargetId = ownedRows.length ? String(ownedRows[0].id || '') : '';
-    if (!existingTargetId) {
-      const sourcePathKey = normalizeSpaceFolderKey(srcSpace.primary_folder_path || srcSpace.create_folder_path);
-      const candidates = sourcePathKey ? await sqliteQuery(
-        "SELECT id, primary_folder_path, create_folder_path FROM spaces WHERE user_id = ? AND status = 'active' AND (deleted_at IS NULL OR deleted_at < 0) AND (transport IS NULL OR transport = 'local');",
-        [targetRawUid]
-      ) : [];
-      for (const cand of candidates) {
+    let existingTarget = targetCandidates.find((row) => row && String(row.id) === srcSpaceIdResolved) || null;
+    if (!existingTarget) {
+      for (const cand of targetCandidates) {
         if (!cand || !cand.id) continue;
-        const candKeys = [cand.primary_folder_path, cand.create_folder_path].map(normalizeSpaceFolderKey).filter(Boolean);
-        if (candKeys.includes(sourcePathKey)) {
-          existingTargetId = String(cand.id);
+        const candFolders = await loadSpaceFolderRows(String(cand.id));
+        const candKeys = spaceFolderKeySet(cand, candFolders);
+        if (sourceKeys.size ? sameSpaceFolderKeySet(sourceKeys, candKeys) : (String(cand.name || '').trim() === String(srcSpace.name || '').trim())) {
+          existingTarget = cand;
           break;
         }
       }
     }
 
     const now = Date.now();
-    const targetSpaceId = existingTargetId || crypto.randomUUID();
+    const targetSpaceId = existingTarget ? String(existingTarget.id) : crypto.randomUUID();
     const statements = [];
-    if (!existingTargetId) {
+    if (!existingTarget) {
       const spaceTableInfo = await SESSION_DB.all('PRAGMA table_info(spaces);');
       const spaceColSet = new Set(spaceTableInfo.map((r) => String(r.name || '')).filter(Boolean));
       const desired = {
@@ -7814,15 +7886,15 @@ async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid) {
         name: String(srcSpace.name || '').trim() || String(srcSpace.primary_folder_path || srcSpace.create_folder_path || '').split(/[\\/]/).filter(Boolean).pop() || 'Folder',
         primary_folder_path: srcSpace.primary_folder_path || null,
         create_folder_path: srcSpace.create_folder_path || null,
-        pinned: 0,
-        sort_order: null,
+        pinned: Number(srcSpace.pinned) ? 1 : 0,
+        sort_order: srcSpace.sort_order === '' || srcSpace.sort_order == null ? null : Number(srcSpace.sort_order),
         status: 'active',
         transport: 'local',
         conversation_origin: null,
         deleted_at: -1,
         created_at: now,
         updated_at: now,
-        source_kind: 'user',
+        source_kind: srcSpace.source_kind || 'user',
         last_activity_at: now,
       };
       const cols = Object.keys(desired).filter((c) => spaceColSet.has(c));
@@ -7830,14 +7902,31 @@ async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid) {
         sql: 'INSERT INTO spaces (' + cols.join(',') + ') VALUES (' + sqlPlaceholders(cols) + ');',
         params: cols.map((c) => desired[c]),
       });
+    } else {
+      // 目标分组已存在（之前同步创建或同路径）：同步名称、置顶、排序与缺失的路径字段。
+      const nextName = String(srcSpace.name || '').trim() || String(existingTarget.name || '').trim();
+      const nextPinned = Number(srcSpace.pinned) ? 1 : 0;
+      const nextSortOrder = srcSpace.sort_order === '' || srcSpace.sort_order == null ? null : Number(srcSpace.sort_order);
+      const currentPinned = Number(existingTarget.pinned) ? 1 : 0;
+      const currentSortOrder = existingTarget.sort_order === '' || existingTarget.sort_order == null ? null : Number(existingTarget.sort_order);
+      const nextPrimary = String(existingTarget.primary_folder_path || '').trim() || String(srcSpace.primary_folder_path || '').trim() || null;
+      const nextCreate = String(existingTarget.create_folder_path || '').trim() || String(srcSpace.create_folder_path || '').trim() || null;
+      const metaChanged = nextName && nextName !== String(existingTarget.name || '').trim() ||
+        nextPinned !== currentPinned || nextSortOrder !== currentSortOrder ||
+        (nextPrimary || '') !== String(existingTarget.primary_folder_path || '').trim() ||
+        (nextCreate || '') !== String(existingTarget.create_folder_path || '').trim();
+      if (metaChanged) {
+        statements.push({
+          sql: 'UPDATE spaces SET name = ?, pinned = ?, sort_order = ?, primary_folder_path = ?, create_folder_path = ?, updated_at = ? WHERE id = ? AND user_id = ?;',
+          params: [nextName || existingTarget.name || 'Folder', nextPinned, nextSortOrder, nextPrimary, nextCreate, now, targetSpaceId, targetRawUid],
+        });
+      }
     }
 
     const folderColSet = new Set(
       (await SESSION_DB.all('PRAGMA table_info(space_folders);')).map((r) => String(r.name || '')).filter(Boolean)
     );
     if (folderColSet.has('space_id') && folderColSet.has('path')) {
-      let sourceFolderRows = [];
-      try { sourceFolderRows = await SESSION_DB.all('SELECT * FROM space_folders WHERE space_id = ?;', [sourceSpaceId]); } catch (_) {}
       const folderPath = srcSpace.primary_folder_path || srcSpace.create_folder_path || '';
       const rowsToBind = sourceFolderRows.length ? sourceFolderRows
         : (folderPath ? [{ path: folderPath, sort_order: 0, type: 'local' }] : []);
@@ -7859,6 +7948,35 @@ async function resolveTargetSpaceIdForCopy(srcSpaceId, targetUid) {
   }
 }
 
+// 切号自动同步时把源账号的本地分组（含多文件夹命名分组）整体镜像到目标账号，
+// 保证即使某些会话尚未触发复制（或分组本身为空），目标账号侧栏也能看到分组名与排序。
+async function syncAccountSpaces(sourceUid, targetUid) {
+  try {
+    if (typeof sqliteQuery !== 'function' || typeof SESSION_DB === 'undefined' || !SESSION_DB) return 0;
+    const source = String(sourceUid || '').trim();
+    const target = String(targetUid || '').trim();
+    if (!source || !target || source === target) return 0;
+    const sourceRaw = typeof assertSessionAccountIdentity === 'function' ? assertSessionAccountIdentity(source) : source;
+    const targetRaw = typeof assertSessionAccountIdentity === 'function' ? assertSessionAccountIdentity(target) : target;
+    if (!sourceRaw || !targetRaw || sourceRaw === targetRaw) return 0;
+    const rows = await sqliteQuery(
+      "SELECT id FROM spaces WHERE user_id = ? AND (deleted_at IS NULL OR deleted_at < 0) AND (status IS NULL OR status = '' OR status = 'active') AND (transport IS NULL OR transport = '' OR transport = 'local') ORDER BY COALESCE(pinned, 0) DESC, COALESCE(sort_order, 999999), COALESCE(created_at, 0) ASC;",
+      [sourceRaw]
+    );
+    let mirrored = 0;
+    for (const row of rows) {
+      if (!row || !row.id) continue;
+      const targetSpaceId = await resolveTargetSpaceIdForCopy(String(row.id), target, { sourceUid: source });
+      if (targetSpaceId) mirrored += 1;
+    }
+    if (mirrored && typeof log === 'function') log(`[sessions-spaces] 分组同步 ${source.slice(0, 8)} -> ${target.slice(0, 8)}: ${mirrored} 个`);
+    return mirrored;
+  } catch (error) {
+    if (typeof log === 'function') log('[sessions-spaces] 分组同步失败: ' + String(error && error.message || error).slice(0, 160));
+    return 0;
+  }
+}
+
 async function insertCopiedSession(src, targetUid, newId) {
   let rollbackNativeIndex = null;
   if (codeBuddyFiles) {
@@ -7870,8 +7988,9 @@ async function insertCopiedSession(src, targetUid, newId) {
   const copyCols = Array.from(SESSION_COPY_COLUMNS);
   const managesSpaceId = copyCols[copyCols.length - 1] === 'space_id';
   let targetSpaceId = null;
-  if (managesSpaceId && !codeBuddyFiles && src && src.space_id && typeof resolveTargetSpaceIdForCopy === 'function') {
-    targetSpaceId = await resolveTargetSpaceIdForCopy(src.space_id, targetUid);
+  if (managesSpaceId && !codeBuddyFiles && src && typeof resolveTargetSpaceIdForCopy === 'function') {
+    const srcSpaceId = src.space_id == null ? '' : String(src.space_id).trim();
+    targetSpaceId = await resolveTargetSpaceIdForCopy(srcSpaceId, targetUid, { cwd: src.cwd, sourceUid: src.user_id });
   }
   const vals = [
     newId,
@@ -8350,8 +8469,15 @@ function clearSessionDirty(uid, sessionId, expectedAt) {
   return true;
 }
 
+function mappingSpaceId(value) {
+  const id = value == null ? '' : String(value).trim();
+  return id && id !== '-1' ? id : '';
+}
+
 function mappingSourceRevisionMatches(mapping, sourceUid, sourceRow) {
   if (!mapping) return false;
+  // issue #54：分组（space_id）变化必须让快路径失效，进入完整同步把新分组映射到目标账号。
+  if (mappingSpaceId(mapping.sourceSpaceId) !== mappingSpaceId(sourceRow && sourceRow.space_id)) return false;
   const sourceRevision = sessionCopyRowRevision(sourceRow);
   const sourceRevisions = mapping.sourceRevisions;
   if (sourceRevisions && typeof sourceRevisions === 'object' &&
@@ -8377,6 +8503,7 @@ function mappingSourceRevisionMatches(mapping, sourceUid, sourceRow) {
 // still enter the snapshot worker.
 function mappingSourceLifecycleRevisionMatches(mapping, sourceRow) {
   if (!mapping || !sourceRow) return false;
+  if (mappingSpaceId(mapping.sourceSpaceId) !== mappingSpaceId(sourceRow.space_id)) return false;
   const candidates = [];
   if (typeof mapping.sourceRevision === 'string') candidates.push(mapping.sourceRevision);
   if (typeof mapping.sourceStateRevision === 'string') candidates.push(mapping.sourceStateRevision);
@@ -8405,6 +8532,7 @@ function mappingWithSourceRevision(mapping, sourceUid, sourceRow) {
   return {
     sourceRevision,
     sourceUid: String(sourceUid || ''),
+    sourceSpaceId: mappingSpaceId(sourceRow && sourceRow.space_id),
     sourceContentRevision: sessionCopyContentRevision(sourceRow),
     sourceStateRevision: sessionCopyStableStateRevision(sourceRow),
     sourceRevisions,
@@ -8414,6 +8542,7 @@ function mappingWithSourceRevision(mapping, sourceUid, sourceRow) {
 
 function mappingTargetRevisionMatches(mapping, targetRow) {
   if (!mapping || !targetRow) return false;
+  if (mappingSpaceId(mapping.targetSpaceId) !== mappingSpaceId(targetRow.space_id)) return false;
   const stable = sessionCopyStableStateRevision(targetRow);
   if (mapping.targetStateRevision === stable) return true;
   try {
@@ -8429,6 +8558,7 @@ function mappingTargetRevisionMatches(mapping, targetRow) {
 // changes still go through the normal worker path.
 function mappingTargetLifecycleRevisionMatches(mapping, targetRow) {
   if (!mapping || !targetRow) return false;
+  if (mappingSpaceId(mapping.targetSpaceId) !== mappingSpaceId(targetRow.space_id)) return false;
   const candidates = [];
   if (typeof mapping.targetRevision === 'string') candidates.push(mapping.targetRevision);
   if (typeof mapping.targetStateRevision === 'string') candidates.push(mapping.targetStateRevision);
@@ -9207,8 +9337,32 @@ async function copySessionRecord(src, targetUid, options = {}) {
     const existing = candidates.find(row => row.id === targetId) || null;
     // Equal message snapshots still need independent title synchronization.
     // The trimmed selection is enough; no message file rewrite is needed.
+    const targetSpaceForRow = async (row, destinationUid) => {
+      if (!row || typeof resolveTargetSpaceIdForCopy !== 'function') return null;
+      const rawSpaceId = row.space_id == null ? '' : String(row.space_id).trim();
+      return resolveTargetSpaceIdForCopy(rawSpaceId, destinationUid, { cwd: row.cwd, sourceUid: row.user_id });
+    };
     if (!branched && selection.comparison.kind === 'equal') {
       let titleChanged = false;
+      let spaceChanged = false;
+      if (existing) {
+        const desiredSpaceId = await targetSpaceForRow(sourceRow, targetUid);
+        const currentSpaceId = mappingSpaceId(existing.space_id);
+        if (currentSpaceId !== mappingSpaceId(desiredSpaceId)) {
+          await assertSessionSyncIdle([sourceRow.id, existing.id]);
+          const result = await sqliteRun(
+            "UPDATE sessions SET space_id = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL AND COALESCE(space_id, '') = ?;",
+            [desiredSpaceId || null, existing.id, existing.user_id, currentSpaceId]
+          );
+          if (result && result.changes === 0) throw new Error('会话记录正在变化，请稍后重试');
+          if (!result || result.changes == null) {
+            const saved = await readRow(existing.id, existing.user_id);
+            if (!saved || mappingSpaceId(saved.space_id) !== mappingSpaceId(desiredSpaceId)) throw new Error('会话记录正在变化，请稍后重试');
+          }
+          existing.space_id = desiredSpaceId || null;
+          spaceChanged = true;
+        }
+      }
       if (existing && sessionTitlePair(sourceRow) !== sessionTitlePair(existing)) {
         const baseline = sharedTitleBaseline(mapping, reverseMapping, sourceRow, existing);
         const sourceChanged = baseline !== null && baseline !== sessionTitlePair(sourceRow);
@@ -9249,14 +9403,15 @@ async function copySessionRecord(src, targetUid, options = {}) {
           targetId, status: 'copied', failedFiles: 0, fingerprintVersion: 3,
           ...mappingWithSourceRevision(mapping, sourceUid, sourceRow),
           ...mappingWithTitleBaseline(mapping, reverseMapping, sourceRow, existing),
+          targetSpaceId: mappingSpaceId(existing ? existing.space_id : sourceRow.space_id),
           targetRevision: sessionCopyRowRevision(existing || { ...sourceRow, id: targetId, user_id: targetUid }),
           targetStateRevision: sessionCopyStableStateRevision(existing || { ...sourceRow, id: targetId, user_id: targetUid }),
           sourceBytes: left.totalBytes, totalBytes: left.totalBytes,
         });
       });
       const warning = left.totalBytes > 100 * 1024 * 1024 ? '会话超过 100 MB，同步可能较慢' : '';
-      finishAutoDirty(targetId, titleChanged || runtimeRepairBytes > 0);
-      return { status: titleChanged || runtimeRepairBytes ? 'copied' : 'skipped', sourceId: src.id, targetId, branched: false, failedFiles: 0, warning, sourceBytes: left.totalBytes, totalBytes: left.totalBytes, copiedBytes: runtimeRepairBytes };
+      finishAutoDirty(targetId, titleChanged || spaceChanged || runtimeRepairBytes > 0);
+      return { status: titleChanged || spaceChanged || runtimeRepairBytes ? 'copied' : 'skipped', sourceId: src.id, targetId, branched: false, failedFiles: 0, warning, sourceBytes: left.totalBytes, totalBytes: left.totalBytes, copiedBytes: runtimeRepairBytes };
     }
     let right = await sessionSync.readSnapshotAsync(PROFILE.dataRoot, targetId, aliases, syncCache);
     // Size is advisory only; both manual and automatic sync keep all files.
@@ -9297,17 +9452,28 @@ async function copySessionRecord(src, targetUid, options = {}) {
         else if (!missingOnly) {
           const updatedAt = Number(fromRow.updated_at || 0);
           const lastActivityAt = Number(fromRow.last_activity_at || fromRow.updated_at || 0);
-          await sqliteRun(
-            'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
-            [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
-              updatedAt, lastActivityAt, toRow.id, toRow.user_id]
-          );
+          const nextSpaceId = await targetSpaceForRow(fromRow, toRow.user_id);
+          const nextSpaceValue = nextSpaceId || null;
+          const spaceChanged = mappingSpaceId(toRow.space_id) !== mappingSpaceId(nextSpaceValue);
+          if (spaceChanged) {
+            await sqliteRun(
+              'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ?, space_id = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
+              [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
+                updatedAt, lastActivityAt, nextSpaceValue, toRow.id, toRow.user_id]
+            );
+          } else {
+            await sqliteRun(
+              'UPDATE sessions SET title = ?, custom_title = ?, status = ?, updated_at = ?, last_activity_at = ? WHERE id = ? AND user_id = ? AND deleted_at IS NULL;',
+              [fromRow.title || '', fromRow.custom_title || '', fromRow.status || 'Pending',
+                updatedAt, lastActivityAt, toRow.id, toRow.user_id]
+            );
+          }
           await writeSessionContextWindow(toRow.id, sourceContextWindow);
           await copySessionUsage(fromRow.id, toRow.id);
           persistedTargetRow = Object.assign({}, toRow, {
             title: fromRow.title || '', custom_title: fromRow.custom_title || '', status: fromRow.status || 'Pending',
             updated_at: updatedAt, last_activity_at: lastActivityAt,
-          });
+          }, spaceChanged ? { space_id: nextSpaceValue } : {});
         }
       };
       const applied = await sessionSync.applySnapshotAsync(from, to, {
@@ -9338,6 +9504,7 @@ async function copySessionRecord(src, targetUid, options = {}) {
         targetId, status: 'copied', failedFiles: 0, fingerprintVersion: 3,
         ...mappingWithSourceRevision(mapping, sourceUid, sourceRow),
         ...mappingWithTitleBaseline(mapping, reverseMapping, sourceRow, mappingTarget),
+        targetSpaceId: mappingSpaceId(mappingTarget.space_id),
         targetRevision: sessionCopyRowRevision(mappingTarget),
         targetStateRevision: sessionCopyStableStateRevision(mappingTarget),
         sourceBytes: left.totalBytes, totalBytes,
@@ -9648,6 +9815,8 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
   };
   const refreshStableMappedPayload = async (row, mapping, targetRow, lineageId) => {
     if (mappingSourceTitleChanged(mapping, source, row) || sessionTitlePair(row) !== sessionTitlePair(targetRow)) return false;
+    if (mappingSpaceId(mapping.sourceSpaceId) !== mappingSpaceId(row && row.space_id) ||
+        mappingSpaceId(mapping.targetSpaceId) !== mappingSpaceId(targetRow && targetRow.space_id)) return false;
     if (!mapping || !mapping.targetId || !targetRow || !lineageId ||
         typeof sessionSync === 'undefined' || typeof sessionSync.readSnapshotAsync !== 'function' ||
         typeof sessionSync.compareSnapshots !== 'function') return false;
@@ -9662,6 +9831,7 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
       if (sessionSync.compareSnapshots(sourceSnapshot, targetSnapshot).kind !== 'equal') return false;
       stageMappingWrite(lineageId,
         Object.assign({}, mapping, mappingWithSourceRevision(mapping, source, row), {
+          targetSpaceId: mappingSpaceId(targetRow.space_id),
           targetRevision: sessionCopyRowRevision(targetRow),
           targetStateRevision: sessionCopyStableStateRevision(targetRow),
           sourceBytes: sourceSnapshot.totalBytes,
@@ -9679,6 +9849,8 @@ async function buildAutoCopyPlan(sourceUid, targetUid, requestedSessionIds = [])
   const refreshLifecycleMappedSource = (row, mapping, targetRow, lineageId) => {
     if (!mapping || mapping.fingerprintVersion !== 3 || !mapping.targetId || !targetRow || !lineageId) return false;
     if (sessionTitlePair(row) !== sessionTitlePair(targetRow)) return false;
+    if (mappingSpaceId(mapping.sourceSpaceId) !== mappingSpaceId(row && row.space_id) ||
+        mappingSpaceId(mapping.targetSpaceId) !== mappingSpaceId(targetRow && targetRow.space_id)) return false;
     stageMappingWrite(lineageId, Object.assign({}, mapping, mappingWithSourceRevision(mapping, source, row)));
     return true;
   };
@@ -10064,6 +10236,10 @@ function startAutoCopyJob(sourceUid, targetUid, plan, labels) {
     // A rapid switch chain may enqueue this job before the previous copy has
     // created the target rows. Re-plan after the queue reaches this job.
     job.copyStartedAt = Date.now();
+    if (typeof syncAccountSpaces === 'function') {
+      try { await syncAccountSpaces(sourceUid, targetUid); }
+      catch (error) { log('[sessions-spaces] 切号分组同步失败: ' + String(error && error.message || error).slice(0, 160)); }
+    }
     job.plan = await buildAutoCopyPlan(sourceUid, targetUid, job.openSessionId ? [job.openSessionId] : []);
     job.total = job.plan.length;
     if (job.openSessionId && !job.plan.some((row) => String(row && row.id || '') === job.openSessionId)) {

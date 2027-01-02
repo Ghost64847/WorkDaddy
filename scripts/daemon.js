@@ -311,6 +311,9 @@ if (!installModeConflict.allowed) {
   console.error('[install-mode] ' + message);
   process.exit(0);
 }
+// 独立版（unified）：更新由总控 manager 统一管理（WorkDaddy-Unified-* 整包），
+// 内置引擎禁用各自的分立版更新检查/下载/安装。
+const UNIFIED_UPDATE_MANAGED = installModeLaunchForm === 'unified';
 
 const codeBuddyFiles = PROFILE.kind === 'codebuddy' ? createCodeBuddyFiles({root: PROFILE.historyRoot, nativeRoot: PROFILE.dataRoot, sync:sessionSync, resolveAccountUid: uid => assertSessionAccountIdentity(uid)}) : null;
 if (codeBuddyFiles) sessionSync = codeBuddyFiles.sync;
@@ -19157,6 +19160,12 @@ function handleApi(req, res) {
     }).catch((e) => json(res, 400, { ok: false, error: e.message }));
   }
   if (req.method === 'GET' && p === '/api/update-check') {
+    if (UNIFIED_UPDATE_MANAGED) {
+      return json(res, 200, {
+        ok: true, disabled: true, current: DAEMON_VERSION, latest: DAEMON_VERSION, hasUpdate: false,
+        message: '更新由独立版总控统一管理', error: null, checkedAt: Date.now(), source: 'unified',
+      });
+    }
     const force = url.searchParams.get('force') === '1';
     return Promise.resolve(checkUpdate(force)).then((st) =>
       json(res, 200, {
@@ -19204,6 +19213,7 @@ function handleApi(req, res) {
     return json(res, 200, status);
   }
   if (req.method === 'POST' && p === '/api/update-download') {
+    if (UNIFIED_UPDATE_MANAGED) return json(res, 409, { ok: false, error: '独立版更新由独立版总控统一管理' });
     if (IS_LINUX) return json(res, 200, { ok: false, started: false, error: '当前平台（Linux）暂不支持自动更新' });
     updateState.error = null;
     downloadUpdate().then(() => {
@@ -19221,6 +19231,7 @@ function handleApi(req, res) {
     });
   }
   if (req.method === 'POST' && p === '/api/update-apply') {
+    if (UNIFIED_UPDATE_MANAGED) return json(res, 409, { ok: false, error: '独立版更新由独立版总控统一管理' });
     if (IS_LINUX) return json(res, 200, { ok: false, error: '当前平台（Linux）暂不支持自动更新' });
     return applyUpdate()
       .then((r) => json(res, 200, { ...r, attemptId: updateState.attemptId, applyLog: path.join(UPDATE_DIR, 'apply.log'), debugLog: UPDATE_DEBUG_LOG }))
@@ -20044,7 +20055,8 @@ if (PROFILE.kind === 'codebuddy' || PROFILE.kind === 'workbuddy') {
   if (limitInitial.unref) limitInitial.unref();
 }
 // 自动更新：启动时检查一次（延迟 8s 等网络就绪），之后每 6 小时一次；受「自动检查更新」开关控制。
-if (!IS_PORTABLE_WIN) {
+// 独立版（unified）形态跳过：更新统一由总控 manager 负责。
+if (!IS_PORTABLE_WIN && !UNIFIED_UPDATE_MANAGED) {
   setTimeout(() => { if (readUpdatePrefs().autoCheckEnabled) checkUpdate(true).catch(() => {}); }, 8000);
   updateTimer = setInterval(() => { if (readUpdatePrefs().autoCheckEnabled) checkUpdate(false).catch(() => {}); }, UPDATE_CHECK_INTERVAL);
   updateTimer.unref && updateTimer.unref();

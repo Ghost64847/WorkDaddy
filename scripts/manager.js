@@ -30,6 +30,7 @@ const platformInfo = require('./platform.js');
 const { listCliSwitchableAccounts, switchCliAccount, resolveCliAuthFile } = require('./cli-switch.js');
 const { normalizeRotationConfig, decideCliRotation, appendRotationLog } = require('./cli-rotation.js');
 const vscodeSwitch = require('./vscode-switch.js');
+const managerUpdate = require('./manager-update.js');
 
 const MANAGER_VERSION = '1.18.0';
 const ENGINE_IDS = ['workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'];
@@ -741,6 +742,13 @@ button:disabled { opacity:.5; cursor:default; }
     <div id="rotationLog" class="muted nowrap"></div>
   </div>
 </div>
+<div class="card"><b>版本与更新</b> <span class="muted">（独立版统一更新通道：四端引擎不再各自更新）</span>
+  <div>当前总控版本：<b id="updateCurrent">—</b></div>
+  <button id="updateCheck">检查更新</button>
+  <button id="updateDownload" disabled>下载更新</button>
+  <button id="updateApply" disabled>安装更新</button>
+  <div class="muted" id="updateStatus"></div>
+</div>
 <div class="card"><b>VS Code 扩展切换</b> <span class="muted">（CodeBuddy CN 国内版账号 → VS Code 插件；写入前需退出 VS Code）</span>
   <button id="vscodeRefresh">刷新状态</button>
   <span class="muted" id="vscodeStatus"></span>
@@ -902,6 +910,39 @@ async function loadVscodeAccounts() {
   } catch (e) { statusEl.textContent = e.message; }
 }
 $('vscodeRefresh').onclick = loadVscodeAccounts;
+let updateState = null;
+async function refreshUpdate(force) {
+  const statusEl = $('updateStatus');
+  statusEl.textContent = '检查中…';
+  try {
+    const data = await api('/api/update/check' + (force ? '?force=1' : ''));
+    updateState = data;
+    $('updateCurrent').textContent = data.current || '';
+    if (!data.ok) { statusEl.textContent = '检查失败：' + (data.error || ''); $('updateDownload').disabled = true; $('updateApply').disabled = true; return; }
+    if (data.hasUpdate) {
+      statusEl.textContent = '发现新版本 ' + data.latest + '（' + (data.asset && data.asset.name) + '，源：' + data.source + '）';
+      $('updateDownload').disabled = false;
+    } else {
+      statusEl.textContent = '已是最新（' + data.latest + '）';
+      $('updateDownload').disabled = true; $('updateApply').disabled = true;
+    }
+  } catch (e) { statusEl.textContent = e.message; }
+}
+$('updateCheck').onclick = () => refreshUpdate(true);
+$('updateDownload').onclick = () => {
+  $('updateDownload').disabled = true;
+  $('updateStatus').textContent = '下载中（校验 SHA-256）…';
+  api('/api/update/download', { method: 'POST', body: '{}' })
+    .then((data) => { $('updateStatus').textContent = '已下载并校验：' + data.file + '（' + data.bytes + ' 字节）'; $('updateApply').disabled = false; })
+    .catch((e) => { $('updateStatus').textContent = e.message; $('updateDownload').disabled = false; });
+};
+$('updateApply').onclick = () => {
+  $('updateApply').disabled = true;
+  api('/api/update/apply', { method: 'POST', body: '{}' })
+    .then((data) => { $('updateStatus').textContent = data.kind === 'manual' ? (data.note + '：' + data.command + ' ' + data.args.join(' ')) : (data.note || '已启动更新'); })
+    .catch((e) => { $('updateStatus').textContent = e.message; $('updateApply').disabled = false; });
+};
+setTimeout(() => refreshUpdate(false), 2500);
 let sessionData = { profiles: [] };
 async function loadSessions() {
   const box = $('sessionRows');
@@ -1225,6 +1266,55 @@ async function createManagerServer(options = {}) {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
         storageCache.clear();
         return json(res, 200, { ok: true });
+      }
+      if (req.method === 'GET' && p === '/api/update/check') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const force = url.searchParams.get('force') === '1';
+        const state = await managerUpdate.checkUnifiedUpdate({
+          current: MANAGER_VERSION,
+          platform: options.platform || process.platform,
+          arch: options.arch || process.arch,
+          cacheFile: path.join(sharedDir, managerUpdate.UPDATE_CACHE_FILE),
+          force,
+        });
+        return json(res, 200, state);
+      }
+      if (req.method === 'POST' && p === '/api/update/download') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        const cacheFile = path.join(sharedDir, managerUpdate.UPDATE_CACHE_FILE);
+        let state = null;
+        try { state = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch (_) {}
+        if (!state || !state.hasUpdate) {
+          state = await managerUpdate.checkUnifiedUpdate({ current: MANAGER_VERSION, platform: options.platform || process.platform, arch: options.arch || process.arch, cacheFile, force: true });
+        }
+        if (!state || !state.hasUpdate) return json(res, 409, { ok: false, error: '当前没有可用更新' });
+        try {
+          const result = await managerUpdate.downloadUnifiedUpdate(state, path.join(sharedDir, managerUpdate.UPDATE_DIR_NAME), options);
+          log(`更新包已下载: ${result.file}（${result.bytes} 字节，sha256=${result.sha256}）`);
+          return json(res, 200, result);
+        } catch (error) {
+          return json(res, 500, { ok: false, error: error && error.message || '下载更新失败' });
+        }
+      }
+      if (req.method === 'POST' && p === '/api/update/apply') {
+        if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });
+        let state = null;
+        try { state = JSON.parse(fs.readFileSync(path.join(sharedDir, managerUpdate.UPDATE_CACHE_FILE), 'utf8')); } catch (_) {}
+        if (!state || !state.asset || !state.asset.name) return json(res, 409, { ok: false, error: '尚未检查或下载更新' });
+        const file = path.join(sharedDir, managerUpdate.UPDATE_DIR_NAME, state.asset.name);
+        try { if (!fs.statSync(file).isFile()) throw new Error('missing'); } catch (_) { return json(res, 409, { ok: false, error: '更新包尚未下载完成' }); }
+        const action = managerUpdate.chooseApplyAction(options.platform || process.platform, file);
+        if (action.kind === 'manual') {
+          return json(res, 200, { ok: true, kind: 'manual', command: action.command, args: action.args, note: action.note, file });
+        }
+        try {
+          const child = spawn(action.command, action.args, { detached: true, stdio: 'ignore', windowsHide: false });
+          child.unref();
+        } catch (error) {
+          return json(res, 500, { ok: false, error: String(error && error.message || error) });
+        }
+        log(`启动更新安装: ${action.kind} ${file}`);
+        return json(res, 200, { ok: true, kind: action.kind, note: action.note, file });
       }
       if (req.method === 'GET' && p === '/api/storage/overview') {
         if (!authorizeManagerMutation(req, token)) return json(res, 403, { ok: false, error: '需要管理端 token' });

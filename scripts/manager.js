@@ -1359,9 +1359,20 @@ function openManagerWindow(port, token) {
          '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
       : ['/usr/bin/microsoft-edge', '/usr/bin/chromium', '/usr/bin/google-chrome'];
   const browser = candidates.find((file) => { try { return fs.existsSync(file); } catch (_) { return false; } });
-  if (!browser) return log('未找到 Edge/Chrome，请手动打开 ' + url);
-  spawn(browser, ['--app=' + url], { detached: true, stdio: 'ignore' }).unref();
-  log('已在应用窗口打开 ' + url);
+  if (browser) {
+    spawn(browser, ['--app=' + url], { detached: true, stdio: 'ignore' }).unref();
+    log('已在应用窗口打开 ' + url);
+    return;
+  }
+  // 无 Edge/Chrome 时退回系统默认浏览器打开（macOS open / Linux xdg-open / Windows start）。
+  const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? (process.env.ComSpec || 'cmd.exe') : 'xdg-open';
+  const args = process.platform === 'win32' ? ['/d', '/s', '/c', 'start "" "' + url + '"'] : [url];
+  try {
+    spawn(opener, args, { detached: true, stdio: 'ignore' }).unref();
+    log('已在默认浏览器打开 ' + url);
+  } catch (_) {
+    log('未找到可用浏览器，请手动打开 ' + url);
+  }
 }
 
 module.exports = {

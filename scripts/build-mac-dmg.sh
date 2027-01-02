@@ -28,7 +28,7 @@ DMG_BACKGROUND_SVG="$DIR/scripts/assets/macos-dmg-background.svg"
 SKIP_FINDER="${WORKDADDY_SKIP_FINDER:-}"
 PROFILE="${WORKDADDY_BUILD_PROFILE:-}"
 if [ -z "$PROFILE" ]; then
-  for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl; do
+  for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl unified; do
     WORKDADDY_BUILD_PROFILE="$profile" bash "$0" || exit $?
   done
   exit 0
@@ -38,6 +38,7 @@ case "$PROFILE" in
   codebuddy-cn) PACKAGE_APP_NAME="WorkDaddy Code CN"; OUT="release/macos/WorkDaddy-Code-CN-${VERSION}.dmg" ;;
   codebuddy-intl) PACKAGE_APP_NAME="WorkDaddy Code"; OUT="release/macos/WorkDaddy-Code-${VERSION}.dmg" ;;
   workbuddy-cn) PACKAGE_APP_NAME="WorkDaddy"; OUT="release/macos/WorkDaddy-${VERSION}.dmg" ;;
+  unified) PACKAGE_APP_NAME="WorkDaddy Unified"; OUT="release/macos/WorkDaddy-Unified-${VERSION}.dmg" ;;
   *) echo "未知 profile: $PROFILE" >&2; exit 2 ;;
 esac
 mkdir -p "$(dirname "$OUT")"
@@ -168,6 +169,46 @@ fi
 /usr/libexec/PlistBuddy -c "Add :LSArchitecturePriority:0 string ${LS_ARCH_PRIORITY}" "$PACKAGE_APP/Contents/Info.plist"
 BUILT_ARCH_PRIORITY="$(/usr/libexec/PlistBuddy -c 'Print :LSArchitecturePriority:0' "$PACKAGE_APP/Contents/Info.plist" 2>/dev/null || true)"
 if [ "$BUILT_ARCH_PRIORITY" != "$LS_ARCH_PRIORITY" ]; then exit 3; fi
+if [ "$PROFILE" = "unified" ]; then
+  # 独立版（unified）：入口是总控 manager，不沿用 per-profile 启动器
+  # （原启动器负责单客户端发现、CDP 重启与 daemon 生命周期，均不适用于总控）。
+  cat > "$PACKAGE_APP/Contents/MacOS/launcher" <<'LAUNCH'
+#!/bin/bash
+set -euo pipefail
+BUNDLE="$(cd "$(dirname "$0")/../.." && pwd)"
+SCRIPTS_DIR="$BUNDLE/Resources/scripts"
+DATA_ROOT="$HOME/Library/Application Support/WorkDaddy"
+mkdir -p "$DATA_ROOT"
+if ! /usr/sbin/lsof -nP -iTCP:47840 -sTCP:LISTEN >/dev/null 2>&1; then
+  NODE_BIN=""
+  for candidate in "$(command -v node 2>/dev/null || true)" /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then NODE_BIN="$candidate"; break; fi
+  done
+  if [ -z "$NODE_BIN" ]; then
+    /usr/bin/osascript -e 'display alert "WorkDaddy Unified" message "未找到 Node.js（需要 Node 22+），请先安装后重试。"' || true
+    exit 1
+  fi
+  nohup "$NODE_BIN" "$SCRIPTS_DIR/manager.js" --open >> "$DATA_ROOT/manager.log" 2>&1 &
+  sleep 1.5
+fi
+TOKEN="$(cat "$DATA_ROOT/.manager-api-token" 2>/dev/null || true)"
+if [ -n "$TOKEN" ]; then
+  /usr/bin/open "http://127.0.0.1:47840/?t=$TOKEN"
+else
+  /usr/bin/open "http://127.0.0.1:47840/"
+fi
+LAUNCH
+  chmod 755 "$PACKAGE_APP/Contents/MacOS/launcher"
+  if ! grep -q "const DAEMON_VERSION = '${VERSION}';" "$PACKAGE_APP/Contents/Resources/scripts/daemon.js"; then
+    echo "错误：产物 daemon.js 版本与 ${VERSION} 不一致" >&2
+    exit 1
+  fi
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName $PACKAGE_APP_NAME" "$PACKAGE_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName $PACKAGE_APP_NAME" "$PACKAGE_APP/Contents/Info.plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string $PACKAGE_APP_NAME" "$PACKAGE_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.workdaddy.unified" "$PACKAGE_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$PACKAGE_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${VERSION}" "$PACKAGE_APP/Contents/Info.plist"
+else
 sed -i.bak "s|^PROFILE=.*|PROFILE=\"${PROFILE}\"|" "$PACKAGE_APP/Contents/MacOS/launcher"
 rm -f "$PACKAGE_APP/Contents/MacOS/launcher.bak"
 # macOS launcher 缺少 profile 环境变量兜底修复：launchd 注册失败时仍必须让
@@ -534,6 +575,7 @@ fi
 if [ -f "$PACKAGE_APP/Contents/Resources/scripts/package.json" ]; then
   perl -0pi -e "s/(\"version\"\s*:\s*\")([^\"]+)(\")/\${1}${VERSION}\${3}/" \
     "$PACKAGE_APP/Contents/Resources/scripts/package.json"
+fi
 fi
 ln -s /Applications "$STAGE/Applications"
 

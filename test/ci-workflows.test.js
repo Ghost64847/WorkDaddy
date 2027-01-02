@@ -73,12 +73,13 @@ test('the legacy Windows-only workflow is removed', () => {
   assert.equal(fs.existsSync(path.join(root, '.github', 'workflows', 'build-win.yml')), false);
 });
 
-test('Windows release builds all four profiles and uploads eight packages', () => {
+test('Windows release builds four split profiles plus the unified package and uploads nine packages', () => {
   const build = workflow('build.yml');
-  assert.match(build, /foreach \(\$profile in @\('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl'\)\)/);
+  assert.match(build, /foreach \(\$profile in @\('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl', 'unified'\)\)/);
   for (const name of [
     'WorkDaddy-Setup', 'WorkDaddy-AI-Setup', 'WorkDaddy-Code-CN-Setup', 'WorkDaddy-Code-Setup',
     'WorkDaddy-Portable', 'WorkDaddy-AI-Portable', 'WorkDaddy-Code-CN-Portable', 'WorkDaddy-Code-Portable',
+    'WorkDaddy-Unified-Portable',
   ]) {
     assert.ok(build.includes(name + '-$version'), `Windows 产物清单缺少 ${name}`);
     assert.ok(build.includes('release/windows/' + name + '-*.'),

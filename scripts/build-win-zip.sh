@@ -44,8 +44,8 @@ if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 PROFILE="${WORKDADDY_BUILD_PROFILE:-}"
 if [ -z "$PROFILE" ]; then
-  # Windows 交付四个 profile：WorkDaddy / WorkDaddy AI / WorkDaddy Code CN / WorkDaddy Code。
-  for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl; do
+  # Windows 交付四个 profile + 一个独立版（总控）：WorkDaddy / AI / Code CN / Code / Unified。
+  for profile in workbuddy-cn workbuddy-ai codebuddy-cn codebuddy-intl unified; do
     WORKDADDY_BUILD_PROFILE="$profile" bash "$0"
   done
   exit 0
@@ -55,6 +55,7 @@ case "$PROFILE" in
   codebuddy-cn) PACKAGE_NAME="WorkDaddy Code CN"; OUT="release/windows/WorkDaddy-Code-CN-${VERSION}-win64.zip" ;;
   codebuddy-intl) PACKAGE_NAME="WorkDaddy Code"; OUT="release/windows/WorkDaddy-Code-${VERSION}-win64.zip" ;;
   workbuddy-cn) PACKAGE_NAME="WorkDaddy"; OUT="release/windows/WorkDaddy-${VERSION}-win64.zip" ;;
+  unified) PACKAGE_NAME="WorkDaddy Unified"; OUT="release/windows/WorkDaddy-Unified-${VERSION}-win64.zip" ;;
   *) echo "未知 profile: $PROFILE" >&2; exit 2 ;;
 esac
 
@@ -153,6 +154,20 @@ fi
 cp scripts/Start-WorkDaddy.cmd "$STAGE/Start-WorkDaddy.cmd"
 cp scripts/Stop-WorkDaddy.cmd "$STAGE/Stop-WorkDaddy.cmd"
 printf 'portable\n' > "$STAGE/WorkDaddy.portable"
+# unified 独立版：启动入口改为总控 manager（免安装，node 运行时在 scripts/runtime/node）。
+if [ "$PROFILE" = "unified" ]; then
+  cat > "$STAGE/Start-WorkDaddy.cmd" <<'EOF'
+@echo off
+setlocal
+set "HERE=%~dp0"
+"%HERE%scripts\runtime\node\node.exe" "%HERE%scripts\manager.js" --open
+EOF
+  cat > "$STAGE/Stop-WorkDaddy.cmd" <<'EOF'
+@echo off
+setlocal
+powershell -NoProfile -NonInteractive -Command "$c = Get-NetTCPConnection -LocalPort 47840 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { Stop-Process -Id $c.OwningProcess -Force; Write-Host 'WorkDaddy Unified stopped.' } else { Write-Host 'WorkDaddy Unified is not running.' }"
+EOF
+fi
 # 3.2) scripts\ 本体（含 node_modules/ws、builtin）
 cp -R scripts "$STAGE/scripts"
 # 内置资产直接写入 staging，避免修改源码树，也确保最终 ZIP/Setup.exe 一定包含它们。
@@ -174,7 +189,17 @@ if [ "${STAGED_WALLPAPER_COUNT:-0}" -le 0 ] || [ ! -s "$STAGE/scripts/builtin/ne
 fi
 cp "$NATIVE_LAUNCHER" "$STAGE/WorkDaddyLauncher.exe"
 printf '%s\n' "$PROFILE" > "$STAGE/scripts/profile-id.txt"
-echo "==> 原生入口: WorkDaddyLauncher.exe (${PROFILE})"
+if [ "$PROFILE" = "unified" ]; then
+  # 独立版入口是总控 manager（per-profile 生命周期入口与原生启动器不适用；
+  # ps1/apply-update/win-launcher 保留为兼容残留，默认 profile 维持 workbuddy-cn）。
+  rm -f "$STAGE/WorkDaddyLauncher.exe" \
+    "$STAGE/scripts/install-win.cmd" "$STAGE/scripts/uninstall-win.cmd" \
+    "$STAGE/scripts/launcher.cmd" "$STAGE/scripts/launcher-hidden.vbs" \
+    "$STAGE/scripts/verify-win.cmd"
+  echo "==> 独立版入口: Start-WorkDaddy.cmd -> scripts/manager.js（4 引擎 + 总控界面）"
+else
+  echo "==> 原生入口: WorkDaddyLauncher.exe (${PROFILE})"
+fi
 # Windows cmd.exe expects CRLF in batch files.  Normalise every staged .cmd
 # after copying so a source edit made on macOS cannot leave a mixed-ending
 # launcher that silently stops before invoking Node.
@@ -235,13 +260,14 @@ scripts = sys.argv[1]
 profile = os.environ['PROFILE']
 build_version = os.environ.get('BUILD_VERSION', '')
 
-# win-launcher.js：默认 profile（仅当源码仍是 || 'workbuddy-cn' 时替换）
+# win-launcher.js：默认 profile（仅当源码仍是 || 'workbuddy-cn' 时替换；
+# unified 独立版入口是 manager，win-launcher 默认 profile 维持 workbuddy-cn）
 wl = os.path.join(scripts, 'win-launcher.js')
 with open(wl, encoding='utf-8') as f:
     s = f.read()
 old = "process.env.WBSWITCH_PROFILE || 'workbuddy-cn'"
 new = "process.env.WBSWITCH_PROFILE || '%s'" % profile
-if old in s:
+if profile != 'unified' and old in s:
     s = s.replace(old, new, 1)
 with open(wl, 'w', encoding='utf-8', newline='') as f:
     f.write(s)
@@ -284,9 +310,12 @@ if build_version and os.path.exists(package_json):
         f.write(s)
 
 # 三个 ps1：只替换 param 默认值（[string]$Profile = '__WBS_DEFAULT_PROFILE__'）。
+# unified 独立版跳过：ps1 为兼容残留，默认 profile 维持 workbuddy-cn。
 # 写回必须用 utf-8-sig（保留 UTF-8 BOM）：源 ps1 带 BOM，Windows PowerShell/ISE 依赖
 # BOM 识别 UTF-8；一旦写成无 BOM 的 UTF-8，会被按 ANSI 代码页解析中文 → 乱码语法报错。
 for name in ('install-win.ps1', 'uninstall-win.ps1', 'apply-update.ps1'):
+    if profile == 'unified':
+        continue
     p = os.path.join(scripts, name)
     with open(p, encoding='utf-8-sig') as f:
         s = f.read()

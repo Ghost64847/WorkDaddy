@@ -161,7 +161,19 @@ Description: $display_name desktop enhancement for WorkBuddy
  Local CDP integration for the separately installed $display_name client.
 EOF
 
-  cat > "$stage/usr/share/applications/$package_name.desktop" <<EOF
+  if [ "$profile" = "unified" ]; then
+    cat > "$stage/usr/share/applications/$package_name.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=$display_name
+Exec=$install_root/scripts/runtime/node/node $install_root/scripts/manager.js
+TryExec=$install_root/scripts/runtime/node/node
+Icon=$package_name
+Terminal=false
+Categories=Utility;
+EOF
+  else
+    cat > "$stage/usr/share/applications/$package_name.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=$display_name
@@ -171,6 +183,7 @@ Icon=$package_name
 Terminal=false
 Categories=Utility;
 EOF
+  fi
 
   local out="$ROOT/release/linux/$output_name"
   if [ "$CROSS_PACKAGE" = 1 ]; then
@@ -283,3 +296,5 @@ build_package ai workdaddy-ai /opt/workdaddy-ai 'WorkDaddy AI' "WorkDaddy-AI_${V
 
 build_package codebuddy-cn workdaddy-code-cn /opt/workdaddy-code-cn 'WorkDaddy Code CN' "WorkDaddy-Code-CN_${VERSION}_${DEB_ARCH}.deb"
 build_package codebuddy-intl workdaddy-code /opt/workdaddy-code 'WorkDaddy Code' "WorkDaddy-Code_${VERSION}_${DEB_ARCH}.deb"
+
+build_package unified workdaddy-unified /opt/workdaddy-unified 'WorkDaddy Unified' "WorkDaddy-Unified_${VERSION}_${DEB_ARCH}.deb"

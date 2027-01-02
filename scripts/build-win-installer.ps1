@@ -2,7 +2,7 @@
 param(
   [string]$OutputDirectory = '',
   [string]$IsccPath = '',
-  [ValidateSet('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')][string]$Profile = 'workbuddy-cn',
+  [ValidateSet('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl', 'unified')][string]$Profile = 'workbuddy-cn',
   [string]$Version = ''
 )
 
@@ -17,8 +17,8 @@ if (-not $versionMatch.Success) { throw 'daemon.js does not contain DAEMON_VERSI
 $version = if ([string]::IsNullOrWhiteSpace($Version)) { $versionMatch.Groups[1].Value } else { $Version.Trim() }
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid daemon version: $version" }
 
-$productName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy AI'; 'codebuddy-cn'='WorkDaddy Code CN'; 'codebuddy-intl'='WorkDaddy Code'})[$Profile]
-$packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='WorkDaddy-Code-CN'; 'codebuddy-intl'='WorkDaddy-Code'})[$Profile]
+$productName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy AI'; 'codebuddy-cn'='WorkDaddy Code CN'; 'codebuddy-intl'='WorkDaddy Code'; 'unified'='WorkDaddy Unified'})[$Profile]
+$packageName = (@{'workbuddy-cn'='WorkDaddy'; 'workbuddy-ai'='WorkDaddy-AI'; 'codebuddy-cn'='WorkDaddy-Code-CN'; 'codebuddy-intl'='WorkDaddy-Code'; 'unified'='WorkDaddy-Unified'})[$Profile]
 $startDescription = ('立即打开 ' + $productName)
 $appGuid = if ($Profile -eq 'codebuddy-cn') {
   '{{563ABF72-E1F4-4C60-8C6A-B485CC4C5561}'
@@ -26,6 +26,8 @@ $appGuid = if ($Profile -eq 'codebuddy-cn') {
   '{{399D058D-D944-4333-9935-0CD38C12B44C}'
 } elseif ($Profile -eq 'workbuddy-ai') {
   '{{D1A8A90C-1F55-4E56-8BB2-7F12A39B9D12}'
+} elseif ($Profile -eq 'unified') {
+  '{{8C2E4F1A-6D37-4B58-9A05-2E71C4D9F3B6}'
 } else {
   '{{4B857D52-8C5A-4A9A-A17D-0EE8A34A12C7}'
 }
@@ -39,17 +41,21 @@ if (-not (Test-Path -LiteralPath $zipPath -PathType Leaf)) {
   throw "Windows ZIP is missing: $zipPath. Run scripts/build-win-zip.sh first."
 }
 
-if (-not $IsccPath) {
-  $candidates = @(
-    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
-    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
-  )
-  $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
-  if ($command) { $candidates += $command.Source }
-  $IsccPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
-}
-if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
-  throw 'Inno Setup 6 ISCC.exe was not found.'
+$isUnified = $Profile -eq 'unified'
+# unified 独立版当前仅发布便携 ZIP（安装器流程待安装/卸载脚本改造后启用）。
+if (-not $isUnified) {
+  if (-not $IsccPath) {
+    $candidates = @(
+      (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+      (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+    )
+    $command = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($command) { $candidates += $command.Source }
+    $IsccPath = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+  }
+  if (-not $IsccPath -or -not (Test-Path -LiteralPath $IsccPath -PathType Leaf)) {
+    throw 'Inno Setup 6 ISCC.exe was not found.'
+  }
 }
 
 $stageRoot = Join-Path ([IO.Path]::GetTempPath()) ('workdaddy-installer-' + [guid]::NewGuid().ToString('N'))
@@ -67,6 +73,24 @@ try {
   if ($stagedProfile -ne $Profile) { throw "Portable ZIP profile mismatch: $stagedProfile != $Profile" }
   if (-not (Test-Path -LiteralPath (Join-Path $scriptsPayload 'runtime\node\node.exe') -PathType Leaf)) {
     throw 'The ZIP payload does not contain the bundled Node runtime.'
+  }
+  if ($isUnified) {
+    if (-not (Test-Path -LiteralPath (Join-Path $scriptsPayload 'manager.js') -PathType Leaf)) {
+      throw 'Unified ZIP is missing scripts/manager.js.'
+    }
+    if (Test-Path -LiteralPath (Join-Path $stageRoot 'WorkDaddyLauncher.exe') -PathType Leaf) {
+      throw 'Unified ZIP must not contain the per-profile native launcher.'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $stageRoot 'Start-WorkDaddy.cmd') -PathType Leaf)) {
+      throw 'Unified ZIP is missing the manager start entry.'
+    }
+    $portable = Join-Path $OutputDirectory ("$packageName-Portable-$version.zip")
+    Move-Item -LiteralPath $zipPath -Destination $portable -Force
+    if (-not (Test-Path -LiteralPath $portable -PathType Leaf) -or (Get-Item -LiteralPath $portable).Length -le 0) {
+      throw "Portable artifact is missing or empty: $portable"
+    }
+    Write-Host "Created $portable"
+    return
   }
   $builtinPayload = Join-Path $scriptsPayload 'builtin'
   $wallpaperPayload = Join-Path $builtinPayload 'wallpapers'

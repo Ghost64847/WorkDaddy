@@ -195,6 +195,10 @@ jobs:
         if: runner.os == 'Linux'
         run: bash scripts/build-linux-deb.sh
 
+      - name: "Build VS Code extension (.vsix)"
+        if: runner.os == 'Linux'
+        run: node scripts/build-vscode-vsix.js
+
       - name: "Verify Linux packages"
         if: runner.os == 'Linux'
         run: |
@@ -242,7 +246,7 @@ jobs:
             (Select-String -Path scripts\daemon.js -Pattern "const DAEMON_VERSION = '([^']+)'").Matches[0].Groups[1].Value
           }
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')) {
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl', 'unified')) {
             powershell.exe -NoLogo -NoProfile -ExecutionPolicy RemoteSigned `
               -File .\scripts\build-win-installer.ps1 -IsccPath $iscc -Profile $profile -Version $version
             if ($LASTEXITCODE -ne 0) { throw "$profile Setup.exe 构建失败: $LASTEXITCODE" }
@@ -259,22 +263,27 @@ jobs:
             "WorkDaddy-Setup-$version.exe", "WorkDaddy-AI-Setup-$version.exe",
             "WorkDaddy-Code-CN-Setup-$version.exe", "WorkDaddy-Code-Setup-$version.exe",
             "WorkDaddy-Portable-$version.zip", "WorkDaddy-AI-Portable-$version.zip",
-            "WorkDaddy-Code-CN-Portable-$version.zip", "WorkDaddy-Code-Portable-$version.zip"
+            "WorkDaddy-Code-CN-Portable-$version.zip", "WorkDaddy-Code-Portable-$version.zip",
+            "WorkDaddy-Unified-Portable-$version.zip"
           )
           $actual = @(Get-ChildItem -LiteralPath release\windows -File | ForEach-Object Name)
           if (@(Compare-Object $expected $actual).Count -ne 0) {
             throw "Windows 发行产物不匹配: $($actual -join ', ')"
           }
-          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl')) {
+          foreach ($profile in @('workbuddy-cn', 'workbuddy-ai', 'codebuddy-cn', 'codebuddy-intl', 'unified')) {
             $name = switch ($profile) {
               'workbuddy-ai' { 'WorkDaddy-AI' }
               'codebuddy-cn' { 'WorkDaddy-Code-CN' }
               'codebuddy-intl' { 'WorkDaddy-Code' }
+              'unified' { 'WorkDaddy-Unified' }
               default { 'WorkDaddy' }
             }
             $extract = Join-Path $env:RUNNER_TEMP ("portable-$profile")
             Expand-Archive -LiteralPath "release\windows\$name-Portable-$version.zip" -DestinationPath $extract -Force
-            foreach ($file in @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'WorkDaddyLauncher.exe', 'scripts\runtime\node\node.exe')) {
+            $requiredFiles = @('WorkDaddy.portable', 'Start-WorkDaddy.cmd', 'Stop-WorkDaddy.cmd', 'scripts\runtime\node\node.exe')
+            if ($profile -ne 'unified') { $requiredFiles += 'WorkDaddyLauncher.exe' }
+            else { $requiredFiles += 'scripts\manager.js' }
+            foreach ($file in $requiredFiles) {
               if (-not (Test-Path -LiteralPath (Join-Path $extract $file) -PathType Leaf)) { throw "$name ZIP 缺少 $file" }
             }
             if ((Get-Content -LiteralPath (Join-Path $extract 'scripts\profile-id.txt') -Raw).Trim() -ne $profile) { throw "$name ZIP profile 错误" }
@@ -292,6 +301,7 @@ jobs:
           path: |
             release/macos/*.dmg
             release/linux/*.deb
+            release/vscode/*.vsix
             release/windows/WorkDaddy-Setup-*.exe
             release/windows/WorkDaddy-AI-Setup-*.exe
             release/windows/WorkDaddy-Code-CN-Setup-*.exe
@@ -300,6 +310,7 @@ jobs:
             release/windows/WorkDaddy-AI-Portable-*.zip
             release/windows/WorkDaddy-Code-CN-Portable-*.zip
             release/windows/WorkDaddy-Code-Portable-*.zip
+            release/windows/WorkDaddy-Unified-Portable-*.zip
           if-no-files-found: error
           retention-days: 14
 

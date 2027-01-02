@@ -12,7 +12,8 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { spawn } = require('child_process');
-const { getProfile, profileDataDir } = require('./profiles.js');
+const { getProfile, profileDataDir, sharedDataDir } = require('./profiles.js');
+const { readInstallMode, resolveLaunchPermission, launchFormFromEnv } = require('./install-mode.js');
 
 const PROFILE_ID = process.env.WBSWITCH_PROFILE || 'workbuddy-cn';
 const PROFILE = getProfile(PROFILE_ID);
@@ -50,8 +51,27 @@ function removePidFile() {
   } catch (_) {}
 }
 
+function installModeConflict() {
+  // 共享根上的形态标记与本次启动声明不一致时（例如分立版启动器撞上已切到
+  // 独立版的安装），watchdog 直接退出而不是反复拉起一个注定退出的 daemon。
+  const launchForm = launchFormFromEnv(process.env);
+  const record = readInstallMode(sharedDataDir());
+  const permission = resolveLaunchPermission(record, launchForm);
+  if (permission.allowed) return null;
+  return `安装形态冲突：数据根已标记为 ${permission.conflict}，当前启动方声明为 ${launchForm}。` +
+    '请卸载其中一种形态，或在对应面板中执行形态切换。';
+}
+
 function startDaemon() {
   if (stopping) return;
+  const conflict = installModeConflict();
+  if (conflict) {
+    log(conflict);
+    stopping = true;
+    removePidFile();
+    try { lockServer.close(); } catch (_) {}
+    process.exit(0);
+  }
   const args = ['--experimental-sqlite', DAEMON_FILE];
   log('启动 daemon: ' + process.execPath + ' ' + args.join(' '));
   child = spawn(process.execPath, args, { stdio: 'ignore', windowsHide: true, env: process.env });

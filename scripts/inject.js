@@ -3298,6 +3298,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     '已发送重启指令，请等待客户端重新出现': 'Relaunch requested. Waiting for the client to come back.',
     '恢复失败：': 'Recovery failed: ', '请求失败：': 'Request failed: ',
     '客户端未在运行，无需重启': 'Client is not running; no relaunch needed',
+    // —— 独立版总控「启动客户端」路由（daemon 侧校验/报错文案） ——
+    '客户端已在运行；如需恢复调试端口请使用一键恢复': 'Client is already running; use one-click relaunch to restore the debug port',
+    '普通模式': 'Normal mode', '(空)': '(empty)',
     // —— 第十六批：自动化「新建任务」指定工作区（daemon 侧校验/报错文案） ——
     '工作区': 'Workspace', '(无)': '(none)',
     // —— 第十七批：会话排序/归档与更新线路测速 ——

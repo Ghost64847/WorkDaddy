@@ -212,6 +212,7 @@ const {
   fetchDailyProgress,
 } = require('./growth-daily.js');
 const { getProfile, profileDataDir, listInstalledModelSources, listProfiles, resolveProfileAppPath, sharedDataDir } = require('./profiles.js');
+const { readInstallMode, resolveLaunchPermission, launchFormFromEnv } = require('./install-mode.js');
 const plat = require('./platform.js');
 const { readWorkBuddyTarget, officialInstallRoot, resolveOfficialWindowsBinary } = require('./workbuddy-target.js');
 const { BINDING, createRendererApiBridge, rendererBridgeSource } = require('./renderer-api-bridge.js');
@@ -299,6 +300,18 @@ const { runCompletionReport, probeAccountCompletion } = require('./completion-re
 const { createPrimaryAccountStore } = require('./primary-account.js');
 const PROFILE = getProfile();
 const DATA_DIR = defaultDataDir();
+
+// 安装形态互斥：共享根 installation-mode.json 与启动方声明（WBSWITCH_LAUNCH_FORM）
+// 不一致时拒绝启动。标记缺失或未声明形态时保持旧行为，对现有安装零影响。
+const installModeLaunchForm = launchFormFromEnv(process.env);
+const installModeConflict = resolveLaunchPermission(readInstallMode(sharedDataDir()), installModeLaunchForm);
+if (!installModeConflict.allowed) {
+  const message = `安装形态冲突：数据根已标记为 ${installModeConflict.conflict}，本次启动声明为 ${installModeLaunchForm}。` +
+    '请卸载其中一种形态，或在对应面板中执行形态切换。';
+  console.error('[install-mode] ' + message);
+  process.exit(0);
+}
+
 const codeBuddyFiles = PROFILE.kind === 'codebuddy' ? createCodeBuddyFiles({root: PROFILE.historyRoot, nativeRoot: PROFILE.dataRoot, sync:sessionSync, resolveAccountUid: uid => assertSessionAccountIdentity(uid)}) : null;
 if (codeBuddyFiles) sessionSync = codeBuddyFiles.sync;
 
@@ -772,8 +785,11 @@ const primaryAccountStore = createPrimaryAccountStore(DATA_DIR, (uid) => fs.exis
 //         `.msg-center-badge`/`.msg-center-dot` 类名、额度锚定提醒依赖模型额度轮询易漏报
 //         （改为独立 30 秒轮询 `/api/quota-anchor`），并自愈状态缺失时遗留的更新端点拦截。
 // SemVer 2.0.0：PATCH 只放修复；兼容新增功能用 MINOR（1.3.0 起按此执行）。
-const DAEMON_VERSION = '1.17.5';
-const DAEMON_BUILD_ID = 'release-1.17.5-update-card-hide-badge-auto-anchor';
+// 1.18.0：新增安装形态标记（installation-mode.json）：独立版（unified）与分立版（split）
+//         共用数据根时按 WBSWITCH_LAUNCH_FORM 声明互斥，watchdog/daemon 启动前校验，
+//         冲突即拒绝启动（标记缺失或未声明形态保持旧行为）。
+const DAEMON_VERSION = '1.18.0';
+const DAEMON_BUILD_ID = 'release-1.18.0-unified-manager';
 configureAutomationRuntime({version: DAEMON_VERSION, profileId: PROFILE.id, platform: process.platform});
 const automationDiscovery = createAutomationDiscovery({
   // Public source metadata is shared; compatibility and installed tasks stay profile-specific.
@@ -5062,6 +5078,61 @@ function relaunchWorkBuddy() {
       stdio: 'ignore',
       env: childEnv,
     });
+    await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('spawn', resolve);
+    });
+    child.unref();
+  })();
+}
+
+/**
+ * 以不带调试参数的方式启动客户端（独立版「普通模式」）：
+ * 仅保留启动环境隔离（TEMP/更新源/CONFIG_DIR 清理）与兼容参数，不附加 CDP/inspect，
+ * 也不设置 NODE_ENV=development（普通登录态，非 -dev.info）。macOS 用 `open <.app>`。
+ */
+function launchWorkBuddyWithoutCdp() {
+  return (async () => {
+    if (IS_WIN || IS_LINUX) {
+      let command = '';
+      let viaLauncher = false;
+      if (IS_LINUX) {
+        const target = resolveLinuxLaunchTarget();
+        if (!target) throw new Error('未找到 WorkBuddy 可执行文件（可用环境变量 WBSWITCH_WORKBUDDY_BIN 指定）');
+        command = target.command;
+        viaLauncher = target.viaLauncher;
+      } else {
+        command = resolveWorkBuddyBinary();
+        if (!command) throw new Error('未找到 WorkBuddy 可执行文件（可用环境变量 WBSWITCH_WORKBUDDY_BIN 指定）');
+      }
+      log(`[client] 普通模式启动（不带调试参数）: ${command}${viaLauncher ? ' [via launcher]' : ''}`);
+      if (IS_WIN) await runPendingClientTempCleanup(DATA_DIR, PROFILE, {
+        isStopped: () => verifiedWindowsWorkBuddyProcesses(command).length === 0,
+      });
+      const childEnv = getWorkBuddyLaunchEnv(PROFILE, DATA_DIR, process.platform, process.env, { binary: command });
+      if (viaLauncher) {
+        const launcherHome = resolveLauncherHome(command);
+        if (launcherHome) childEnv.HOME = launcherHome;
+      }
+      const child = spawn(command, getClientLaunchArgs(DATA_DIR, PROFILE.id, process.platform), {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+        env: childEnv,
+      });
+      await new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('spawn', resolve);
+      });
+      child.unref();
+      return;
+    }
+    const appPath = WORKBUDDY_TARGET.binary
+      ? path.resolve(WORKBUDDY_TARGET.binary, '../../..')
+      : PROFILE_APP_PATH;
+    if (!appPath || !fs.existsSync(appPath)) throw new Error(`未找到客户端应用: ${appPath || '(空)'}`);
+    log(`[client] 普通模式启动（open ${appPath}）`);
+    const child = spawn('open', [appPath], { detached: true, stdio: 'ignore' });
     await new Promise((resolve, reject) => {
       child.once('error', reject);
       child.once('spawn', resolve);
@@ -10404,6 +10475,8 @@ const PUBLIC_API_PATHS = new Set([
   '/api/update-status',
   // 一键恢复重启：仅 loopback 可达，权限等同于本地 launcher；由用户在状态页确认触发，不静默执行。
   '/api/client/relaunch',
+  // 启动客户端（未运行时）：独立版总控注入三态开关；仅 loopback 可达，不静默杀进程。
+  '/api/client/launch',
 ]);
 
 function isAllowedApiOrigin(origin) {
@@ -15648,6 +15721,24 @@ function handleApi(req, res) {
       log('[cdp] 用户通过一键恢复重启了客户端，等待调试端口恢复');
       return json(res, 202, { ok: true, pending: true });
     })().catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+  }
+
+  // 启动客户端（未运行时）：独立版总控的注入三态开关使用。
+  // body.cdp=true（增强模式）→ 带 --remote-debugging-port / NODE_ENV=development 启动；
+  // body.cdp=false（普通模式）→ 不带调试参数，daemon 降级文件监听，仅保留切号/备份能力。
+  // 客户端已在运行时拒绝（恢复调试端口走 /api/client/relaunch），绝不静默杀进程。
+  if (req.method === 'POST' && p === '/api/client/launch') {
+    return readBody(req).then((body) => {
+      const clientRunning = safeClientRunning();
+      if (clientRunning === true) {
+        return json(res, 409, { ok: false, error: '客户端已在运行；如需恢复调试端口请使用一键恢复' });
+      }
+      const withCdp = !body || body.cdp !== false;
+      log(`[client] 总控请求启动客户端（${withCdp ? '增强模式（CDP）' : '普通模式'}）`);
+      return (withCdp ? relaunchWorkBuddy() : launchWorkBuddyWithoutCdp())
+        .then(() => json(res, 202, { ok: true, pending: true, cdp: withCdp }))
+        .catch((e) => json(res, 500, { ok: false, error: String((e && e.message) || e) }));
+    });
   }
 
   if (req.method === 'GET' && p === '/api/client-temp') {

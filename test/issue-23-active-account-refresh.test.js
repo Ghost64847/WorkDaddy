@@ -49,6 +49,6 @@ test('workbuddy switch backs up live auth state before switching', () => {
 });
 
 test('version bumped and build id reflects the fix', () => {
-  assert.match(daemon, /const DAEMON_VERSION = '1\.17\.5';/);
-  assert.match(daemon, /release-1\.17\.5-update-card-hide-badge-auto-anchor/);
+  assert.match(daemon, /const DAEMON_VERSION = '1\.18\.0';/);
+  assert.match(daemon, /release-1\.18\.0-unified-manager/);
 });

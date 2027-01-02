@@ -149,3 +149,45 @@ test('credit summary show path moves popover to end of body so panel siblings ne
   const block = source.slice(source.indexOf('    function setupCreditSummary()'), source.indexOf('    var OFFICIAL_GROWTH_TARGET = '));
   assert.match(block, /if \(document\.body && popup\.parentNode === document\.body && document\.body\.lastElementChild !== popup\) document\.body\.appendChild\(popup\);/);
 });
+
+test('status tooltip moves to end of body on show so the credit summary popover cannot cover it', () => {
+  const start = source.indexOf('    function ensureStatusPopover()');
+  const end = source.indexOf('    function creditPopoverHtml(', start);
+  assert.ok(start > 0 && end > start);
+  const body = {
+    children: [],
+    appendChild(node) {
+      if (node.parentNode === body) body.children.splice(body.children.indexOf(node), 1);
+      node.parentNode = body;
+      body.children.push(node);
+      return node;
+    },
+    get lastElementChild() { return body.children[body.children.length - 1] || null; },
+  };
+  const document = {
+    body,
+    createElement() {
+      return { hidden: true, style: {}, setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 40 }) };
+    },
+  };
+  const context = {
+    document,
+    window: { innerWidth: 800, innerHeight: 600 },
+    statusPopover: null,
+    statusPopoverOwner: null,
+    mountPersistentOverlay(node) { body.appendChild(node); },
+    applyI18n() {},
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  const anchor = { getBoundingClientRect: () => ({ left: 300, top: 400, right: 320, bottom: 420, width: 20, height: 20 }) };
+  // 首次显示：提示层先挂到 body 末尾
+  const tip = context.showStatusPopover(anchor, '<b>x</b>', 'credit', 'above');
+  assert.deepEqual(body.children, [tip]);
+  // 之后打开积分到期分布：render() 把弹层移到 body 末尾，弹层暂时排在提示层后面
+  const summaryPopup = document.createElement();
+  body.appendChild(summaryPopup);
+  assert.deepEqual(body.children, [tip, summaryPopup]);
+  // 再次显示提示层：必须重新置顶，不能被同 z-index 的弹层压住
+  context.showStatusPopover(anchor, '<b>y</b>', 'credit', 'above');
+  assert.deepEqual(body.children, [summaryPopup, tip]);
+});

@@ -9625,6 +9625,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       popup.className = 'wbs-status-popover wbs-daily-popover is-' + kind + (kind === 'credit' ? ' is-passive' : '');
       popup.innerHTML = html;
       popup.hidden = false;
+      // 提示层与积分到期分布等持久浮层同为 z-index:2147483647，同层级由 DOM 顺序决胜：
+      // 每次显示时移到 body 末尾，否则会被 render() 后置顶的积分到期弹层压住。
+      if (popup.parentNode === document.body && document.body.lastElementChild !== popup) document.body.appendChild(popup);
       positionStatusPopover(anchor, placement);
       applyI18n(popup);
       return popup;

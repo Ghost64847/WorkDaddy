@@ -561,7 +561,7 @@ function createEngineSupervisor(config, options = {}) {
     },
     /** 引擎侧临时文件清理（仅 Windows WorkBuddy 系支持，返回引擎原响应）。 */
     cleanupTemp() {
-      return postEngineJson(config.uiPort, '/api/client-temp', { pending: true }, { timeoutMs: 15000 });
+      return postEngineJson(config.uiPort, '/api/client-temp', { pending: true }, { timeoutMs: 15000, token: readEngineToken(config.dataDir) });
     },
   };
 }
@@ -605,7 +605,10 @@ function postEngineJson(port, requestPath, body, options = {}) {  const timeoutM
     const payload = JSON.stringify(body || {});
     const req = http.request({
       host: HOST, port, path: requestPath, method: 'POST', timeout: timeoutMs,
-      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) },
+      headers: {
+        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload),
+        ...(options.token ? { 'X-WorkDaddy-Token': options.token } : {}),
+      },
     }, (res) => {
       let data = '';
       res.on('data', (chunk) => { data += chunk; });
@@ -769,6 +772,7 @@ button:disabled { opacity:.5; cursor:default; }
 <script>
 const TOKEN = ${JSON.stringify(token)};
 const $ = (id) => document.getElementById(id);
+const esc = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 async function api(path, options = {}) {
   const res = await fetch(path, { ...options, headers: { 'X-Manager-Token': TOKEN, 'Content-Type': 'application/json', ...(options.headers || {}) } });
   const data = await res.json().catch(() => ({}));
@@ -785,16 +789,17 @@ async function loadOverview() {
   if (adopt) adopt.onclick = () => { if (confirm('确认切换为独立版？将停止全部引擎并改写形态标记。')) api('/api/switch-mode', { method: 'POST', body: '{}' }).then(loadOverview).catch(alert); };
   const rows = data.engines.map((e) => {
     const state = e.supervised ? badge('运行中', 'ok') : (e.installed ? badge('已停止', 'muted') : badge('未安装', 'err'));
+    const eid = esc(e.id), ename = esc(e.name);
     const client = e.installed ? (e.clientRunning ? badge('运行中', 'ok') : badge('未运行', 'muted')) : badge('未安装', 'err');
     const cdp = !e.installed ? '—' : (e.cdpConnected ? badge('已连接', 'ok') : (e.needsDebugRelaunch ? badge('需恢复', 'warn') : badge('未连接', 'muted')));
     const launch = e.installed && e.mode !== 'unmanaged'
-      ? '<button data-launch="' + e.id + '"' + (e.clientRunning ? ' title="客户端已在运行"' : '') + '>启动客户端</button>' : '';
+      ? '<button data-launch="' + eid + '"' + (e.clientRunning ? ' title="客户端已在运行"' : '') + '>启动客户端</button>' : '';
     const action = e.installed
-      ? (e.supervised ? '<button data-stop="' + e.id + '">停止引擎</button>' : '<button data-start="' + e.id + '">启动引擎</button>') : '—';
+      ? (e.supervised ? '<button data-stop="' + eid + '">停止引擎</button>' : '<button data-start="' + eid + '">启动引擎</button>') : '—';
     const modeLabel = { enhanced: '增强', normal: '普通', unmanaged: '不托管' };
     const modes = ['enhanced', 'normal', 'unmanaged'].map((m) =>
       '<label class="mode"><input type="radio" name="mode-' + e.id + '" value="' + m + '"' + (e.mode === m ? ' checked' : '') + '>' + modeLabel[m] + '</label>').join('');
-    return '<tr><td>' + e.name + '</td><td>' + state + '</td><td>' + (e.supervised ? e.uiPort : '—') + '</td><td>' + client + '</td><td>' + cdp + '</td><td class="muted">' + (e.version || '—') + '</td><td>' + action + ' ' + launch + '</td><td>' + modes + '</td></tr>';
+    return '<tr><td>' + ename + '</td><td>' + state + '</td><td>' + (e.supervised ? esc(e.uiPort) : '—') + '</td><td>' + client + '</td><td>' + cdp + '</td><td class="muted">' + esc(e.version || '—') + '</td><td>' + action + ' ' + launch + '</td><td>' + modes + '</td></tr>';
   }).join('');
   $('engineRows').innerHTML = rows || '<tr><td colspan="8" class="muted">无</td></tr>';
   document.querySelectorAll('[data-start]').forEach((b) => { b.onclick = () => { b.disabled = true; api('/api/engines/' + b.dataset.start + '/start', { method: 'POST', body: '{}' }).then(loadOverview).catch(alert); }; });
@@ -815,10 +820,10 @@ async function loadStorage() {
     const data = await api('/api/storage/overview');
     $('storageTotals').textContent = '合计 ' + fmtBytes(data.totals.bytes) + '（' + data.totals.files.toLocaleString() + ' 个文件）';
     const rows = data.profiles.map((p) => {
-      const main = p.error ? '<span class="err">' + p.error + '</span>'
-        : p.breakdown.slice(0, 3).map((b) => b.name + ' ' + fmtBytes(b.bytes)).join('、') || '—';
-      const cleanup = p.cleanupSupported ? '<button data-cleanup="' + p.profileId + '">清理临时文件</button>' : '—';
-      return '<tr><td>' + p.profileName + '</td><td>' + fmtBytes(p.bytes) + (p.truncated ? ' <span class="warn">(截断)</span>' : '') + '</td><td class="nowrap">' + main + '</td><td>' + cleanup + '</td></tr>';
+      const main = p.error ? '<span class="err">' + esc(p.error) + '</span>'
+        : p.breakdown.slice(0, 3).map((b) => esc(b.name) + ' ' + fmtBytes(b.bytes)).join('、') || '—';
+      const cleanup = p.cleanupSupported ? '<button data-cleanup="' + esc(p.profileId) + '">清理临时文件</button>' : '—';
+      return '<tr><td>' + esc(p.profileName) + '</td><td>' + fmtBytes(p.bytes) + (p.truncated ? ' <span class="warn">(截断)</span>' : '') + '</td><td class="nowrap">' + main + '</td><td>' + cleanup + '</td></tr>';
     }).join('');
     $('storageRows').innerHTML = rows || '<tr><td colspan="4" class="muted">—</td></tr>';
     document.querySelectorAll('[data-cleanup]').forEach((b) => {
@@ -841,7 +846,7 @@ async function loadCliAccounts() {
     const data = await api('/api/cli/accounts?sourceId=codebuddy-cn');
     $('cliAuthFile').textContent = data.cliAuthFile || '';
     box.innerHTML = data.accounts.map((a) =>
-      '<tr><td>' + (a.nickname || a.uid) + '</td><td class="muted">' + a.uid + '</td><td><button data-cli="' + a.uid + '">切换</button></td></tr>'
+      '<tr><td>' + esc(a.nickname || a.uid) + '</td><td class="muted">' + esc(a.uid) + '</td><td><button data-cli="' + esc(a.uid) + '">切换</button></td></tr>'
     ).join('') || '<tr><td colspan="3" class="muted">暂无可切换账号（需先在 CodeBuddy CN 端备份账号）</td></tr>';
     box.querySelectorAll('[data-cli]').forEach((b) => {
       b.onclick = () => {
@@ -883,7 +888,7 @@ async function loadVscodeAccounts() {
     if (!status.dataDir) { $('vscodeAccountRows').innerHTML = '<tr><td colspan="3" class="muted">未检测到 VS Code</td></tr>'; return; }
     const data = await api('/api/cli/accounts?sourceId=codebuddy-cn');
     $('vscodeAccountRows').innerHTML = data.accounts.map((a) =>
-      '<tr><td>' + (a.nickname || a.uid) + '</td><td class="muted">' + a.uid + '</td><td><button data-vsc="' + a.uid + '">切换</button></td></tr>'
+      '<tr><td>' + esc(a.nickname || a.uid) + '</td><td class="muted">' + esc(a.uid) + '</td><td><button data-vsc="' + esc(a.uid) + '">切换</button></td></tr>'
     ).join('') || '<tr><td colspan="3" class="muted">暂无可切换账号</td></tr>';
     $('vscodeAccountRows').querySelectorAll('[data-vsc]').forEach((b) => {
       b.onclick = () => {
@@ -906,16 +911,16 @@ async function loadSessions() {
     sessionData = data;
     const rows = [];
     for (const p of data.profiles) {
-      if (p.error) rows.push('<tr><td>' + p.profileName + '</td><td colspan="2" class="err nowrap">' + p.error + '</td></tr>');
+      if (p.error) rows.push('<tr><td>' + esc(p.profileName) + '</td><td colspan="2" class="err nowrap">' + esc(p.error) + '</td></tr>');
       for (const s of p.sessions) {
-        rows.push('<tr><td>' + p.profileName + '</td><td class="nowrap"><a href="#" data-sid="' + s.id + '" data-spname="' + p.profileName + '">' + s.title + '</a></td><td class="muted">' + (s.totalBytes != null ? (s.totalBytes / 1048576).toFixed(1) + ' MB' : '—') + '</td></tr>');
+        rows.push('<tr><td>' + esc(p.profileName) + '</td><td class="nowrap"><a href="#" data-sid="' + esc(s.id) + '" data-spname="' + esc(p.profileName) + '">' + esc(s.title) + '</a></td><td class="muted">' + (s.totalBytes != null ? (s.totalBytes / 1048576).toFixed(1) + ' MB' : '—') + '</td></tr>');
       }
     }
     box.innerHTML = rows.join('') || '<tr><td colspan="3" class="muted">各端暂无近期会话</td></tr>';
     box.querySelectorAll('[data-sid]').forEach((a) => {
       a.onclick = (ev) => { ev.preventDefault(); $('migrateIds').value = ($('migrateIds').value ? $('migrateIds').value + ', ' : '') + a.dataset.sid; };
     });
-    const options = data.profiles.map((p) => '<option value="' + p.profileId + '">' + p.profileName + '</option>').join('');
+    const options = data.profiles.map((p) => '<option value="' + esc(p.profileId) + '">' + esc(p.profileName) + '</option>').join('');
     $('migrateSource').innerHTML = options; $('migrateTarget').innerHTML = options;
     if (!$('migrateSource').value && data.profiles.length) $('migrateSource').value = data.profiles[0].profileId;
     if (data.profiles.length > 1) $('migrateTarget').value = data.profiles[1].profileId;
@@ -946,12 +951,12 @@ async function loadCredits() {
     $('totals').textContent = '可用积分合计 ' + t.credits.toLocaleString() + ' · 账号 ' + t.accounts + '（不可用 ' + t.unavailable + ' · 不限量 ' + t.unlimited + '）';
     const rows = [];
     for (const p of data.profiles) {
-      if (p.error && !p.accounts.length) rows.push('<tr><td>' + p.profileName + '</td><td colspan="4" class="err nowrap">' + p.error + '</td></tr>');
+      if (p.error && !p.accounts.length) rows.push('<tr><td>' + esc(p.profileName) + '</td><td colspan="4" class="err nowrap">' + esc(p.error) + '</td></tr>');
       for (const a of p.accounts) {
         const credits = a.unlimited ? badge('不限量', 'ok') : (a.unavailable ? badge('不可用', 'err') : (a.credits == null ? '—' : a.credits.toLocaleString()));
-        const exp = a.expiringSoon.length ? '<span class="warn">' + a.expiringSoon.map((s) => Math.round(s.remaining).toLocaleString() + '（' + String(s.expiresAt).slice(0, 10) + '）').join('、') + '</span>' : '—';
+        const exp = a.expiringSoon.length ? '<span class="warn">' + a.expiringSoon.map((s) => Math.round(s.remaining).toLocaleString() + '（' + esc(String(s.expiresAt).slice(0, 10)) + '）').join('、') + '</span>' : '—';
         const usage = a.todayUsage && a.todayUsage.credit != null ? a.todayUsage.credit : '—';
-        rows.push('<tr><td>' + p.profileName + '</td><td>' + (a.name || a.uid) + '</td><td>' + credits + '</td><td>' + exp + '</td><td>' + usage + '</td></tr>');
+        rows.push('<tr><td>' + esc(p.profileName) + '</td><td>' + esc(a.name || a.uid) + '</td><td>' + credits + '</td><td>' + exp + '</td><td>' + esc(usage) + '</td></tr>');
       }
     }
     $('creditRows').innerHTML = rows.join('') || '<tr><td colspan="5" class="muted">暂无账号数据</td></tr>';

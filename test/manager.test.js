@@ -541,3 +541,14 @@ test('supervisor storage usage caches per engine id with an injected filesystem'
   assert.equal(reads, 1);
   assert.deepEqual(first, second);
 });
+
+test('manager page escapes dynamic values and cleanup forwards engine token', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../scripts/manager.js'), 'utf8');
+  assert.match(source, /const esc = \(value\) => String\(value == null \? '' : value\)\.replace/);
+  assert.match(source, /esc\(s\.title\)/);
+  assert.match(source, /esc\(a\.name \|\| a\.uid\)/);
+  assert.match(source, /esc\(p\.error\)/);
+  assert.match(source, /cleanupTemp\(\)[\s\S]*token: readEngineToken\(config\.dataDir\)/);
+});
